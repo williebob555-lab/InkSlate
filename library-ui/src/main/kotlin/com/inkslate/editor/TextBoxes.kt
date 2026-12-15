@@ -439,7 +439,7 @@ fun TextBar(
                 Spacer(Modifier.width(4.dp))
                 Button(onClick = onDone, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.testTag("text-done")) {
                     Icon(Icons.Default.Check, null, Modifier.size(18.dp))
-                    Text(" Done", maxLines = 1)
+                    Text("Done", Modifier.padding(start = 6.dp), maxLines = 1)
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
