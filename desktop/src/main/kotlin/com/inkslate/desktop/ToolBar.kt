@@ -184,6 +184,7 @@ fun ToolBar(
                         done = actions.onClearSelection,
                         copy = actions.onCopySelection,
                         cut = actions.onCutSelection,
+                        paste = if (actions.canPaste) actions.onPaste else null,
                         edit = actions.onEditStamp ?: actions.onEditText,
                         editLabel = if (actions.onEditText != null) "Edit text" else "Edit settings",
                         crop = if (actions.canCrop) actions.onBeginCrop else null,
@@ -384,13 +385,10 @@ fun ToolBar(
                 ToolButton(Icons.Default.TextFields, "Text", cfg.tool == Tool.TEXT) {
                     change { state.edit { it.tool = Tool.TEXT } }
                 }
-                // Tables, stamps, captures, pictures and the ruler are for homework; music is
+                // Stamps, captures, pictures and the ruler are for homework; music is
                 // marked in pen and text.
-                ToolButton(Icons.Default.Interests, "Shapes", shapesOpen) { actions.onToggleShapes() }
+                ToolButton(Icons.Default.Interests, "Shapes", shapesOpen || cfg.tool == Tool.TABLE) { actions.onToggleShapes() }
                 if (!AppFlavor.musicView) {
-                    ToolButton(Icons.Default.GridOn, "Table", cfg.tool == Tool.TABLE) {
-                        change { state.edit { it.tool = Tool.TABLE } }
-                    }
                     // Symbols are in the tray as well, so one button covers everything put on the
                     // page rather than drawn on it.
                     ToolButton(Icons.Default.CropFree, "Capture", cfg.tool == Tool.REGION) {
@@ -401,10 +399,10 @@ fun ToolBar(
                         actions.onToggleRuler()
                     }
                 }
+                ToolDivider()
                 if (actions.canPaste) {
                     ToolButton(Icons.Default.ContentPaste, "Paste", false) { actions.onPaste() }
                 }
-                ToolDivider()
                 ToolButton(
                     Icons.AutoMirrored.Filled.Undo, "Undo", false, enabled = actions.canUndo
                 ) { actions.onUndo() }
@@ -454,15 +452,6 @@ fun ToolBar(
                         display = { "${(it * 100).toInt()}%" }
                     ) { v ->
                         change { state.edit { it.opacity = v }; state.activePreset = -1 }
-                    }
-
-                    if (cfg.tool == Tool.TEXT) {
-                        SliderRow(
-                            label = "Text size",
-                            value = cfg.textSize,
-                            range = 6f..64f,
-                            display = { "%.0f".format(it) }
-                        ) { v -> change { state.edit { it.textSize = v } } }
                     }
 
                     if (cfg.tool == Tool.SELECT) {

@@ -157,6 +157,8 @@ open class StrokeRenderer(private val retainGeometry: Boolean = true) {
     }
 
     /** Configure [textPaint] for this stroke and hand it back, so measuring matches drawing. */
+    private val textSettings = com.inkslate.core.TextSettings()
+
     private fun preparedTextPaint(s: Stroke): Paint {
         textPaint.reset()
         textPaint.isAntiAlias = true
@@ -172,8 +174,8 @@ open class StrokeRenderer(private val retainGeometry: Boolean = true) {
         val paint = preparedTextPaint(s)
         // A link reads as one: underlined, as everywhere else links are.
         paint.isUnderlineText = s.link != null
-        val lines = s.wrapLines { paint.measureText(it) }
-        val box = s.rawBounds()
+        val set = textSettings.of(s) { paint.measureText(it) }
+        val box = set.box.toRectF()
 
         // box background and border, drawn first so text sits on top
         if (s.boxFillColor != Color.TRANSPARENT) {
@@ -192,15 +194,13 @@ open class StrokeRenderer(private val retainGeometry: Boolean = true) {
             canvas.drawRoundRect(RectF(box), 3f, 3f, strokePaint)
         }
 
-        val contentWidth = box.width() - s.padding * 2f
+        paint.textSize = set.size
         val fm = paint.fontMetrics
         // first baseline sits one ascent below the top padding
         var y = box.top + s.padding - fm.ascent
-        for (line in lines) {
-            val w = paint.measureText(line)
-            canvas.drawText(line, box.left + s.padding + s.lineOffsetX(w, contentWidth), y, paint)
-            y += s.textSize * s.lineSpacing
-            if (s.boxHeight > 0f && y > box.bottom) break   // clip overflow to the fixed box
+        set.lines.forEachIndexed { i, line ->
+            canvas.drawText(line, box.left + s.padding + set.offsets[i], y, paint)
+            y += set.size * s.lineSpacing
         }
     }
 

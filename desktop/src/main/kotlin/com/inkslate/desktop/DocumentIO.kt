@@ -375,7 +375,7 @@ object DocumentIO {
      * Two things make this less obvious than it looks. The content stream is already under the
      * transform that maps display space - y downwards, the way ink is stored - into PDF user
      * space, where y runs up; text drawn under that would come out mirrored, so the text matrix
-     * flips it back. And line breaking uses [Stroke.wrapLines] with the widths of the font
+     * flips it back. And line breaking uses [Stroke.setText] with the widths of the font
      * actually being written, which is what keeps an exported paragraph breaking where the screen
      * broke it.
      */
@@ -388,14 +388,9 @@ object DocumentIO {
         fun widthOf(line: String): Float =
             runCatching { font.getStringWidth(encodable(line)) / 1000f * size }.getOrDefault(0f)
 
-        val lines = s.wrapLines(::widthOf)
-        val contentWidth =
-            if (s.boxWidth > 0f) s.boxWidth - s.padding * 2f
-            else max(8f, lines.maxOfOrNull(::widthOf) ?: 0f)
-        val boxW = if (s.boxWidth > 0f) s.boxWidth else contentWidth + s.padding * 2f
-        val boxH =
-            if (s.boxHeight > 0f) s.boxHeight
-            else max(1, lines.size) * size * s.lineSpacing + s.padding * 2f
+        val set = s.setText(::widthOf)
+        val boxW = set.box.width
+        val boxH = set.box.height
 
         if (s.boxFillColor != 0) {
             val f = s.boxFillColor
@@ -417,18 +412,18 @@ object DocumentIO {
         }
 
         var y = p.y + s.padding
-        for (line in lines) {
+        set.lines.forEachIndexed { i, line ->
             if (line.isNotEmpty()) {
-                val x = p.x + s.padding + s.lineOffsetX(widthOf(line), contentWidth)
+                val x = p.x + s.padding + set.offsets[i]
                 cs.beginText()
-                cs.setFont(font, size)
+                cs.setFont(font, set.size)
                 // The counter-flip. Its translation is the baseline, which sits one font size
                 // below the top of the line in the y-downwards space the box is measured in.
-                cs.setTextMatrix(Matrix(1f, 0f, 0f, -1f, x, y + size))
+                cs.setTextMatrix(Matrix(1f, 0f, 0f, -1f, x, y + set.size))
                 cs.showText(encodable(line))
                 cs.endText()
             }
-            y += size * s.lineSpacing
+            y += set.size * s.lineSpacing
         }
     }
 

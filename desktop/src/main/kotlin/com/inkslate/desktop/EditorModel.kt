@@ -92,6 +92,8 @@ fun Stroke.scaledAbout(
 /** The union of several strokes' bounds, or null when there are none. */
 fun List<Stroke>.unionBounds(): Box? {
     if (isEmpty()) return null
+    // A text box on its own is framed by its box; words that have spilled are outside it.
+    if (size == 1) return this[0].frameBox()
     var box = this[0].boundsBox()
     for (i in 1 until size) box = box.union(this[i].boundsBox())
     return box

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Functions
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +68,8 @@ fun ShapeTray(
     /** Open one stamp's settings straight from its tile. */
     onSettingsFor: (Stamps.Kind) -> Unit,
     onOpenLibrary: () -> Unit,
+    /** A table, for the rare page that wants one: last in the row, after everything used more. */
+    onTable: () -> Unit,
     onOpenSettings: () -> Unit,
     onShowSymbols: (Boolean) -> Unit,
     onSymbol: (String) -> Unit,
@@ -172,6 +175,9 @@ fun ShapeTray(
                         }
                         item(key = "symbols") {
                             IconButton(onClick = { onShowSymbols(true) }) { Icon(Icons.Default.Functions, "Symbols") }
+                        }
+                        item(key = "table") {
+                            IconButton(onClick = onTable) { Icon(Icons.Default.GridOn, "Table") }
                         }
                     }
                 }

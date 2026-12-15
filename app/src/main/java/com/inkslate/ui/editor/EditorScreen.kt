@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
@@ -224,7 +225,6 @@ fun EditorScreen(
     var benchRunning by remember { mutableStateOf(false) }
     var benchReport by remember { mutableStateOf<String?>(null) }
     var showFileRules by remember { mutableStateOf(false) }
-    var textPrompt by remember { mutableStateOf<TextPromptRequest?>(null) }
     var cellPrompt by remember { mutableStateOf<CellPromptRequest?>(null) }
     var navOpen by remember { mutableStateOf(false) }
     var pagesOpen by remember { mutableStateOf(false) }
@@ -342,12 +342,77 @@ fun EditorScreen(
         tools.applyTo(session.view)
         drawingView.value?.takeIf { it !== session.view }?.let(tools::applyTo)
     }
+
+    // ---- text ----------------------------------------------------------------
+
+    // The text box open on the page and the surface it lies over. It joins the document when it
+    // is finished with, so it is one undo step and not one for every letter.
+    var textBox by remember { mutableStateOf<com.inkslate.editor.TextBox?>(null) }
+    var textSurface by remember { mutableStateOf<DrawingView?>(null) }
+    // Bumped when the page moves under the box, which is drawn by Compose and has to follow.
+    var textCamera by remember { mutableStateOf(0) }
+    // What was in hand before text, to go back to.
+    var beforeText by remember { mutableStateOf<Tool?>(null) }
+    // Set while a colour is being picked: true for the box's background, false for the words.
+    var pickingTextColour by remember { mutableStateOf<Boolean?>(null) }
+
+    fun finishTextBox() {
+        val box = textBox ?: return
+        val surface = textSurface
+        textBox = null
+        textSurface = null
+        surface?.finishText(box.existing, box.toStroke(System.currentTimeMillis()))
+    }
+
+    fun openTextBox(view: DrawingView, wanted: DrawingView.TextRequest) {
+        finishTextBox()
+        if (tools.active.tool != Tool.TEXT) {
+            // Come to from Select, by a double tap or the Edit button: the text bar goes with the
+            // box, and Done leads back.
+            finishOneShotSelection()
+            beforeText = tools.active.tool
+            tools.edit { it.tool = Tool.TEXT }
+            tools.applyTo(view)
+        }
+        view.clearSelection()
+        val look = com.inkslate.editor.TextLook.next
+        textBox = wanted.existing?.let { com.inkslate.editor.TextBox.of(it) } ?: run {
+            val paper = view.paperOf(wanted.page) ?: com.inkslate.core.Box(0f, 0f, 612f, 792f)
+            com.inkslate.editor.TextBox.at(
+                wanted.page, wanted.x,
+                // A tap is where the first line goes, not where its top edge does.
+                if (wanted.width != null) wanted.y else wanted.y - look.size * .7f,
+                left = paper.left + 8f, right = paper.right - 8f,
+                width = wanted.width, height = wanted.height
+            )
+        }
+        textSurface = view
+        view.editingTextId = wanted.existing?.id
+    }
+
+    /** Done with text altogether: the pen tools come back, with whatever was in hand before. */
+    fun leaveText() {
+        finishTextBox()
+        tools.edit { it.tool = beforeText ?: Tool.DRAW }
+        tools.applyTo(drawingView.value)
+    }
+
+    /** Something has just been put on the page and wants placing: Select until it is let go of. */
+    fun selectForPlacing(view: DrawingView) {
+        if (tools.active.tool != Tool.SELECT) {
+            oneShotSelection = OneShotSelection(tools.activeMode, tools.active.tool, view)
+            tools.edit { it.tool = Tool.SELECT }
+        }
+        tools.applyTo(view)
+    }
+
     // Focus mode hides the system bars, which belong to the whole screen - so it is the
     // workspace's, like the bars above and below the pages that it also puts away.
     val immersive = host.immersive
     val canUndo = remember(undoTick) { model.canUndo() }
     val canRedo = remember(undoTick) { model.canRedo() }
-    val canPaste = remember(undoTick) { !com.inkslate.ink.InkClipboard.isEmpty }
+    // Compose state, like any other: copying is not an edit, so the undo count never noticed it.
+    val canPaste = !com.inkslate.ink.InkClipboard.isEmpty
 
     // Render roughly two device-widths across: sharp at normal zoom without allocating a bitmap
     // proportional to how far someone might pinch in.
@@ -1033,6 +1098,8 @@ fun EditorScreen(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, doc) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            // Words typed but not yet on the page would be lost with the app; put them there.
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) finishTextBox()
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && pendingWrite &&
                 link?.mayWriteNow(System.currentTimeMillis()) != false
             ) {
@@ -1553,6 +1620,7 @@ fun EditorScreen(
      * quietly making one every time the document is closed is not what anyone asked for.
      */
     fun finishAndClose() {
+        finishTextBox()
         val d = doc
         // Frozen means the document on disk is the better copy of the two. Leaving writes
         // nothing at all, so closing and reopening is a way out rather than the thing that makes
@@ -1736,6 +1804,13 @@ fun EditorScreen(
     }
 
     BackHandler(enabled = focused) { leave() }
+    BackHandler(enabled = focused && textBox != null) { finishTextBox() }
+
+    // Nothing else reads the page while a box is still open over it: another tab, the document's
+    // menu, the page list and search all see the words in the document.
+    LaunchedEffect(focused, menuOpen, pagesOpen, navOpen, searchOpen) {
+        if (!focused || menuOpen || pagesOpen || navOpen || searchOpen) finishTextBox()
+    }
 
     // Where the reader is, for another tablet following this one.
     LaunchedEffect(focused, page, doc?.pageCount) {
@@ -1997,7 +2072,15 @@ fun EditorScreen(
         doc?.let { d ->
             // navigationBarsPadding keeps the toolbar clear of the gesture bar, which
             // otherwise sits directly on top of the tool buttons
-            Column(Modifier.navigationBarsPadding()) {
+            val toolNow = remember(tools.revision, tools.activeMode) { tools.active.tool }
+            val typing = toolNow == Tool.TEXT && !cropping
+            androidx.compose.runtime.SideEffect {
+                if (toolNow != Tool.TEXT && oneShotSelection == null) beforeText = toolNow
+            }
+            // Another tool, however it was picked, is the end of the text box.
+            LaunchedEffect(toolNow) { if (toolNow != Tool.TEXT) finishTextBox() }
+            // The text bar rides on top of the keyboard; the pen tools have no business there.
+            Column((if (typing) Modifier.imePadding() else Modifier).navigationBarsPadding()) {
                 if (selectionCount == 0 && !trayOpen && armedSettings == null) (armedItem as? DrawingView.Placement.StampItem)?.let { stamp ->
                     com.inkslate.editor.ContextActionBar(
                         properties = com.inkslate.core.SelectionProperties(stamp.kind.label, 1,
@@ -2030,6 +2113,14 @@ fun EditorScreen(
                             trayDisarming = false
                         },
                         onOpenLibrary = { libraryOpen = true },
+                        onTable = {
+                            closeTray()
+                            drawingView.value?.let { view ->
+                                view.insertTable(tools.tableRows, tools.tableCols)
+                                selectForPlacing(view)
+                                dirty = true; undoTick++
+                            }
+                        },
                         onSettingsFor = { kind ->
                             endPlacedSettings()
                             armedSettings = kind
@@ -2064,7 +2155,25 @@ fun EditorScreen(
                 // On a narrow screen the panel needs the room more than the pen does; it is
                 // one tap to close, and the tray above it still switches shape.
                 val panelOpen = armedSettings != null || placedSettings != null
-                if (!panelOpen || LocalConfiguration.current.screenWidthDp >= 840) {
+                if (typing) {
+                    com.inkslate.editor.TextBar(
+                        box = textBox,
+                        swatches = tools.customColors,
+                        canUndo = canUndo || textBox?.blank == false,
+                        canRedo = canRedo && textBox == null,
+                        onUndo = {
+                            finishTextBox()
+                            drawingView.value?.undo(); dirty = true; undoTick++
+                        },
+                        onRedo = { drawingView.value?.redo(); dirty = true; undoTick++ },
+                        onDelete = {
+                            textBox?.let { it.value = androidx.compose.ui.text.input.TextFieldValue("") }
+                            finishTextBox()
+                        },
+                        onDone = ::leaveText,
+                        onPickColour = { pickingTextColour = it }
+                    )
+                } else if (!panelOpen || LocalConfiguration.current.screenWidthDp >= 840) {
                 ToolBar(
                     state = tools,
                     selectionCount = selectionCount,
@@ -2131,7 +2240,7 @@ fun EditorScreen(
                         onCopySelection = {
                             val n = drawingView.value?.copySelection() ?: 0
                             scope.launch {
-                                snackbar.showSnackbar("Copied $n object${if (n == 1) "" else "s"}")
+                                snackbar.showSnackbar("Copied $n object${if (n == 1) "" else "s"} - Paste is next to Undo")
                             }
                         },
                         onCutSelection = {
@@ -2139,7 +2248,7 @@ fun EditorScreen(
                             dirty = true; undoTick++
                             finishOneShotSelection()
                             scope.launch {
-                                snackbar.showSnackbar("Cut $n object${if (n == 1) "" else "s"}")
+                                snackbar.showSnackbar("Cut $n object${if (n == 1) "" else "s"} - Paste is next to Undo")
                             }
                         },
                         onClearSelection = {
@@ -2147,14 +2256,16 @@ fun EditorScreen(
                             finishOneShotSelection()
                         },
                         onPaste = {
-                            val n = drawingView.value?.paste() ?: 0
-                            if (n > 0) { dirty = true; undoTick++ }
-                            else scope.launch { snackbar.showSnackbar("Nothing copied yet") }
+                            val view = drawingView.value
+                            val n = view?.paste() ?: 0
+                            if (n > 0 && view != null) {
+                                // Left selected and movable: where it landed is rarely quite where
+                                // it is wanted.
+                                selectForPlacing(view)
+                                dirty = true; undoTick++
+                            } else scope.launch { snackbar.showSnackbar("Nothing copied yet") }
                         },
                         canPaste = canPaste,
-                        onInsertTable = { r, c ->
-                            drawingView.value?.insertTable(r, c); dirty = true; undoTick++
-                        },
                         onCycleMode = { held ->
                             tools.advanceMode(drawingView.value, held)
                         },
@@ -2166,8 +2277,15 @@ fun EditorScreen(
                         onToggleShapes = { if (trayOpen && selectionCount == 0) closeTray() else openTray() },
                         // Text selected: Edit opens it in the text editor, where its words, look
                         // and link are changed.
-                        onEditText = selectedText?.let { t ->
-                            { textPrompt = TextPromptRequest(t.points.firstOrNull()?.x ?: 0f, t.points.firstOrNull()?.y ?: 0f, t) }
+                        onEditText = selectedText?.let {
+                            {
+                                // Asked for afresh: it may have been moved or restyled since.
+                                val view = drawingView.value
+                                val t = view?.selectedText()
+                                if (view != null && t != null) {
+                                    openTextBox(view, DrawingView.TextRequest(t.pageIndex, 0f, 0f, t))
+                                }
+                            }
                         },
                         onEditStamp = selectedStamp?.let { tag ->
                             {
@@ -2554,9 +2672,16 @@ fun EditorScreen(
                                     armedSettings = null
                                 }
                             }
-                            view.onTextRequested = { x, y, existing ->
-                                textPrompt = TextPromptRequest(x, y, existing)
+                            view.onTextRequested = { wanted ->
+                                // A tap away from an open box is only ever the end of it. A box
+                                // dragged out, or other text tapped, is plainly the next one.
+                                val wasOpen = textBox != null
+                                finishTextBox()
+                                if (!wasOpen || wanted.existing != null || wanted.width != null) {
+                                    openTextBox(view, wanted)
+                                }
                             }
+                            view.onTransformChanged = { if (textBox != null) textCamera++ }
                             // Links: a web address on text, or one the PDF already had.
                             view.pageLinks = { index -> doc?.source?.links(index).orEmpty() }
                             view.onLinkTapped = { link ->
@@ -2596,6 +2721,22 @@ fun EditorScreen(
                         view.pageCrops = doc?.ink?.pageCrops.orEmpty()
                     },
                     modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            val surface = slot.view
+            textBox?.takeIf { surface != null && surface === textSurface }?.let { box ->
+                // Read here for the scale, and again in the lambda for the place.
+                @Suppress("UNUSED_VARIABLE") val moved = textCamera
+                com.inkslate.editor.TextBoxOverlay(
+                    box = box,
+                    toView = { x, y ->
+                        textCamera
+                        surface!!.pageToScreen(box.page, x, y).let { androidx.compose.ui.geometry.Offset(it.x, it.y) }
+                    },
+                    scale = surface!!.screenScale(),
+                    onReveal = surface::reveal,
+                    onFinish = ::finishTextBox
                 )
             }
 
@@ -2764,6 +2905,7 @@ fun EditorScreen(
         host.prepareDesignReload = {
             check(!restructuring && selfWrites == 0) { "A document is being saved or rearranged. Try again in a moment." }
             check(strokesLoaded && recoveryChecked && !writesFrozen) { "A document has not finished loading safely." }
+            finishTextBox()
             syncPage()
             doc?.let { document ->
                 check(withContext(Dispatchers.IO) { repo.saveWorkingQuietly(document) }) { "Could not save a working copy. Design was not changed." }
@@ -2782,46 +2924,21 @@ fun EditorScreen(
 
     // ---- dialogs -------------------------------------------------------------
 
-    textPrompt?.let { req ->
-        RichTextDialog(
-            existing = req.existing,
-            defaultSize = tools.active.textSize,
-            defaultColor = tools.active.color,
-            pageWidth = drawingView.value?.pageWidthPt ?: 612f,
-            onDismiss = { textPrompt = null },
-            onDelete = req.existing?.let { existing ->
-                {
-                    drawingView.value?.deleteStroke(existing)
-                    dirty = true; textPrompt = null
-                }
-            },
-            onConfirm = { spec ->
-                val view = drawingView.value
-                if (req.existing != null) {
-                    view?.replaceStroke(
-                        req.existing,
-                        req.existing.copy(
-                            text = spec.text, textSize = spec.size, color = spec.color,
-                            bold = spec.bold, italic = spec.italic, font = spec.font,
-                            align = spec.align, boxWidth = spec.boxWidth,
-                            boxFillColor = spec.boxFillColor, boxBorder = spec.boxBorder,
-                            link = spec.link,
-                            updatedUtc = System.currentTimeMillis()
-                        )
-                    )
-                } else {
-                    view?.addText(
-                        req.x, req.y, spec.text, spec.size, spec.color,
-                        bold = spec.bold, italic = spec.italic, font = spec.font,
-                        align = spec.align, boxWidth = spec.boxWidth,
-                        boxFillColor = spec.boxFillColor, boxBorder = spec.boxBorder,
-                        link = spec.link
-                    )
-                }
-                // remember the size for the next text object placed
-                tools.edit { it.textSize = spec.size }
-                dirty = true
-                textPrompt = null
+    pickingTextColour?.let { background ->
+        val look = textBox?.look ?: com.inkslate.editor.TextLook.next
+        com.inkslate.ui.ColorPickerDialog(
+            initial = if (background) look.fill.takeIf { it != 0 } ?: android.graphics.Color.WHITE else look.color,
+            title = if (background) "Box background" else "Text colour",
+            presets = ToolState.PALETTE,
+            recents = tools.customColors,
+            allowAlpha = background,
+            onDismiss = { pickingTextColour = null; textBox?.let { it.refocus++ } },
+            onPick = { picked ->
+                val next = if (background) look.copy(fill = picked) else look.copy(color = picked)
+                com.inkslate.editor.TextLook.next = next
+                textBox?.let { it.restyle(next); it.refocus++ }
+                tools.rememberColor(picked)
+                pickingTextColour = null
             }
         )
     }
@@ -3423,7 +3540,6 @@ fun EditorScreen(
 }
 
 
-data class TextPromptRequest(val x: Float, val y: Float, val existing: Stroke?)
 data class CellPromptRequest(val table: Stroke, val row: Int, val col: Int)
 
 @Composable

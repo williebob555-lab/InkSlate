@@ -1,0 +1,174 @@
+package com.inkslate
+
+import android.graphics.PointF
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import com.inkslate.core.InkPoint
+import com.inkslate.core.Stroke
+import com.inkslate.core.Tool
+import com.inkslate.ink.DrawingView
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Moving, pasting and typing on a document of more than one page, with a pen on the glass. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AcrossPagesTest {
+    private val box = Stroke(
+        "original", Stroke.Kind.RECT, 0xFF000000.toInt(), 2f,
+        listOf(InkPoint(200f, 600f, 2f), InkPoint(400f, 700f, 2f))
+    )
+    private val words = Stroke(
+        "words", Stroke.Kind.TEXT, 0xFF000000.toInt(), 1f, listOf(InkPoint(100f, 100f, 1f)),
+        text = "Some words", textSize = 14f, boxWidth = 200f, boxHeight = 60f
+    )
+
+    /** Two pages, both in sight at once. */
+    private fun view(tool: Tool, vararg strokes: Stroke) = DrawingView(RuntimeEnvironment.getApplication()).apply {
+        layout(0, 0, 600, 1800)
+        setPages(listOf(600f to 800f, 600f to 800f), resetView = true)
+        setStrokes(strokes.toList())
+        penConfig.tool = tool
+    }
+
+    private fun touch(view: DrawingView, action: Int, p: PointF, at: Long, type: Int = MotionEvent.TOOL_TYPE_STYLUS) {
+        val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = type }
+        val coordinates = MotionEvent.PointerCoords().apply { x = p.x; y = p.y; pressure = .6f; size = 1f }
+        val source = if (type == MotionEvent.TOOL_TYPE_STYLUS) InputDevice.SOURCE_STYLUS else InputDevice.SOURCE_TOUCHSCREEN
+        val event = MotionEvent.obtain(at, at, action, 1, arrayOf(properties), arrayOf(coordinates),
+            0, 0, 1f, 1f, 0, 0, source, 0)
+        try { view.onTouchEvent(event) } finally { event.recycle() }
+    }
+
+    private fun drag(view: DrawingView, from: PointF, to: PointF) {
+        val at = SystemClock.uptimeMillis()
+        touch(view, MotionEvent.ACTION_DOWN, from, at)
+        for (i in 1..8) touch(view, MotionEvent.ACTION_MOVE,
+            PointF(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8), at + i * 10)
+        touch(view, MotionEvent.ACTION_UP, to, at + 100)
+    }
+
+    @Test fun `dragged onto the next page it belongs to that page and undo brings it back`() {
+        val view = view(Tool.SELECT, box)
+        view.selectAll()
+        drag(view, view.pageToScreen(0, 300f, 650f), view.pageToScreen(1, 300f, 300f))
+        val moved = view.strokesSnapshot().single()
+        assertEquals(1, moved.pageIndex)
+        assertEquals(200f, moved.points[0].x, 1f)
+        assertEquals(250f, moved.points[0].y, 1f)
+        assertEquals("still selected, to be nudged", listOf("original"), view.selectedStrokes().map { it.id })
+        view.undo()
+        assertEquals(box, view.strokesSnapshot().single())
+        view.redo()
+        assertEquals(1, view.strokesSnapshot().single().pageIndex)
+    }
+
+    @Test fun `dragged past the end of the view it is still on a page and in sight`() {
+        val view = view(Tool.SELECT, box)
+        view.selectAll()
+        drag(view, view.pageToScreen(0, 300f, 650f), PointF(300f, 4000f))
+        val moved = view.strokesSnapshot().single()
+        assertEquals(1, moved.pageIndex)
+        assertTrue(view.pageToScreen(1, moved.points[0].x, moved.points[0].y).y < view.height)
+        assertTrue(moved.points[0].y < 800f)
+    }
+
+    @Test fun `moved within its page it stays on it`() {
+        val view = view(Tool.SELECT, box)
+        view.selectAll()
+        drag(view, view.pageToScreen(0, 300f, 650f), view.pageToScreen(0, 300f, 350f))
+        val moved = view.strokesSnapshot().single()
+        assertEquals(0, moved.pageIndex)
+        assertEquals(300f, moved.points[0].y, 1f)
+    }
+
+    @Test fun `pasting puts it on the page being worked on`() {
+        val view = view(Tool.SELECT, box)
+        view.selectAll()
+        assertEquals(1, view.cutSelection())
+        assertTrue(view.strokesSnapshot().isEmpty())
+        assertTrue(view.canPaste())
+        // A touch on the second page makes it the one being worked on.
+        val there = view.pageToScreen(1, 500f, 700f)
+        val at = SystemClock.uptimeMillis()
+        touch(view, MotionEvent.ACTION_DOWN, there, at)
+        touch(view, MotionEvent.ACTION_UP, there, at + 10)
+        assertEquals(1, view.paste())
+        val pasted = view.strokesSnapshot().single()
+        assertEquals(1, pasted.pageIndex)
+        assertEquals(listOf(pasted.id), view.selectedStrokes().map { it.id })
+    }
+
+    @Test fun `the text tool asks for words where it is tapped and a box where it is dragged`() {
+        val view = view(Tool.TEXT, words)
+        val asked = ArrayList<DrawingView.TextRequest>()
+        view.onTextRequested = { asked += it }
+
+        val at = SystemClock.uptimeMillis()
+        val empty = view.pageToScreen(1, 250f, 400f)
+        touch(view, MotionEvent.ACTION_DOWN, empty, at)
+        assertTrue("nothing opens until the pen lifts", asked.isEmpty())
+        touch(view, MotionEvent.ACTION_UP, empty, at + 20)
+        asked.single().let {
+            assertEquals(1, it.page); assertNull(it.existing); assertNull(it.width)
+            assertEquals(250f, it.x, 1f); assertEquals(400f, it.y, 1f)
+        }
+
+        asked.clear()
+        drag(view, view.pageToScreen(0, 100f, 300f), view.pageToScreen(0, 400f, 420f))
+        asked.single().let {
+            assertNull(it.existing)
+            assertEquals(300f, it.width!!, 2f); assertEquals(120f, it.height!!, 2f)
+        }
+
+        asked.clear()
+        val on = view.pageToScreen(0, 130f, 112f)
+        touch(view, MotionEvent.ACTION_DOWN, on, at + 1000)
+        touch(view, MotionEvent.ACTION_UP, on, at + 1020)
+        assertEquals("words", asked.single().existing?.id)
+    }
+
+    @Test fun `the text tool drags text that is already there`() {
+        val view = view(Tool.TEXT, words)
+        var asked = 0
+        view.onTextRequested = { asked++ }
+        drag(view, view.pageToScreen(0, 130f, 112f), view.pageToScreen(1, 130f, 212f))
+        val moved = view.strokesSnapshot().single()
+        assertEquals(0, asked)
+        assertEquals(1, moved.pageIndex)
+        assertEquals(200f, moved.points[0].y, 1f)
+        assertTrue(view.selectedStrokes().isEmpty())
+    }
+
+    @Test fun `finished text is one undo step and emptied text is gone`() {
+        val view = view(Tool.TEXT)
+        val typed = view.finishText(null, words.copy(id = ""))!!
+        assertTrue(typed.id.isNotEmpty())
+        assertEquals("Some words", view.strokesSnapshot().single().text)
+        view.finishText(typed, typed.copy(text = "Other words"))
+        assertEquals("Other words", view.strokesSnapshot().single().text)
+        view.undo()
+        assertEquals("Some words", view.strokesSnapshot().single().text)
+        assertNull(view.finishText(view.strokesSnapshot().single(), typed.copy(text = "  ")))
+        assertTrue(view.strokesSnapshot().isEmpty())
+        assertNull("nothing typed leaves nothing behind", view.finishText(null, words.copy(id = "", text = "")))
+        assertTrue(view.strokesSnapshot().isEmpty())
+    }
+
+    @Test fun `a corner of a text box gives its words more room rather than stretching them`() {
+        val view = view(Tool.SELECT, words)
+        view.selectAll()
+        drag(view, view.pageToScreen(0, 300f, 160f), view.pageToScreen(0, 400f, 260f))
+        val sized = view.strokesSnapshot().single()
+        assertEquals(14f, sized.textSize, 0f)
+        assertEquals(300f, sized.boxWidth, 3f)
+        assertEquals(160f, sized.boxHeight, 3f)
+    }
+}

@@ -61,8 +61,10 @@ off and taking the next stable release puts you back on the ordinary channel.
 **Objects**
 - A shapes tray over the toolbar: pick a shape and every tap places one; start writing and it
   puts itself away. Line, arrow, box and oval, your pinned and recent stamps, and the symbols
-- Tables with editable cells
-- Text boxes with font, size, colour, alignment, wrapping, background and border
+- Tables with editable cells, from the end of the shapes tray
+- Text boxes written straight onto the page: tap or drag one out, size it by its handles, and have
+  words that do not fit spill down, spill sideways or shrink. Font, size, colour, alignment,
+  background and border take the toolbar's place while you write
 - About 120 maths symbols, placed as real text; tap several to build one string
 - Stamps: graphs, number line, grid, unit circle, triangle, brace, music staff and more - each
   with its own colour and line weight, and graphs with their own ranges, steps, tick marks,

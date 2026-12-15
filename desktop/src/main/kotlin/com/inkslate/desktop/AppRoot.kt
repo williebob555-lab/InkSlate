@@ -83,6 +83,9 @@ private const val SONG_FADE_OUT_MS = 60f
 fun AppRoot(shortcuts: Shortcuts, navigation: NavigationHooks) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var refreshKey by remember { mutableStateOf(0) }
+    // Where Home opens: a document's own folder by way of the new-tab button, otherwise the top.
+    var homeFolder by remember { mutableStateOf<File?>(null) }
+    var homeVisit by remember { mutableStateOf(0) }
     var newDocOpen by remember { mutableStateOf(false) }
     // The folder Home was showing when New was pressed, which is where the new document goes.
     var newDocIn by remember { mutableStateOf<File?>(null) }
@@ -424,7 +427,12 @@ fun AppRoot(shortcuts: Shortcuts, navigation: NavigationHooks) {
                     focusedId = focusedTab?.id,
                     primaryId = primaryTab?.id,
                     secondaryId = secondaryTab?.id,
-                    onHome = { AppFlavor.onHome?.invoke(); homeShown = true },
+                    // Home is Home: not the file browser or Settings, if that was left open there.
+                    onHome = {
+                        AppFlavor.onHome?.invoke()
+                        screen = Screen.Home; homeFolder = null; homeVisit++
+                        homeShown = true
+                    },
                     onSelect = ::selectTab,
                     onOpenInSplit = ::openInSplit,
                     onCloseSplit = ::closeSplit,
@@ -436,12 +444,13 @@ fun AppRoot(shortcuts: Shortcuts, navigation: NavigationHooks) {
                         AppFlavor.onTabsMoved?.invoke(tabs.filter { !it.closeRequested.value }.map { it.file })
                     },
                     onNewTab = {
+                        // Home, already in the folder of the document in front: what is wanted
+                        // beside it is nearly always filed beside it. The music flavour's Home is
+                        // its own, and opens as it always has.
+                        homeFolder = (focusedTab ?: tabOf(primary?.tabId))?.file?.parentFile?.takeIf { it.isDirectory }
+                        homeVisit++
+                        screen = Screen.Home
                         homeShown = true
-                        // Open beside the active InkSlate document. The music flavour's + action
-                        // still belongs to its own Home/setlist workflow.
-                        screen = if (AppFlavor.home == null) {
-                            Screen.Browser(focusedTab?.file?.parentFile?.takeIf { it.isDirectory }?.absolutePath)
-                        } else Screen.Home
                     },
                     onLeaveFullscreen = if (immersive && !homeShown) {
                         { immersive = false }
@@ -466,7 +475,9 @@ fun AppRoot(shortcuts: Shortcuts, navigation: NavigationHooks) {
                                         onOpenSettings = { screen = Screen.Settings },
                                         onNewDocument = { newDocIn = it; newDocOpen = true },
                                         refreshKey = refreshKey,
-                                        navigation = navigation
+                                        navigation = navigation,
+                                        openAt = homeFolder,
+                                        openAtKey = homeVisit
                                     )
                                 }
                             }

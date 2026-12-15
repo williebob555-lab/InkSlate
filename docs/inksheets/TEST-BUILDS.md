@@ -4,6 +4,14 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **Moving something to another page keeps it.** It stays visible while it is dragged across the gap, belongs to the page it is let go over, and undo returns it. Held near an edge, the pages scroll underneath; carried past the edge, it waits just inside the view. This covers Android, Windows, and Fedora.
+- **Paste has a button.** It appears beside Undo once something has been copied or cut, and is also in the selection's More menu. Pasted marks land on the page in view.
+- **Text is written on the page, in a box.** Choosing Text replaces the bottom toolbar with text options until Done. Tap to start a box or drag one out; handles on the sides and bottom resize it, and the grip above moves it. Tapping existing text edits it; dragging existing text moves it. Nothing covers the spot being written on.
+- **Text that does not fit has three choices:** spill down, spill out of the sides, or shrink to fit. Sideways follows the alignment: left-aligned text spills right, right-aligned spills left, and centred spills both ways. The saved PDF matches.
+- **Table moved into Shapes** as the last tile in the tray.
+- **The + tab opens the current document's folder inside Home,** with the usual path back up. The Home button still opens the top of Home.
+- **Scribble erasing requires overlap.** Its reach now matches the drawn scratch width, removing the larger invisible eraser halo that could catch nearby annotations. Scratches on empty paper remain ordinary ink; layer and filter targeting still apply.
+
 - **Filters move freely over infinite whiteboards.** Dragging, resizing, and two-finger transforms no longer stop at the original PDF page boundary. New filters appear in the current view at its zoom; fixed-page documents retain their page limits.
 - **Shape comes before size when creating a document.** Size and page-count controls appear only for Fixed pages. Infinite whiteboards no longer offer a misleading starting size or inherit a hidden fixed-page selection.
 - **Layer faders use the full mixer height.** Visibility, Write, and Filter buttons sit to the left of each fader, with thin vertical separators between layers. Width and button geometry are configurable and account for enlarged text.

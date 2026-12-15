@@ -1,6 +1,9 @@
 package com.inkslate.ink
 
 import android.graphics.RectF
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * Process-wide clipboard for drawn objects.
@@ -14,7 +17,8 @@ import android.graphics.RectF
  */
 object InkClipboard {
 
-    private var contents: List<Stroke> = emptyList()
+    /** Watched by the toolbars, so Paste appears the moment there is something to paste. */
+    private var contents: List<Stroke> by mutableStateOf(emptyList())
 
     /** Page size the objects were copied from, so a paste onto a smaller page can be scaled. */
     private var sourcePageWidth: Float = 0f

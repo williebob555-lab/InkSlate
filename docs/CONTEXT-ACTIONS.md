@@ -16,8 +16,8 @@ existing 55% screen budget.
   widths they share the first row. Individual controls retain their touch targets.
 - Properties use quiet surface-colored rounded controls; the Done action has a distinct tonal
   background. Delete uses the error color, without turning the whole bar into a warning.
-- Edit settings / Edit text and Crop appear only when applicable. Copy, Cut, and picture export
-  live in More. Picture selections have no ink color or line-weight controls.
+- Edit settings / Edit text and Crop appear only when applicable. Copy, Cut, Paste, and picture
+  export live in More. Paste is also a toolbar button, beside Undo, while something is copied. Picture selections have no ink color or line-weight controls.
 - The shapes chooser steps aside while a selection exists. Choosing a stamp replaces the chooser
   with its appearance controls and an explicit repeated-placement state. Shapes reopens the
   chooser; they do not stack into several contextual bars.

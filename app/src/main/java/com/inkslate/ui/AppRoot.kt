@@ -119,6 +119,9 @@ fun AppRoot(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var refreshKey by remember { mutableStateOf(0) }
+    // Where Home opens: a document's own folder by way of the new-tab button, otherwise the top.
+    var homeFolder by remember { mutableStateOf<File?>(null) }
+    var homeVisit by remember { mutableStateOf(0) }
     var newDocOpen by remember { mutableStateOf(false) }
     // The folder Home was showing when New was pressed, which is where the new document goes.
     var newDocIn by remember { mutableStateOf<File?>(null) }
@@ -608,7 +611,9 @@ fun AppRoot(
                                             onOpenSettings = { screen = Screen.Settings },
                                             onNewDocument = { newDocIn = it; newDocOpen = true },
                                             onImport = ::offerImport,
-                                            refreshKey = refreshKey
+                                            refreshKey = refreshKey,
+                                            openAt = homeFolder,
+                                            openAtKey = homeVisit
                                         )
                                     }
                                 }
@@ -718,7 +723,12 @@ fun AppRoot(
                         tabs.add(to, tabs.removeAt(from))
                         com.inkslate.AppFlavor.onTabsMoved?.invoke(tabs.filter { !it.closeRequested.value }.map { it.file })
                     },
-                    onHome = { com.inkslate.AppFlavor.onHome?.invoke(); homeShown = true },
+                    // Home is Home: not the file browser or Settings, if that was left open there.
+                    onHome = {
+                        com.inkslate.AppFlavor.onHome?.invoke()
+                        screen = Screen.Home; homeFolder = null; homeVisit++
+                        homeShown = true
+                    },
                     onSelect = ::selectTab,
                     onOpenInSplit = ::openInSplit,
                     onCloseSplit = ::closeSplit,
@@ -726,10 +736,12 @@ fun AppRoot(
                     onCloseOthers = ::closeOthers,
                     onCloseAll = ::closeAll,
                     onNewTab = {
+                        // Home, already in the folder of the document in front: what is wanted
+                        // beside it is nearly always filed beside it.
+                        homeFolder = (focusedTab ?: tabOf(primary?.tabId))?.file?.parentFile?.takeIf { it.isDirectory }
+                        homeVisit++
+                        screen = Screen.Home
                         homeShown = true
-                        screen = if (com.inkslate.AppFlavor.home == null) {
-                            Screen.Browser(focusedTab?.file?.parentFile?.takeIf { it.isDirectory }?.absolutePath)
-                        } else Screen.Home
                     },
                     onToggleFullscreen = when {
                         !homeShown -> ({ immersive.toggle() })

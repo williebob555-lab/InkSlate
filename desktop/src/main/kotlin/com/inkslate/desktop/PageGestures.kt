@@ -19,11 +19,15 @@ import com.inkslate.core.InkPoint
 import com.inkslate.core.InputAction
 import com.inkslate.core.Stroke
 import com.inkslate.core.Tool
+import com.inkslate.core.withTextFrame
 import kotlin.math.abs
 
 /** How close a click has to be to the ruler's ends and to its bar, in screen pixels. */
 private const val RULER_END_TOUCH = 16f
 private const val RULER_BAR_TOUCH = 12f
+
+/** How far inside the page area something being dragged stays, in screen pixels. */
+private const val HELD_INSIDE = 28f
 
 /**
  * Follow the pointer until it lifts, reporting where it ended.
@@ -59,6 +63,18 @@ private fun boundsOf(points: List<InkPoint>): InkBox {
         if (p.y > bottom) bottom = p.y
     }
     return InkBox(left, top, right, bottom)
+}
+
+/**
+ * A selection in the hand: what it is, which page it came from, and where the pointer has it.
+ *
+ * [follow] puts it back under the pointer, for when it is the page that moved and not the hand.
+ */
+class Carry(val page: Int, val ids: Set<String>, private val from: Offset, val follow: () -> Unit) {
+    var at: Offset = from
+
+    /** Picking up something near the edge of the window is not asking for the page to scroll. */
+    val travelled: Boolean get() = (at - from).getDistance() > 24f
 }
 
 suspend fun AwaitPointerEventScope.awaitDrawingDown(): PointerInputChange {
@@ -125,7 +141,8 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
     newId: () -> String,
     onCommitted: (Op) -> Unit,
     onEditText: (Stroke) -> Unit,
-    onPlaceText: (Float, Float, Int) -> Unit,
+    /** Words wanted at a point on a page, or in a box dragged out on it. */
+    onPlaceText: (Float, Float, Int, InkBox?) -> Unit,
     onLive: (List<InkPoint>) -> Unit,
     onPending: (Stroke?) -> Unit,
     onMarquee: (InkBox?) -> Unit,
@@ -155,7 +172,13 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
      */
     action: InputAction = InputAction.DRAW_MOUSE,
     /** Which document this page belongs to; the ruler only acts on the one it lies on. */
-    rulerOwner: Any? = null
+    rulerOwner: Any? = null,
+    /** Every page, for something dragged off this one to be given to another. Empty on a canvas. */
+    pages: () -> List<PageSlot> = { emptyList() },
+    /** What is being dragged about, drawn over the edges of its page; null once it is put down. */
+    onCarry: (Carry?) -> Unit = {},
+    /** Text open in a box over the page, which a press beside the box must not find again. */
+    hiddenId: String? = null
 ) {
     // The pen the action names, if it names one. Moving the page or erasing keeps whatever pen is
     // in hand, so an erase is the width of the pen doing it.
@@ -232,8 +255,24 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
      */
     suspend fun AwaitPointerEventScope.dragHandle(frame: InkBox, handle: Handle, chosen: List<Stroke>) {
         var current = chosen
+        val text = chosen.singleOrNull()?.takeIf { it.kind == Stroke.Kind.TEXT && it.rotation == 0f }
         dragUntilRelease(down.position) { change, _ ->
             val n = toPage(change.position)
+            if (text != null) {
+                // A text box is made wider or taller; its words are set again, not stretched.
+                val next = text.withTextFrame(
+                    if (handle.scalesX) handle.anchorX(frame) else frame.left,
+                    if (handle.scalesY) handle.anchorY(frame) else frame.top,
+                    if (handle.scalesX) n.x else frame.right,
+                    if (handle.scalesY) n.y else frame.bottom
+                )
+                current = listOf(next.copy(
+                    boxHeight = if (handle.scalesY) next.boxHeight else text.boxHeight,
+                    updatedUtc = System.currentTimeMillis()
+                ))
+                strokes.applyEdit(chosen, current)
+                return@dragUntilRelease
+            }
             val ax = handle.anchorX(frame)
             val ay = handle.anchorY(frame)
             val sx = if (handle.scalesX && abs(frame.width) > 0.01f) {
@@ -285,6 +324,68 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             current = next
         }
         if (current !== line) onCommitted(Op(listOf(line), listOf(current)))
+    }
+
+    /**
+     * Move [chosen] with the pointer until it is let go, and give it to the page it is then over.
+     *
+     * Ink is stored against a page and clipped to it, so without the second half anything dragged
+     * across to a neighbour disappeared at the edge and stayed disappeared.
+     */
+    suspend fun AwaitPointerEventScope.carry(chosen: List<Stroke>) {
+        var current = chosen
+        var at = down.position
+        // The scrolling that asks for this runs on the frame clock, and gets one more turn after
+        // the drop. Following then would put everything back on the page it was just taken off.
+        var holding = true
+        fun follow() {
+            if (!holding) return
+            val n = toPage(Offset(
+                com.inkslate.core.PageDrop.heldInView(at.x, down.position.x, viewport.viewSize.width, HELD_INSIDE),
+                com.inkslate.core.PageDrop.heldInView(at.y, down.position.y, viewport.viewSize.height, HELD_INSIDE)
+            ))
+            val now = System.currentTimeMillis()
+            current = chosen.map { it.movedBy(n.x - px, n.y - py, now) }
+            strokes.applyEdit(chosen, current)
+        }
+        var held: Carry? = null
+        try {
+            dragUntilRelease(down.position) { change, _ ->
+                at = change.position
+                val c = held ?: Carry(index, chosen.map { it.id }.toSet(), down.position, ::follow).also { held = it; onCarry(it) }
+                c.at = at
+                follow()
+            }
+        } finally {
+            holding = false
+            onCarry(null)
+        }
+        if (current === chosen) return
+        val frame = current.unionBounds()
+        if (frame != null) {
+            val from = slot.fromInk(0f, 0f)
+            com.inkslate.core.PageDrop.landing(frame.offset(from.x, from.y), pages().map { it.index to it.box })?.let { landing ->
+                val to = pages().first { it.index == landing.page }.fromInk(0f, 0f)
+                val dx = from.x - to.x + landing.dx
+                val dy = from.y - to.y + landing.dy
+                if (landing.page != index || dx != 0f || dy != 0f) {
+                    val now = System.currentTimeMillis()
+                    current = current.map { it.movedBy(dx, dy, now).copy(pageIndex = landing.page) }
+                    strokes.applyEdit(chosen, current)
+                }
+            }
+        }
+        onCommitted(Op(chosen, current))
+    }
+
+    /** True once the press has moved far enough to be a drag; false if it was let go first. */
+    suspend fun AwaitPointerEventScope.becomesDrag(): Boolean {
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull() ?: return false
+            if ((change.position - down.position).getDistance() > PLACE_SLOP) return true
+            if (!(change.pressed || event.buttons.isPrimaryPressed || event.buttons.isSecondaryPressed)) return false
+        }
     }
 
     /** Which end of a lone selected line is under the press, if one is. */
@@ -514,16 +615,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                     dragHandle(frame, handle, chosen)
                 }
 
-                box != null && box.expanded(4f / scale).contains(px, py) -> {
-                    var current = chosen
-                    dragUntilRelease(down.position) { change, _ ->
-                        val n = toPage(change.position)
-                        val now = System.currentTimeMillis()
-                        current = chosen.map { it.movedBy(n.x - px, n.y - py, now) }
-                        strokes.applyEdit(chosen, current)
-                    }
-                    if (current !== chosen) onCommitted(Op(chosen, current))
-                }
+                box != null && box.expanded(4f / scale).contains(px, py) -> carry(chosen)
 
                 else -> {
                     // A tap picks the topmost thing under it; a drag boxes, or draws a ring.
@@ -591,14 +683,28 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
         }
 
         inHand == Tool.TEXT -> {
-            // Land on an existing text box and you are editing it, not stacking a second one
-            // on top.
+            // Land on an existing text box and you are editing it - or, dragging, moving it -
+            // not stacking a second one on top.
             val existing = strokes.lastOrNull {
-                it.pageIndex == index && it.kind == Stroke.Kind.TEXT &&
+                it.pageIndex == index && it.kind == Stroke.Kind.TEXT && it.id != hiddenId &&
                     it.hitTest(px, py, TAP_SLOP / scale)
             }
-            dragUntilRelease(down.position) { _, _ -> }
-            if (existing != null) onEditText(existing) else onPlaceText(px, py, index)
+            val dragged = becomesDrag()
+            when {
+                existing != null && dragged -> carry(listOf(existing))
+                existing != null -> onEditText(existing)
+                !dragged -> onPlaceText(px, py, index, null)
+                else -> {
+                    var box = InkBox.of(px, py, px, py)
+                    dragUntilRelease(down.position) { change, _ ->
+                        val n = toPage(change.position)
+                        box = InkBox.of(px, py, n.x, n.y)
+                        onMarquee(box)
+                    }
+                    onMarquee(null)
+                    onPlaceText(px, py, index, box.takeIf { it.width >= com.inkslate.core.MIN_TEXT_BOX })
+                }
+            }
         }
 
         inHand.isShape || inHand == Tool.TABLE -> {
