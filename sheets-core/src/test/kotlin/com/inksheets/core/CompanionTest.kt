@@ -196,6 +196,21 @@ class CompanionTest {
     }
 
     @Test
+    fun `a leader waits out a port that is just being let go, but not one that stays taken`() {
+        val held = java.net.ServerSocket(0)
+        val leader = CompanionLeader("Stand", held.localPort)
+        val began = System.currentTimeMillis()
+        assertFalse("a port another program keeps is reported", leader.start())
+        assertTrue("and without a long wait", System.currentTimeMillis() - began < 3000)
+        Thread { Thread.sleep(150); held.close() }.start()
+        try {
+            assertTrue("a port let go a moment later is taken up", leader.start())
+        } finally {
+            leader.stop()
+        }
+    }
+
+    @Test
     fun `marks reach followers, and a newer set replaces one not yet sent`() {
         val port = freePort()
         val leader = CompanionLeader("Section leader", port)

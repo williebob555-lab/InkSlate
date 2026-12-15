@@ -592,7 +592,7 @@ class RemoteHost(
     fun start(tcp: Boolean = true): Boolean = runCatching {
         val generation = runGeneration.incrementAndGet()
         if (tcp) {
-        val socket = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port)) }
+        val socket = listenOn(port)
         server = socket
         running = true
         Thread({

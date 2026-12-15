@@ -330,11 +330,8 @@ class CompanionLeader(private val name: String, private val port: Int = Companio
     fun start(tcp: Boolean = true): Boolean = runCatching {
         val generation = runGeneration.incrementAndGet()
         if (tcp) {
-        val socket = ServerSocket().apply {
-            // Binding is quick and local; everything that waits on the network runs on threads.
-            reuseAddress = true
-            bind(InetSocketAddress(port))
-        }
+        // Binding is quick and local; everything that waits on the network runs on threads.
+        val socket = listenOn(port)
         server = socket
         running = true
         Thread({
