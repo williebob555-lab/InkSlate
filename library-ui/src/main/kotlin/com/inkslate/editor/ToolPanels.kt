@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -49,7 +48,9 @@ fun BrushPanel(
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
             ) {
                 // Clipped: the widest brushes would otherwise paint over their own names.
-                sample(brush, Modifier.fillMaxWidth(.85f).weight(1f, fill = false).height(24.dp).clipToBounds())
+                sample(brush, Modifier.fillMaxWidth(.85f).weight(1f, fill = false).height(24.dp)
+                    // On paper, as it will be: black ink on a dark theme's own tile cannot be seen.
+                    .clip(RoundedCornerShape(5.dp)).background(Color(0xFFFDFDFB)))
                 Text(brush.label, fontSize = 8.5.sp, lineHeight = 11.sp, maxLines = 1, softWrap = false,
                     color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -97,7 +98,7 @@ fun ColorsPanel(
         val across = (longest + lines - 1) / lines
         PagedCells(
             sets.size, rowWidth(across), labelHeight + rowWidth(lines),
-            "palettes", gapDp = 8f, maxColumns = 3, foot = {
+            "palettes", gapDp = 8f, maxColumns = 3, swipe = true, foot = {
                 Box(
                     Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(8.dp))
                         .background(if (keep) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)

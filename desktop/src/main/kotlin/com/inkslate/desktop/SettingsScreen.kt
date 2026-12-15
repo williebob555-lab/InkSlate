@@ -90,7 +90,7 @@ fun SettingsScreen(onBack: () -> Unit, navigation: NavigationHooks) {
             com.inkslate.library.SettingsWorkspace(categories, category, { category = it }, Modifier.padding(pad)) {
                 when (category) {
                     "Music & library" -> AppFlavor.settingsSection?.invoke()
-                    "Appearance" -> SizeSection()
+                    "Appearance" -> { ThemeSection(); SizeSection() }
                     "Saving" -> SavingSection()
                     "Reading & annotation" -> { WhileOpenSection(); StylusSection() }
                     "Devices" -> { YourDevicesSection(); DeviceSection() }
@@ -103,6 +103,7 @@ fun SettingsScreen(onBack: () -> Unit, navigation: NavigationHooks) {
             }
         } else {
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState())) {
+            ThemeSection()
             SizeSection()
             HorizontalDivider(Modifier.padding(top = 14.dp))
             AppFlavor.settingsSection?.let { it(); HorizontalDivider(Modifier.padding(top = 14.dp)) }
@@ -337,6 +338,15 @@ private fun SwitchRow(
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }
+}
+
+@Composable
+internal fun ThemeSection() {
+    SectionHeader("Appearance")
+    ChoiceRow(
+        "Theme", Appearance.theme.label, com.inkslate.core.ThemeChoice.entries.map { it.label to it },
+        subtitle = "System follows this computer. This changes the app around your pages, not the pages themselves."
+    ) { Appearance.choose(it) }
 }
 
 /** How big everything is drawn: the screen's own scale, or bigger or smaller. */

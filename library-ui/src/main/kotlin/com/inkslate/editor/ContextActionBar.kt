@@ -37,8 +37,6 @@ class ContextActions(
     val done: () -> Unit,
     val copy: (() -> Unit)? = null,
     val cut: (() -> Unit)? = null,
-    /** Present while something has been copied or cut. */
-    val paste: (() -> Unit)? = null,
     val edit: (() -> Unit)? = null,
     val editLabel: String = "Edit settings",
     val crop: (() -> Unit)? = null,
@@ -58,7 +56,9 @@ fun ContextActionBar(
         color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 2.dp) {
         BoxWithConstraints {
             // Below this budget, properties get a separate lane; fixed actions never compete with them.
-            val compact = maxWidth < 1060.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val compact = maxWidth < 1200.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            // Narrower still, the actions get a line of their own rather than squeezing out the name.
+            val narrow = maxWidth < 500.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(3.dp).height(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
@@ -74,12 +74,7 @@ fun ContextActionBar(
                         PropertyLane(properties, actions, Modifier.weight(1f).padding(horizontal = 8.dp))
                         VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
                     }
-                    actions.duplicate?.let { action ->
-                        Action("Duplicate", Icons.Default.ContentCopy, action, compact = compact)
-                    }
-                    actions.delete?.let { action ->
-                        Action("Delete", Icons.Default.DeleteOutline, action, compact = compact, destructive = true)
-                    }
+                    if (!narrow) ObjectActions(actions, compact) { it(Modifier) }
                     FilledTonalButton(onClick = actions.done, contentPadding = PaddingValues(horizontal = 12.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -89,6 +84,9 @@ fun ContextActionBar(
                         Spacer(Modifier.width(5.dp)); Text("Done", maxLines = 1)
                     }
                 }
+                if (narrow) Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    ObjectActions(actions, compact = true) { it(Modifier.weight(1f)) }
+                }
                 if (compact) {
                     HorizontalDivider(Modifier.padding(top = 5.dp, bottom = 5.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
@@ -97,6 +95,15 @@ fun ContextActionBar(
             }
         }
     }
+}
+
+/** What can be done with the whole selection, all in view: none of it is worth a menu to find. */
+@Composable
+private inline fun ObjectActions(a: ContextActions, compact: Boolean, place: @Composable (@Composable (Modifier) -> Unit) -> Unit) {
+    a.duplicate?.let { act -> place { m -> Action("Duplicate", Icons.Default.LibraryAdd, act, compact, modifier = m) } }
+    a.copy?.let { act -> place { m -> Action("Copy", Icons.Default.ContentCopy, act, compact, modifier = m) } }
+    a.cut?.let { act -> place { m -> Action("Cut", Icons.Default.ContentCut, act, compact, modifier = m) } }
+    a.delete?.let { act -> place { m -> Action("Delete", Icons.Default.DeleteOutline, act, compact, destructive = true, modifier = m) } }
 }
 
 /** Wraps onto another line where it must; a property is never off the end of a scroller. */
@@ -110,7 +117,7 @@ private fun PropertyLane(p: SelectionProperties, a: ContextActions, modifier: Mo
         if (p.canColor) ColorProperty(p.color) { a.restyle(it, null) }
         if (p.canWidth) WidthProperty(p.width) { a.restyle(null, it) }
         a.transferLayer?.let { LayerProperty(p.layerMask, it) }
-        MoreActions(a)
+        a.savePicture?.let { Action("Save as PNG", Icons.Default.SaveAlt, it, filled = true) }
         if (!p.canColor && !p.canWidth && a.crop == null && a.edit == null && a.transferLayer == null) {
             Text("Move or resize on the page", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
@@ -120,17 +127,18 @@ private fun PropertyLane(p: SelectionProperties, a: ContextActions, modifier: Mo
 
 @Composable
 private fun Action(label: String, icon: ImageVector, click: () -> Unit,
-                   compact: Boolean = false, destructive: Boolean = false, filled: Boolean = false) {
+                   compact: Boolean = false, destructive: Boolean = false, filled: Boolean = false,
+                   modifier: Modifier = Modifier) {
     val color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     if (compact) {
         // Short labels remain visible even at phone widths; icon-only controls were hard to learn.
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        Column(Modifier.width((if (label == "Duplicate") 64.dp else 52.dp) * fontScale).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = click)
+        Column(modifier.widthIn(min = (if (label == "Duplicate") 60.dp else 46.dp) * fontScale).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = click)
             .semantics { contentDescription = label }, horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
             Icon(icon, null, Modifier.size(18.dp), tint = color)
             Text(label, style = MaterialTheme.typography.labelSmall,
-                color = color, maxLines = 1, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                color = color, maxLines = 1, softWrap = false, textAlign = TextAlign.Center)
         }
     } else {
         Surface(shape = RoundedCornerShape(10.dp), color = if (filled) MaterialTheme.colorScheme.surface
@@ -226,23 +234,6 @@ private fun LayerProperty(mask: Int?, transfer: (Int, Boolean) -> Unit) {
                         Box(Modifier.size(12.dp).clip(CircleShape).background(Color(AnnotationLayers.colour(bit))))
                     }, onClick = { transfer(bit, copy); open = false })
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MoreActions(a: ContextActions) {
-    if (a.copy == null && a.cut == null && a.paste == null && a.savePicture == null) return
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreHoriz, "More selection actions") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            listOf(Triple("Copy", Icons.Default.ContentCopy, a.copy), Triple("Cut", Icons.Default.ContentCut, a.cut),
-                Triple("Paste", Icons.Default.ContentPaste, a.paste),
-                Triple("Save as PNG", Icons.Default.SaveAlt, a.savePicture)).forEach { (name, icon, click) ->
-                if (click != null) DropdownMenuItem(text = { Text(name) }, leadingIcon = { Icon(icon, null) },
-                    onClick = { open = false; click() })
             }
         }
     }

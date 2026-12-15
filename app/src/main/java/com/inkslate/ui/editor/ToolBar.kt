@@ -375,7 +375,6 @@ fun ToolBar(
                         done = actions.onClearSelection,
                         copy = actions.onCopySelection,
                         cut = actions.onCutSelection,
-                        paste = if (actions.canPaste) actions.onPaste else null,
                         edit = actions.onEditStamp ?: actions.onEditText,
                         editLabel = if (actions.onEditText != null) "Edit text" else "Edit settings",
                         crop = if (canCrop) actions.onBeginCrop else null,

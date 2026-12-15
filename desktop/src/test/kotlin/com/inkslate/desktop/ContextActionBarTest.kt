@@ -109,20 +109,24 @@ class ContextActionBarTest {
         assertTrue(done)
     }
 
-    @Test fun `fixed actions remain visible and do not overlap at narrow widths`() = runDesktopComposeUiTest {
-        setContent {
-            MaterialTheme {
-                Box(Modifier.width(320.dp)) {
-                    ContextActionBar(graph, ContextActions(restyle = { _, _ -> }, duplicate = {}, delete = {},
-                        done = {}, copy = {}, cut = {}, edit = {}))
+    @Test fun `copy and cut sit between duplicate and delete without a menu at every width`() {
+        for (width in listOf(320, 390, 600, 800, 1280)) runDesktopComposeUiTest(width = width, height = 300) {
+            val used = mutableListOf<String>()
+            setContent {
+                MaterialTheme {
+                    ContextActionBar(graph, ContextActions(restyle = { _, _ -> }, duplicate = { used += "duplicate" },
+                        delete = { used += "delete" }, done = { used += "done" }, copy = { used += "copy" },
+                        cut = { used += "cut" }, edit = {}, savePicture = { used += "png" }))
                 }
             }
+            val order = listOf("Duplicate", "Copy", "Cut", "Delete")
+            val at = order.map { onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+            at.zipWithNext { a, b -> assertTrue("in order and apart at $width: $at", a.right <= b.left) }
+            assertTrue(at.first().left >= 0 && at.last().right <= width)
+            val done = onNodeWithTag("context-done").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("Done is whole at $width", done.right <= width && at.none { it.overlaps(done) })
+            (order + listOf("Save as PNG", "Done")).forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
+            assertEquals(listOf("duplicate", "copy", "cut", "delete", "png", "done"), used)
         }
-        val duplicate = onNodeWithContentDescription("Duplicate").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val delete = onNodeWithContentDescription("Delete").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val done = onNodeWithTag("context-done").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(duplicate.right <= delete.left)
-        assertTrue(delete.right <= done.left)
-        assertTrue(done.right <= 320)
     }
 }

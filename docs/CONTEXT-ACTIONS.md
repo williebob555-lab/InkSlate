@@ -10,16 +10,16 @@ existing 55% screen budget.
 
 - A small Selected / Place repeatedly label and an object name establish the current context.
   A graph made from many strokes is reported as one object, not dozens of selections.
-- Duplicate, Delete, and Done remain in a fixed action lane. On narrow screens the first two
-  use a labeled vertical layout; labels are not abbreviated.
-- Below 1060 dp at standard text size, properties sit below the actions. Larger text
+- Duplicate, Copy, Cut, Delete, and Done are always in view, in that order; there is no submenu.
+  Smaller screens use a labeled vertical layout, and phones give the actions a line of their own.
+- Below 1200 dp at standard text size, properties sit below the actions. Larger text
   raises that threshold. Properties wrap onto additional lines as needed.
 - The shapes tray pages through one row of tiles. On narrow screens the Settings
   button shows its icon and keeps its accessibility label.
 - Properties use quiet surface-colored rounded controls; the Done action has a distinct tonal
   background. Delete uses the error color, without turning the whole bar into a warning.
-- Edit settings / Edit text and Crop appear only when applicable. Copy, Cut, Paste, and picture
-  export live in More. Paste is also a toolbar button, beside Undo, while something is copied. Picture selections have no ink color or line-weight controls.
+- Edit settings / Edit text and Crop appear only when applicable, as does Save as PNG for a
+  picture. Paste is a toolbar button, beside Undo. Picture selections have no ink color or line-weight controls.
 - The shapes chooser steps aside while a selection exists. Choosing a stamp replaces the chooser
   with its appearance controls and an explicit repeated-placement state. Shapes reopens the
   chooser; they do not stack into several contextual bars.

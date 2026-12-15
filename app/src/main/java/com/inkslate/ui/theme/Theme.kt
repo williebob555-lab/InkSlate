@@ -46,7 +46,7 @@ private val LightColors = lightColorScheme(
 
 @Composable
 fun InkSlateTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = Appearance.theme.isDark(isSystemInDarkTheme()),
     content: @Composable () -> Unit
 ) {
     val theme = LocalDesignConfig.current.theme

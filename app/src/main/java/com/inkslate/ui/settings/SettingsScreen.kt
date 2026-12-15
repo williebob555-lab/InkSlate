@@ -84,7 +84,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
     val musicSettings = com.inkslate.AppFlavor.musicView
-    val categories = listOf("Music & library", "Saving", "Reading & annotation", "Devices", "Storage & files", "Updates & diagnostics")
+    val categories = listOf("Music & library", "Appearance", "Saving", "Reading & annotation", "Devices", "Storage & files", "Updates & diagnostics")
     var category by remember { mutableStateOf(categories.first()) }
     val context = LocalContext.current
     val prefs = remember { SavePrefs(context) }
@@ -137,6 +137,16 @@ fun SettingsScreen(onBack: () -> Unit) {
         val body: @Composable () -> Unit = {
             if (!musicSettings || category == "Music & library") {
             com.inkslate.AppFlavor.settingsSection?.let { it(); HorizontalDivider(Modifier.padding(top = 14.dp)) }
+            }
+            if (!musicSettings || category == "Appearance") {
+                SectionHeader("Appearance")
+                ChoiceRow(
+                    title = "Theme",
+                    subtitle = "System follows your device. This changes the app around your pages, not the pages themselves.",
+                    current = com.inkslate.ui.theme.Appearance.theme.label,
+                    options = com.inkslate.core.ThemeChoice.entries.map { it.label to it }
+                ) { com.inkslate.ui.theme.Appearance.choose(context, it) }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
             }
             if (!musicSettings || category == "Saving") {
             SectionHeader("Saving")

@@ -4,6 +4,9 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **Copy and Cut sit beside Duplicate.** The selection bar no longer hides them in a submenu; Save as PNG is a button too. Paste stays beside Undo.
+- **Choose light or dark.** Settings > Appearance has System, Light and Dark, on Android and desktop. Android starts on System; desktop stays Dark until changed. Pages keep their own colors.
+- **Swiping stays inside Colors.** Toolbar tabs change only when tapped. A sideways swipe in Colors turns its palette pages, alongside the arrow, and the page is still there after visiting another tab.
 - **Saved pens clear the colors above them.** The bordered group had no gap and ran into the color row; it now has space on every layout. The wide brush samples no longer paint over their names.
 - **Notebook tabs** replace More on the main toolbar. Use Brush for opacity, Colors for palettes, and Input for pen settings. Android has Layers and desktop has View.
 - **Ten palettes** let you try colors without rearranging your everyday row. Tap the pin to keep a color. Tablet layouts can show two palettes side by side.

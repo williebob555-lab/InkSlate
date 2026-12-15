@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
         // Android 15+ ignores the old opt-out and always draws edge to edge, so insets have to
         // be handled rather than avoided; screens pad themselves against the system bars.
         enableEdgeToEdge()
+        com.inkslate.ui.theme.Appearance.load(applicationContext)
         storageGranted = hasStorageAccess()
         handleIncoming(intent)
 
@@ -45,7 +46,17 @@ class MainActivity : ComponentActivity() {
                 com.inkslate.data.LocalDesignConfig provides designUpdates.active,
                 com.inkslate.data.LocalDesignUpdates provides designUpdates
             ) {
-                InkSlateTheme {
+                // The status and navigation icons follow the app's own choice, not the system's.
+                val dark = com.inkslate.ui.theme.Appearance.theme.isDark(androidx.compose.foundation.isSystemInDarkTheme())
+                androidx.compose.runtime.DisposableEffect(dark) {
+                    val clear = android.graphics.Color.TRANSPARENT
+                    enableEdgeToEdge(
+                        statusBarStyle = androidx.activity.SystemBarStyle.auto(clear, clear) { dark },
+                        navigationBarStyle = androidx.activity.SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x801B1B1B.toInt()) { dark }
+                    )
+                    onDispose { }
+                }
+                InkSlateTheme(darkTheme = dark) {
                     AppRoot(
                         storageGranted = storageGranted,
                         onRequestStorage = { requestStorageAccess() },

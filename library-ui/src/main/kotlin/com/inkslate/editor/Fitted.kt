@@ -2,6 +2,7 @@ package com.inkslate.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -10,16 +11,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 
 /*
  * The toolbar never scrolls. Everything in it either fits, shares the width it is given, or turns
@@ -31,6 +35,7 @@ fun fitting(spaceDp: Float, itemDp: Float, gapDp: Float): Int =
     ((spaceDp + gapDp + .01f) / (itemDp + gapDp)).toInt().coerceAtLeast(1)
 
 internal const val TURN_DP = 26f
+private const val SWIPE_DP = 28f
 
 /**
  * Items of one size in up to [rows] lines. When they do not all fit, the last place is an arrow
@@ -71,6 +76,8 @@ fun PagedStrip(
 fun PagedCells(
     count: Int, minWidthDp: Float, minHeightDp: Float, label: String, modifier: Modifier = Modifier,
     gapDp: Float = 5f, maxColumns: Int = Int.MAX_VALUE, foot: (@Composable () -> Unit)? = null,
+    /** A sideways swipe turns the page too, for cells with no sideways drag of their own. */
+    swipe: Boolean = false,
     cell: @Composable (Int, Modifier) -> Unit
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -82,9 +89,20 @@ fun PagedCells(
         // With room to spare, the fewest columns that still show everything: wider cells, no gaps.
         val columns = if (pages > 1) most else (1..most).first { it * rows >= count }
         val perPage = columns * rows
-        var page by remember { mutableStateOf(0) }
+        var page by rememberSaveable { mutableStateOf(0) }
         val shown = page.coerceAtMost(pages - 1)
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gapDp.dp)) {
+        val turn by rememberUpdatedState { by: Int -> page = (shown + by).coerceIn(0, pages - 1) }
+        val swiping = if (!swipe || pages == 1) Modifier else Modifier.pointerInput(Unit) {
+            var travelled = 0f
+            var turned = false
+            detectHorizontalDragGestures(onDragStart = { travelled = 0f; turned = false }) { change, amount ->
+                change.consume()
+                travelled += amount
+                // Once per swipe, as soon as it is clearly meant, rather than when the hand lifts.
+                if (!turned && abs(travelled) > SWIPE_DP.dp.toPx()) { turned = true; turn(if (travelled < 0) 1 else -1) }
+            }
+        }
+        Row(Modifier.fillMaxSize().then(swiping), horizontalArrangement = Arrangement.spacedBy(gapDp.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gapDp.dp)) {
                 val lines = (shown * perPage until minOf(count, (shown + 1) * perPage)).chunked(columns)
                 lines.forEach { line ->

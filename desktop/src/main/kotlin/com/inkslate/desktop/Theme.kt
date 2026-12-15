@@ -1,10 +1,17 @@
 package com.inkslate.desktop
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import com.inkslate.core.ThemeChoice
+import org.jetbrains.skiko.SystemTheme
+import org.jetbrains.skiko.currentSystemTheme
 
 /**
  * The Android app's palette, value for value.
@@ -51,8 +58,28 @@ private val LightColors = lightColorScheme(
     error = Color(0xFFDC2626)
 )
 
+/** The person's choice of light or dark. Dark until they say otherwise, as it has always been here. */
+object Appearance {
+    private const val KEY = "theme"
+
+    var theme by mutableStateOf(ThemeChoice.named(DesktopPrefs.get(KEY), ThemeChoice.DARK))
+        private set
+
+    fun choose(choice: ThemeChoice) {
+        theme = choice
+        DesktopPrefs.put(KEY, choice.name)
+    }
+
+    /** A desktop that does not say which it uses, as some Linux ones do not, is taken as dark. */
+    @Composable
+    fun isDark(): Boolean {
+        val system = isSystemInDarkTheme()
+        return theme.isDark(system || currentSystemTheme == SystemTheme.UNKNOWN)
+    }
+}
+
 @Composable
-fun InkSlateTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
+fun InkSlateTheme(darkTheme: Boolean = Appearance.isDark(), content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
         content = content

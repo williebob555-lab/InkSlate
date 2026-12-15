@@ -29,23 +29,6 @@ import org.junit.Test
 class TextBarTest {
     @After fun reset() { TextLook.next = TextLook() }
 
-    @Test fun `pasting is offered with a selection`() = runDesktopComposeUiTest {
-        var pasted = false
-        setContent {
-            MaterialTheme {
-                Box(Modifier.width(700.dp)) {
-                    ContextActionBar(
-                        SelectionProperties("Box", 1, 0xFF000000.toInt(), 2f, true, true, 1),
-                        ContextActions(restyle = { _, _ -> }, duplicate = {}, delete = {}, done = {}, copy = {}, cut = {}, paste = { pasted = true })
-                    )
-                }
-            }
-        }
-        onNodeWithContentDescription("More selection actions").performClick()
-        onNodeWithText("Paste").performClick()
-        assertTrue(pasted)
-    }
-
     @Test fun `the bar sets the open box and names the sides its words spill from`() = runDesktopComposeUiTest {
         val box = TextBox(0, 100f, 100f, 200f, 60f, null)
         var done = false

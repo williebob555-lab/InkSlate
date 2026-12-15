@@ -62,7 +62,7 @@ class ToolCarouselTest {
                 val at = onNodeWithContentDescription(tool, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue("$tool is whole in $w x $h: $at", at.left >= 0 && at.right <= w && at.bottom <= h && at.width >= 20f)
             }
-            onAllNodes(hasScrollAction() and !hasTestTag("tool-pager"), useUnmergedTree = true).assertCountEquals(0)
+            onAllNodes(hasScrollAction(), useUnmergedTree = true).assertCountEquals(0)
             val colors = onNodeWithTag("main-colors").fetchSemanticsNode().boundsInRoot
             val pens = onNodeWithTag("saved-pens").fetchSemanticsNode().boundsInRoot
             assertTrue("the saved pens clear the colors in $w x $h: $pens and $colors",
@@ -147,7 +147,7 @@ class ToolCarouselTest {
         assertEquals(ToolPanel.INPUT, ToolState().toolPanel)
     }
 
-    @Test fun `swiping turns one panel, sliders and faders keep their own drags`() = runDesktopComposeUiTest(width = 480, height = 130) {
+    @Test fun `only a tab changes the panel, and sliders and faders keep their drags`() = runDesktopComposeUiTest(width = 480, height = 130) {
         var panel by mutableStateOf(ToolPanel.BRUSH)
         val levels = mutableStateListOf(1f, 1f, 1f)
         var smooth by mutableStateOf(.2f)
@@ -166,11 +166,42 @@ class ToolCarouselTest {
         assertTrue("the slider moved to $smooth", smooth > .8f)
         onNodeWithTag("tool-panel-brush").performTouchInput { swipe(bottomRight.copy(x = right * .9f, y = bottom - 8), bottomLeft.copy(x = right * .1f, y = bottom - 8), 150) }
         waitForIdle()
+        assertEquals("a swipe leaves the tab alone", ToolPanel.BRUSH, panel)
+        onNodeWithContentDescription("Layers").performClick()
+        waitForIdle()
         assertEquals(ToolPanel.LAYERS, panel)
         onNodeWithTag("layer-2-fader").performTouchInput { swipe(topCenter, bottomCenter, 200) }
         onNodeWithTag("layer-2-fader").performTouchInput { swipe(centerRight, centerLeft.copy(x = -200f), 200) }
         waitForIdle()
         assertEquals("a fader drag never turns the panel", ToolPanel.LAYERS, panel)
         assertTrue(levels[1] < .7f)
+    }
+
+    @Test fun `swiping in colors turns its pages both ways and the page is kept`() = runDesktopComposeUiTest(width = 1280, height = 800) {
+        val state = ToolState()
+        setContent { InkSlateTheme { ToolBar(state, 0, actions = ToolBarActions()) } }
+        onNodeWithContentDescription("Colors").performClick()
+        waitForIdle()
+        val before = state.active.color
+        fun at(page: Int) = onNodeWithContentDescription("More palettes, $page of", substring = true).assertExists()
+        // Across the swatches themselves: a swipe that starts on one must not choose it.
+        fun swipe(left: Boolean) {
+            onNodeWithTag("tool-panel-colors").performTouchInput {
+                val y = height * .45f
+                val a = androidx.compose.ui.geometry.Offset(width * .7f, y); val b = androidx.compose.ui.geometry.Offset(width * .15f, y)
+                if (left) swipe(a, b, 180) else swipe(b, a, 180)
+            }
+            waitForIdle()
+        }
+        at(1)
+        swipe(left = false); at(1)
+        swipe(left = true); at(2)
+        swipe(left = true); at(3)
+        swipe(left = false); at(2)
+        assertEquals(before, state.active.color)
+        assertEquals(ToolPanel.COLORS, state.toolPanel)
+        onNodeWithContentDescription("Input").performClick(); waitForIdle()
+        onNodeWithContentDescription("Colors").performClick(); waitForIdle()
+        at(2)
     }
 }

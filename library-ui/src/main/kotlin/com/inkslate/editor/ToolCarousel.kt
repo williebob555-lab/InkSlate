@@ -1,16 +1,14 @@
 package com.inkslate.editor
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,12 +105,11 @@ fun layerBadge(visibleMask: Int, recordingMask: Int, opacities: List<Float>): La
 
 /**
  * Notebook pages with divider tabs down the right edge, which cost a little width and no height.
- * Tabs are the sure way round; a sideways swipe on the page works too.
+ * Only a tab changes the page. Sideways drags belong to whatever is on it.
  *
  * [selected] is only ever changed by the person, never by picking a tool, so the panel someone
  * left open is the one they come back to.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ToolCarousel(
     panels: List<ToolPanel>,
@@ -124,13 +121,8 @@ fun ToolCarousel(
     content: @Composable (ToolPanel) -> Unit
 ) {
     val current = panels.indexOf(selected).coerceAtLeast(0)
-    val pager = rememberPagerState(initialPage = current) { panels.size }
-    val select by rememberUpdatedState(onSelect)
-    val now by rememberUpdatedState(current)
-    LaunchedEffect(current) { if (pager.currentPage != current || pager.isScrollInProgress) pager.animateScrollToPage(current) }
-    LaunchedEffect(pager, panels) {
-        snapshotFlow { pager.settledPage }.collect { if (it != now && it in panels.indices) select(panels[it]) }
-    }
+    // Keeps what a page was showing, such as which palettes, while another is in front.
+    val kept = rememberSaveableStateHolder()
     // A divider page and its tabs: the open page takes the color of the tab that belongs to it.
     val tints = panels.map { Color(DesignConfig.argb(config.tabColors[it.ordinal])) }
     Row(modifier.testTag("tool-carousel")) {
@@ -139,15 +131,15 @@ fun ToolCarousel(
             shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp, topEnd = 4.dp, bottomEnd = 4.dp),
             border = androidx.compose.foundation.BorderStroke(1.5.dp, tints[current])
         ) {
-            HorizontalPager(pager, Modifier.fillMaxSize().padding(1.5.dp).testTag("tool-pager"), beyondViewportPageCount = 0,
-                key = { panels[it].name }) { page ->
-                Box(Modifier.fillMaxSize().testTag("tool-panel-${panels[page].name.lowercase()}")) { content(panels[page]) }
+            val panel = panels[current]
+            Box(Modifier.fillMaxSize().padding(1.5.dp).testTag("tool-panel-${panel.name.lowercase()}")) {
+                kept.SaveableStateProvider(panel.name) { content(panel) }
             }
         }
         Column(Modifier.width(config.tabWidthDp.dp).fillMaxHeight()) {
             panels.forEachIndexed { index, panel ->
                 DividerTab(panel, tints[index], index == current, if (panel == ToolPanel.LAYERS) layers else null,
-                    Modifier.weight(1f).fillMaxWidth().zIndex(if (index == current) 10f else (panels.size - index).toFloat())) { select(panel) }
+                    Modifier.weight(1f).fillMaxWidth().zIndex(if (index == current) 10f else (panels.size - index).toFloat())) { onSelect(panel) }
             }
         }
     }

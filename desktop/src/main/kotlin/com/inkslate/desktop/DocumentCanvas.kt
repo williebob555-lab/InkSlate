@@ -591,7 +591,7 @@ fun DocumentCanvas(
             // window's edge did this; in one half of a split, a page panned towards the divider
             // was drawn straight on over the other document, and over the bars above it.
             .clipToBounds()
-            .background(Color(0xFF14171B))
+            .background(androidx.compose.material3.MaterialTheme.colorScheme.background)
             .onSizeChanged { viewport.viewSize = Size(it.width.toFloat(), it.height.toFloat()) }
             // Where the drawing surface sits in the window, which is what lets a pointer reading
             // be carried out to the screen and compared with the cursor. See PointerDiagnostics.
