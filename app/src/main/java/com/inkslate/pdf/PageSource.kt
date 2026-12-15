@@ -56,7 +56,9 @@ class PdfPageSource(private val file: File) : PageSource {
     private val lock = Any()
     private var pfd: ParcelFileDescriptor? = null
     private var renderer: PdfRenderer? = null
-    private var closed = false
+    @Volatile private var closed = false
+    private val count: Int
+    private val dimensions: java.util.concurrent.atomic.AtomicReferenceArray<PageDim>
 
     override val kind = "pdf"
 
@@ -88,16 +90,24 @@ class PdfPageSource(private val file: File) : PageSource {
     init {
         val d = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         pfd = d
-        renderer = PdfRenderer(d)
+        val pdf = PdfRenderer(d)
+        renderer = pdf
+        count = pdf.pageCount
+        dimensions = java.util.concurrent.atomic.AtomicReferenceArray(count)
     }
 
     override val pageCount: Int
-        get() = synchronized(lock) { if (closed) 0 else renderer?.pageCount ?: 0 }
+        get() = if (closed) 0 else count
 
-    override fun pageDim(index: Int): PageDim = synchronized(lock) {
-        val r = renderer ?: return PageDim(612f, 792f)
-        if (closed || index !in 0 until r.pageCount) return PageDim(612f, 792f)
-        r.openPage(index).use { PageDim(it.width.toFloat(), it.height.toFloat()) }
+    override fun pageDim(index: Int): PageDim {
+        if (closed || index !in 0 until count) return PageDim(612f, 792f)
+        dimensions.get(index)?.let { return it }
+        return synchronized(lock) {
+            val r = renderer ?: return PageDim(612f, 792f)
+            dimensions.get(index) ?: r.openPage(index).use {
+                PageDim(it.width.toFloat(), it.height.toFloat()).also { dim -> dimensions.set(index, dim) }
+            }
+        }
     }
 
     /**
@@ -110,14 +120,13 @@ class PdfPageSource(private val file: File) : PageSource {
     override fun renderPage(index: Int, targetWidthPx: Int): Bitmap? =
         com.inkslate.core.RenderGate.display { renderPageNow(index, targetWidthPx) }
 
-    private fun renderPageNow(index: Int, targetWidthPx: Int): Bitmap? = synchronized(lock) {
+    private fun renderPageNow(index: Int, targetWidthPx: Int): Bitmap? {
         // These two are bugs in the caller, not rendering failures, so they are thrown rather
         // than returned as null. Reporting "no bitmap" for a closed renderer once cost a long
         // debugging session over a page that silently showed blank.
-        val r = renderer
-        check(!closed && r != null) { "Renderer for ${file.name} was already closed" }
-        require(index in 0 until r.pageCount) {
-            "Page $index out of range for ${file.name} (${r.pageCount} pages)"
+        check(!closed) { "Renderer for ${file.name} was already closed" }
+        require(index in 0 until count) {
+            "Page $index out of range for ${file.name} ($count pages)"
         }
 
         var width = targetWidthPx.coerceIn(MIN_RASTER_PX, MAX_RASTER_PX)
@@ -126,7 +135,14 @@ class PdfPageSource(private val file: File) : PageSource {
         PageCache.get(key)?.let { return it }
         var lastFailure: Throwable? = null
         repeat(4) {
-            val attempt = runCatching { renderAt(r, index, width) }
+            // Only the platform renderer needs exclusive access. Disk I/O, inflation and
+            // copying pixels for the cache must not stall a visible page or a zoom tile.
+            val attempt = runCatching {
+                synchronized(lock) {
+                    val r = checkNotNull(renderer) { "Renderer for ${file.name} was already closed" }
+                    renderAt(r, index, width)
+                }
+            }
             attempt.getOrNull()?.let { drawn ->
                 // Kept at the width asked for; a page drawn smaller for want of memory is not.
                 if (width == targetWidthPx.coerceIn(MIN_RASTER_PX, MAX_RASTER_PX)) PageCache.put(key, drawn)
@@ -191,6 +207,7 @@ class PdfPageSource(private val file: File) : PageSource {
         r.openPage(index).use { page ->
             val pw = max(1, page.width)
             val ph = max(1, page.height)
+            if (dimensions.get(index) == null) dimensions.set(index, PageDim(pw.toFloat(), ph.toFloat()))
             val scale = width.toFloat() / pw
             var w = width
             var h = max(1, (ph * scale).roundToInt())

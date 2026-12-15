@@ -4,7 +4,8 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
-- **Pages keep up while scrolling (Windows and Fedora).** Previews load during a continuous scroll instead of after it stops, jumping between pages of one size always draws the new page, turning a page no longer measures the whole book, and keeping pages on disk no longer delays showing them. Android loads pages separately and is unchanged here.
+- **Pages keep up while scrolling (Windows and Fedora).** Previews load during a continuous scroll instead of after it stops, jumping between pages of one size always draws the new page, turning a page no longer measures the whole book, and keeping pages on disk no longer delays showing them.
+- **Pages appear sooner on Android.** Every page in view gets a quick preview before any is sharpened, a page already being drawn is kept instead of started again, and reading or writing the page cache no longer holds up the next page. Annotations stay put while a sharper page replaces its preview.
 - **Annotations cost less to scroll past.** Only marks in the window are worked on, and an unedited page is not sorted and filtered again.
 - **Staves played together.** InkSheets plays the lines of a system at once: a solo over piano treble and bass is three simultaneous parts, not three passages in a row.
 - **A setlist can hold a page.** InkSheets: adding a bookmark to a setlist adds its page, and Pages and the annotation tools have Add to setlist for the page in view. A set's song menu has Open at page. Several places in one book are separate entries, each opening where it should.

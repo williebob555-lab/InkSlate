@@ -31,7 +31,16 @@ object PageCache {
 
     @Volatile private var dir: File? = null
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "page-cache").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
-    @Volatile private var queued = 0
+    private val queued = java.util.concurrent.atomic.AtomicBoolean()
+    // A bitmap may be recycled as soon as the surface replaces it. Give the writer
+    // its own snapshot, but reuse one scratch allocation between reads and writes.
+    private val spare = java.util.concurrent.atomic.AtomicReference<java.lang.ref.SoftReference<ByteArray>>()
+    private fun acquire(size: Int): ByteArray =
+        spare.getAndSet(null)?.get()?.takeIf { it.size >= size } ?: ByteArray(size)
+
+    private fun release(bytes: ByteArray) {
+        spare.set(java.lang.ref.SoftReference(bytes))
+    }
     @Volatile private var written = 0L
 
     fun init(context: Context) {
@@ -52,14 +61,21 @@ object PageCache {
             DataInputStream(InflaterInputStream(f.inputStream().buffered(1 shl 16), java.util.zip.Inflater(), 1 shl 16)).use { input ->
                 val w = input.readInt()
                 val h = input.readInt()
-                val count=w.toLong()*h.toLong()*4L
-                if(w<=0 || h<=0 || count>maxPixelCopyBytes() || count>Int.MAX_VALUE) {
+                val count = w.toLong() * h * 4L
+                if (w !in 1..PdfPageSource.MAX_RASTER_PX || h !in 1..PdfPageSource.MAX_RASTER_PX ||
+                    count > maxPixelCopyBytes()) {
                     f.delete()
                     return@runCatching null
                 }
-                val bytes = ByteArray(count.toInt())
-                input.readFully(bytes)
-                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(ByteBuffer.wrap(bytes)) }
+                val bytes = acquire(count.toInt())
+                try {
+                    input.readFully(bytes, 0, count.toInt())
+                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                        copyPixelsFromBuffer(ByteBuffer.wrap(bytes, 0, count.toInt()))
+                    }
+                } finally {
+                    release(bytes)
+                }
             }
         }.onSuccess { runCatching { f.setLastModified(System.currentTimeMillis()) } }
             .onFailure { f.delete() }
@@ -72,18 +88,23 @@ object PageCache {
         // A backlog means pages are arriving faster than they can be written: skip, not queue
         // tens of megabytes. The page is simply drawn again next time.
         val count=bitmap.width.toLong()*bitmap.height.toLong()*4L
-        if (queued >= 1 || bitmap.config != Bitmap.Config.ARGB_8888 || count>maxPixelCopyBytes()) return
+        if (bitmap.config != Bitmap.Config.ARGB_8888 || count > maxPixelCopyBytes() ||
+            !queued.compareAndSet(false, true)) return
         val w = bitmap.width
         val h = bitmap.height
-        val bytes = runCatching { ByteBuffer.allocate(w * h * 4).also { bitmap.copyPixelsToBuffer(it) }.array() }.getOrNull() ?: return
-        queued++
+        val bytes = runCatching {
+            acquire(count.toInt()).also { bitmap.copyPixelsToBuffer(ByteBuffer.wrap(it, 0, count.toInt())) }
+        }.getOrElse {
+            queued.set(false)
+            return
+        }
         writer.execute {
             try {
                 val tmp = File(d, "$key.tmp")
                 DataOutputStream(DeflaterOutputStream(tmp.outputStream().buffered(1 shl 16), Deflater(1), 1 shl 16)).use { out ->
                     out.writeInt(w)
                     out.writeInt(h)
-                    out.write(bytes)
+                    out.write(bytes, 0, count.toInt())
                 }
                 val f = File(d, "$key.px")
                 if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
@@ -91,7 +112,8 @@ object PageCache {
                 if (written > 48L * 1024 * 1024) { written = 0; trim(d) }
             } catch (_: Throwable) {
             } finally {
-                queued--
+                queued.set(false)
+                release(bytes)
             }
         }
     }

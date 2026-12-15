@@ -2301,11 +2301,19 @@ class DrawingView @JvmOverloads constructor(
 
     /** Declare the document's pages. Bitmaps arrive later via [setPageBitmap]. */
     fun setPages(dims: List<Pair<Float, Float>>, resetView: Boolean) {
-        val keep = slots.associate { it.index to it.bitmap }
+        val keep = slots.toList()
         slots.clear()
         arrangedSinglePage = -1
         dims.forEachIndexed { i, (w, h) ->
-            slots.add(PageSlot(i, w, h).also { it.bitmap = keep[i] })
+            slots.add(PageSlot(i, w, h).also { next ->
+                keep.getOrNull(i)?.let { old ->
+                    next.bitmap = old.bitmap
+                    next.requestedWidthPx = old.requestedWidthPx
+                    next.bitmapPresented = old.bitmapPresented
+                    if (old.width == w && old.height == h) next.cropRect = old.cropRect
+                }
+                next.cropEnabled = cropMargins
+            })
         }
         applyCanvasToSlots()
         applyPageCrops()
@@ -2319,7 +2327,7 @@ class DrawingView @JvmOverloads constructor(
         reportVisiblePages()
     }
 
-    fun setPageBitmap(index: Int, bitmap: Bitmap?) {
+    fun setPageBitmap(index: Int, bitmap: Bitmap?, requestedWidthPx: Int = bitmap?.width ?: 0) {
         if (index == detailPage) detailRequestedFor = null
         val slot=slots.getOrNull(index)
         if(slot==null) {
@@ -2327,9 +2335,12 @@ class DrawingView @JvmOverloads constructor(
             return
         }
         slot.let {
+            // A sharper replacement must not make annotations vanish for a frame.
+            val presented = slot.bitmapPresented && hasBitmap(index)
             if (slot.bitmap !== bitmap) slot.bitmap?.recycle()
             slot.bitmap = bitmap
-            slot.bitmapPresented = false
+            slot.requestedWidthPx = requestedWidthPx
+            slot.bitmapPresented = presented && bitmap != null
             // Looking for the margins reads the picture, on the main thread: only when cropping.
             if (bitmap != null && slot.cropRect == null && cropMargins) {
                 slot.cropRect = runCatching {
@@ -2354,6 +2365,8 @@ class DrawingView @JvmOverloads constructor(
     }
 
     fun hasBitmap(index: Int) = slots.getOrNull(index)?.bitmap?.takeIf { !it.isRecycled } != null
+
+    fun bitmapQuality(index: Int): Int = if (hasBitmap(index)) slots[index].requestedWidthPx else 0
 
     fun releasePageBitmap(index: Int) {
         slots.getOrNull(index)?.let { it.bitmap?.recycle(); it.bitmap = null }

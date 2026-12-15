@@ -23,6 +23,8 @@ typealias PageLayout = com.inkslate.core.PageLayout
  */
 class PageSlot(val index: Int, val width: Float, val height: Float) {
     var bitmap: Bitmap? = null
+    /** Requested quality, independent of height caps and low-memory fallback dimensions. */
+    var requestedWidthPx = 0
     /** At least one frame has shown the printed page by itself. */
     var bitmapPresented: Boolean = false
     var originX: Float = 0f

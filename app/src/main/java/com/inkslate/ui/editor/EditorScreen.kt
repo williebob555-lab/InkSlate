@@ -123,7 +123,6 @@ import com.inkslate.ui.rememberImmersive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.io.File
 import com.inkslate.core.StylusButtonAction
@@ -793,7 +792,7 @@ fun EditorScreen(
                     resetView = true
                 )
                 pageBitmap?.takeIf { !it.isRecycled }?.let { preview ->
-                    view.setPageBitmap(previewPage.coerceIn(0, d.pageCount - 1), preview)
+                    view.setPageBitmap(previewPage.coerceIn(0, d.pageCount - 1), preview, minOf(renderWidthPx, 1024))
                     pageBitmap = null
                 }
 
@@ -828,6 +827,7 @@ fun EditorScreen(
                 )
                 slot.visiblePages = listOf(view.currentPage)
                 slot.wantedPages = listOf(view.currentPage)
+                slot.renderNonce++
             }
 
             // Render what is visible, and keep doing so.
@@ -838,29 +838,42 @@ fun EditorScreen(
             // never be retried and stayed blank forever. Whether a page has a bitmap is now the
             // only state consulted, which makes this self-healing: anything missing, for any
             // reason, is simply rendered again.
-            LaunchedEffect(doc, renderWidthPx, slot) {
+            LaunchedEffect(doc, renderWidthPx, slot, layout) {
                 val d = doc ?: return@LaunchedEffect
                 EventLog.info("open", "Render loop started for ${d.file.name} at ${renderWidthPx}px")
                 // The surface is part of what this observes. Reading it inside the collector would
                 // not re-trigger anything, so an emission that arrived before the surface was
                 // ready used to be lost.
+                // PdfRenderer cannot be interrupted mid-page. A retry tick must not cancel
+                // delivery of its result. Recheck the window between jobs instead.
                 snapshotFlow { Triple(slot.view, slot.wantedPages, slot.renderNonce) }
-                    .collectLatest { (view, pages, _) ->
-                        view ?: return@collectLatest
+                    .collect { (view, pages, _) ->
+                        if (view == null || view.pageCount == 0) return@collect
                         // Two views on screen share the memory one used to have to itself.
                         val budget = bitmapBudgetBytes / host.views.count { it.view != null }.coerceAtLeast(1)
 
                         val visible = slot.visiblePages.ifEmpty { listOf(view.currentPage) }
-                        val orderedPages = pages.distinct().sortedBy { page ->
-                            visible.minOfOrNull { kotlin.math.abs(page - it) } ?: Int.MAX_VALUE
-                        }
-                        for (index in orderedPages) {
+                        val pdf = d.source is com.inkslate.pdf.PdfPageSource
+                        val requests = pageRenderPlan(pages, visible, view.currentPage, layout,
+                            renderWidthPx, pdf, view::bitmapQuality)
+                        var settling = layout.isContinuous && pdf
+                        for ((index, widthPx, preview) in requests) {
+                            // Let a fast throw pass before spending time on sharp upgrades.
+                            if (settling && !preview && index in visible && view.hasBitmap(index)) {
+                                settling = false
+                                delay(64)
+                            }
+                            if (slot.view !== view || pages != slot.wantedPages || visible != slot.visiblePages) break
                             if (index !in 0 until d.pageCount) continue
-                            if (view.hasBitmap(index)) continue
+                            if (view.bitmapQuality(index) >= widthPx) continue
 
                             val renderStarted = android.os.SystemClock.elapsedRealtime()
                             val result = withContext(Dispatchers.IO) {
-                                runCatching { d.source.renderPage(index, renderWidthPx) }
+                                runCatching { d.source.renderPage(index, widthPx) }
+                            }
+                            if (slot.view !== view || index !in slot.wantedPages) {
+                                result.getOrNull()?.recycle()
+                                return@collect
                             }
                             val renderMs = android.os.SystemClock.elapsedRealtime() - renderStarted
                             RenderStats.recordPageRender(renderMs)
@@ -869,12 +882,15 @@ fun EditorScreen(
                                 val used = (rt.totalMemory() - rt.freeMemory()) / 1048576
                                 EventLog.info(
                                     "render",
-                                    "${d.file.name} page ${index + 1} rendered in ${renderMs}ms at ${renderWidthPx}px; " +
+                                    "${d.file.name} page ${index + 1} rendered in ${renderMs}ms at ${widthPx}px; " +
                                         "heap ${used}/${rt.maxMemory() / 1048576}MB, ${view.residentPageCount()} page(s) resident"
                                 )
                             }
                             val bmp = result.getOrNull()
                             if (bmp == null) {
+                                // The normal request follows a failed preview. Never discard
+                                // a working preview just because the upgrade ran out of memory.
+                                if (preview || view.hasBitmap(index)) continue
                                 result.exceptionOrNull()?.let {
                                     CrashLog.note(context, "renderPage($index)", it)
                                     EventLog.error("render", "Page ${index + 1} failed: ${it.message}")
@@ -886,7 +902,11 @@ fun EditorScreen(
                                 val retry = withContext(Dispatchers.IO) {
                                     runCatching { d.source.renderPage(index, renderWidthPx / 2) }.getOrNull()
                                 }
-                                view.setPageBitmap(index, retry)
+                                if (slot.view !== view || index !in slot.wantedPages) {
+                                    retry?.recycle()
+                                    return@collect
+                                }
+                                view.setPageBitmap(index, retry, widthPx)
                                 if (retry == null) {
                                     EventLog.error("render", "Page ${index + 1} still blank after retry")
                                     if (index == view.currentPage) renderFailed = true
@@ -894,18 +914,18 @@ fun EditorScreen(
                                     EventLog.warn("render", "Page ${index + 1} rendered at reduced resolution")
                                 }
                             } else {
-                                view.setPageBitmap(index, bmp)
+                                view.setPageBitmap(index, bmp, widthPx)
                                 if (focused && index == view.currentPage) com.inkslate.ui.TurnClock.shown("drawn on arrival")
                                 if (index == view.currentPage) renderFailed = false
                             }
                             // Evict between pages. Waiting until every read-ahead page had been
                             // rendered allowed several full ARGB pages to coexist and OOM first.
-                            view.retainBitmaps(visible, budget)
+                            view.retainBitmaps(slot.visiblePages, budget)
                         }
 
                         // Hold a margin of pages around the viewport, bounded by memory rather than
                         // by a page count, so scrolling back a page does not force a re-render.
-                        view.retainBitmaps(visible, budget)
+                        view.retainBitmaps(slot.visiblePages, budget)
                         RenderStats.pagesResident = host.views.sumOf { it.view?.residentPageCount() ?: 0 }
                     }
             }
