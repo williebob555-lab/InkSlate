@@ -177,6 +177,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
     pages: () -> List<PageSlot> = { emptyList() },
     /** What is being dragged about, drawn over the edges of its page; null once it is put down. */
     onCarry: (Carry?) -> Unit = {},
+    overClipboard: (Offset?) -> Boolean = { false },
     /** Text open in a box over the page, which a press beside the box must not find again. */
     hiddenId: String? = null
 ) {
@@ -349,16 +350,30 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             strokes.applyEdit(chosen, current)
         }
         var held: Carry? = null
+        val cut: Boolean
         try {
             dragUntilRelease(down.position) { change, _ ->
                 at = change.position
                 val c = held ?: Carry(index, chosen.map { it.id }.toSet(), down.position, ::follow).also { held = it; onCarry(it) }
                 c.at = at
-                follow()
+                if (!overClipboard(at)) follow()
             }
+            // Crossing the canvas boundary may produce an Exit instead of a Move.
+            // Only the release point decides whether this is a cut.
+            val up = currentEvent.changes.firstOrNull { it.id == down.id }
+            cut = up != null && currentEvent.type == PointerEventType.Release &&
+                (up.position - down.position).getDistance() > PLACE_SLOP && overClipboard(up.position)
         } finally {
             holding = false
+            overClipboard(null)
             onCarry(null)
+        }
+        if (cut) {
+            com.inkslate.editor.ClipboardHistory.put(chosen)
+            strokes.applyEdit(current, emptyList())
+            onCommitted(Op.removed(chosen))
+            onSelection(emptySet())
+            return
         }
         if (current === chosen) return
         val frame = current.unionBounds()

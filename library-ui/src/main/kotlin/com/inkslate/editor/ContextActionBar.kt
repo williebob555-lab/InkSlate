@@ -55,6 +55,8 @@ fun ContextActionBar(
     Surface(modifier.fillMaxWidth().testTag("context-bar"),
         color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 2.dp) {
         BoxWithConstraints {
+            val hasProperties = properties.canColor || properties.canWidth || actions.edit != null ||
+                actions.crop != null || actions.transferLayer != null || actions.savePicture != null
             // Below this budget, properties get a separate lane; fixed actions never compete with them.
             val compact = maxWidth < 1200.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             // Narrower still, the actions get a line of their own rather than squeezing out the name.
@@ -63,14 +65,14 @@ fun ContextActionBar(
                 Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(3.dp).height(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                     Column(Modifier.padding(start = 10.dp, end = 8.dp).then(
-                        if (compact) Modifier.weight(1f) else Modifier.widthIn(max = 160.dp))) {
+                        if (compact || !hasProperties) Modifier.weight(1f) else Modifier.widthIn(max = 160.dp))) {
                         Text(if (placing) "PLACE REPEATEDLY" else if (editing) "EDITING" else "SELECTED",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(properties.title, style = MaterialTheme.typography.titleSmall,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (!compact) {
+                    if (!compact && hasProperties) {
                         PropertyLane(properties, actions, Modifier.weight(1f).padding(horizontal = 8.dp))
                         VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
                     }
@@ -87,7 +89,7 @@ fun ContextActionBar(
                 if (narrow) Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     ObjectActions(actions, compact = true) { it(Modifier.weight(1f)) }
                 }
-                if (compact) {
+                if (compact && hasProperties) {
                     HorizontalDivider(Modifier.padding(top = 5.dp, bottom = 5.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
                     PropertyLane(properties, actions, Modifier.fillMaxWidth())
@@ -118,10 +120,6 @@ private fun PropertyLane(p: SelectionProperties, a: ContextActions, modifier: Mo
         if (p.canWidth) WidthProperty(p.width) { a.restyle(null, it) }
         a.transferLayer?.let { LayerProperty(p.layerMask, it) }
         a.savePicture?.let { Action("Save as PNG", Icons.Default.SaveAlt, it, filled = true) }
-        if (!p.canColor && !p.canWidth && a.crop == null && a.edit == null && a.transferLayer == null) {
-            Text("Move or resize on the page", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
-        }
     }
 }
 

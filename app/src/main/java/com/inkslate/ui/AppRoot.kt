@@ -507,12 +507,11 @@ fun AppRoot(
         }
     }
 
-    // Fullscreen belongs to what is in front. Each document comes back the way it was left; the
-    // two halves of a split share one, so moving between them never flickers the system bars.
-    // Home brings the bars back unless it has been asked to stay fullscreen, and never with no
+    // Fullscreen belongs to the workspace, so changing tabs never changes it. Home brings the bars back unless it has been asked to stay fullscreen, and never with no
     // tabs open, since the way out of fullscreen lives in the tab strip. Opening or closing one half
     // of a split leaves it as it is, since the document still on screen is where you were.
     val lastFront = remember { arrayOf(emptyList<String>()) }
+    val fullscreenKeeper = remember { com.inkslate.editor.FullscreenKeeper(com.inkslate.AppFlavor.musicView) }
     val frontKey = if (homeShown) "" else listOfNotNull(primaryTab?.id, secondaryTab?.id).joinToString("|")
     androidx.compose.runtime.LaunchedEffect(homeShown || primaryTab == null) {
         com.inkslate.AppFlavor.onHomeShown?.invoke(homeShown || primaryTab == null)
@@ -525,13 +524,16 @@ fun AppRoot(
         val front = listOfNotNull(primaryTab, secondaryTab)
         val stayed = front.any { it.id in lastFront[0] }
         lastFront[0] = front.map { it.id }
-        val want = when {
-            homeShown -> tools.fullscreenOnHome && tabs.isNotEmpty() && immersive.isFullscreen
-            stayed -> immersive.isFullscreen
-            else -> focusedTab?.fullscreen ?: false
-        }
+        val want = if (homeShown || focusedTab == null) {
+            fullscreenKeeper.onHome(tools.fullscreenOnHome, tabs.isEmpty())
+        } else fullscreenKeeper.inFront(focusedTab.fullscreen, stayed)
+        val overPages = !homeShown && focusedTab != null
         if (immersive.isFullscreen != want) immersive.set(want)
-        snapshotFlow { immersive.isFullscreen }.collect { on -> front.forEach { it.fullscreen = on } }
+        snapshotFlow { immersive.isFullscreen }.collect { on ->
+            // Bars that Home brought back by itself are not a choice to leave fullscreen.
+            if (overPages || want) fullscreenKeeper.set(on)
+            if (overPages) front.forEach { it.fullscreen = on }
+        }
     }
 
     // Which of each document's views its bars follow: the one on screen, and for the document

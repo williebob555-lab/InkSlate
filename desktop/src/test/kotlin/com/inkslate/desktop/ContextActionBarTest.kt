@@ -24,6 +24,27 @@ import java.io.File
 class ContextActionBarTest {
     private val graph = SelectionProperties("Graph", 1, 0xFF1D4ED8.toInt(), 1.5f, true, true, 2)
 
+    @Test fun `empty properties take no space and a single control still gets a row`() {
+        for (width in listOf(360, 1000, 1400)) runDesktopComposeUiTest(width = width, height = 300) {
+            var canSave by mutableStateOf(false)
+            setContent {
+                MaterialTheme {
+                    ContextActionBar(SelectionProperties("Picture", 1, null, null, false, false, null),
+                        ContextActions(restyle = { _, _ -> }, done = {}, copy = {}, cut = {},
+                            savePicture = if (canSave) ({}) else null))
+                }
+            }
+            fun height() = onNodeWithTag("context-bar").fetchSemanticsNode().boundsInRoot.height
+            val empty = height()
+            onNodeWithText("Move or resize on the page").assertDoesNotExist()
+            onNodeWithText("Cut", useUnmergedTree = true).assertIsDisplayed()
+            runOnIdle { canSave = true }
+            onNodeWithText("Save as PNG", useUnmergedTree = true).assertIsDisplayed()
+            if (width < 1200) assertTrue(height() - empty >= 54f)
+            else assertEquals(empty, height(), 1f)
+        }
+    }
+
     @Test fun `real toolbar layouts at phone tablet desktop and enlarged text sizes`() {
         val out = File("build/context-bar-review").also { it.mkdirs() }
         val cases = listOf(

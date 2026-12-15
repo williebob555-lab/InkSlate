@@ -4,6 +4,9 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **Clipboard shelf.** Clipboard, beside Paste, opens a strip of the last twelve things copied or cut, shown as they look. Tap one to paste it, or drag it out to where it should go, on either half of a split view. Drag a selection onto the strip to cut it. Extra items are an arrow away, and one Undo reverses each. The history is shared between documents and lasts until the app closes.
+- **Fullscreen stays on between tabs.** Switching tabs, or opening another document, no longer leaves fullscreen. Going Home still shows the bars, and returning to a document goes fullscreen again. In InkSheets a clean page stays clean from song to song.
+- **Selection bar is shorter when it can be.** A selection with nothing to adjust no longer leaves an empty row.
 - **Toolbar names are never cut short.** Every label measures itself in the device's own font and shrinks to fit, checked in a font wider than any device uses.
 - **Pages keep up while scrolling (Windows and Fedora).** Previews load during a continuous scroll instead of after it stops, jumping between pages of one size always draws the new page, turning a page no longer measures the whole book, and keeping pages on disk no longer delays showing them.
 - **Pages appear sooner on Android.** Every page in view gets a quick preview before any is sharpened, a page already being drawn is kept instead of started again, and reading or writing the page cache no longer holds up the next page. Annotations stay put while a sharper page replaces its preview.

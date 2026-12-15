@@ -212,6 +212,7 @@ fun DocumentCanvas(
     map: PageMap? = null,
     /** The mark whose text is open in that box, which is not drawn under it. */
     hiddenId: String? = null,
+    clipboard: com.inkslate.editor.ClipboardTray? = null,
     modifier: Modifier = Modifier
 ) {
     // Drawn again when the music tools change what they lay on the pages.
@@ -351,13 +352,14 @@ fun DocumentCanvas(
     val hidden by rememberUpdatedState(hiddenId)
     val onCanvas by rememberUpdatedState(canvas != null)
     var carried by remember { mutableStateOf<Carry?>(null) }
+    val canvasOrigin = remember { mutableStateOf(Offset.Zero) }
     // Something held near the edge of the window scrolls the pages under it, so one that is out
     // of sight can be reached without letting go.
     LaunchedEffect(carried) {
         val held = carried ?: return@LaunchedEffect
         while (true) {
             androidx.compose.runtime.withFrameNanos { }
-            if (!held.travelled || pages.value.size < 2 || !layout.isContinuous) continue
+            if (!held.travelled || pages.value.size < 2 || !layout.isContinuous || clipboard?.receiving == true) continue
             val x = com.inkslate.core.PageDrop.edgeScroll(held.at.x, viewport.viewSize.width, 48f, 14f)
             val y = com.inkslate.core.PageDrop.edgeScroll(held.at.y, viewport.viewSize.height, 48f, 14f)
             if (x != 0f || y != 0f) {
@@ -623,7 +625,10 @@ fun DocumentCanvas(
             .onSizeChanged { viewport.viewSize = Size(it.width.toFloat(), it.height.toFloat()) }
             // Where the drawing surface sits in the window, which is what lets a pointer reading
             // be carried out to the screen and compared with the cursor. See PointerDiagnostics.
-            .onGloballyPositioned { PointerDiagnostics.canvasAt(it.positionInWindow()) }
+            .onGloballyPositioned {
+                canvasOrigin.value = it.positionInWindow()
+                PointerDiagnostics.canvasAt(canvasOrigin.value)
+            }
             .pointerInput(Unit) { awaitPointerEventScope { wheelLoop(viewport, { swipe }, { resting() }) } }
             // A finger flicked sideways turns the page. Only watched, never consumed: the finger
             // still moves the page as it goes, and the turn fits the new page afterwards.
@@ -852,6 +857,11 @@ fun DocumentCanvas(
                         rulerOwner = rulerOwner,
                         pages = { if (onCanvas) emptyList() else pages.value },
                         onCarry = { carried = it },
+                        overClipboard = { point ->
+                            val over = point != null && clipboard?.contains(canvasOrigin.value + point) == true
+                            clipboard?.receiving = over
+                            over
+                        },
                         hiddenId = hidden
                     )
                 }
@@ -957,7 +967,7 @@ fun DocumentCanvas(
  * is shared between devices and referenced by id, and trimming the bytes would change what every
  * other copy shows - and would throw the trimmed edges away for good.
  */
-private fun DrawScope.drawImageStroke(s: Stroke, images: (String) -> ImageBitmap?) {
+internal fun DrawScope.drawImageStroke(s: Stroke, images: (String) -> ImageBitmap?) {
     val box = s.rectBox()
     if (box.isEmpty) return
     val id = s.imageId

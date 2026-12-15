@@ -139,7 +139,7 @@ class DocTab(
     /** Flipped by the tab's own close button to ask the document to save-through and close. */
     val closeRequested = mutableStateOf(false)
 
-    /** Whether this document was left fullscreen, which is how it comes back when you return to it. */
+    /** How this document was last shown. Only the music view goes by it; see FullscreenKeeper. */
     var fullscreen by mutableStateOf(fullscreen)
 }
 

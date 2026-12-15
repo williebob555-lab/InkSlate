@@ -146,6 +146,36 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/inkslate.jks"
 
+      # Robolectric fetches its simulated Android by itself, once per run and without retrying, so a
+      # single refused download failed every test that uses it (15 Dec 2026). Kept between runs, and
+      # fetched here with retries when it is not there. The version is the one for sdk 35 in the
+      # Robolectric release app/build.gradle.kts names; if that moves on, Robolectric simply
+      # fetches the new one itself as before.
+      - name: Keep the simulated Android between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-15-robolectric-13954326-i7
+
+      - name: Fetch the simulated Android if it is not kept
+        shell: bash
+        run: |
+          V=15-robolectric-13954326-i7
+          NAME="android-all-instrumented-$V"
+          DIR="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$V"
+          URL="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$V"
+          [ -s "$DIR/$NAME.jar" ] && { echo "Already here."; exit 0; }
+          GOT="$(mktemp -d)"
+          for f in "$NAME.pom" "$NAME.pom.sha512" "$NAME.jar" "$NAME.jar.sha512"; do
+            curl -fsSL --retry 8 --retry-all-errors --retry-max-time 600 -o "$GOT/$f" "$URL/$f" || {
+              echo "::warning::Could not fetch $f; leaving it to Robolectric."; exit 0; }
+          done
+          for f in "$NAME.pom" "$NAME.jar"; do
+            echo "$(cut -c1-128 "$GOT/$f.sha512")  $GOT/$f" | sha512sum -c - || {
+              echo "::warning::$f arrived damaged; leaving it to Robolectric."; exit 0; }
+          done
+          mkdir -p "$DIR" && mv "$GOT"/* "$DIR/"
+
       - name: Run the tests
         # Keep timing assertions independent of compilation/rendering in other projects.
         # This is the same bounded, sequential run used for local validation.

@@ -368,22 +368,24 @@ fun AppRoot(shortcuts: Shortcuts, navigation: NavigationHooks) {
         }
     }
 
-    // Focus mode belongs to what is in front. Each document comes back the way it was left; the
-    // two halves of a split share one, so moving between them never changes it. Home has no page
-    // to focus on, so it always ends it. Opening or closing one half of a split leaves it as it is,
+    // Focus mode belongs to the workspace, so changing tabs never changes it. Home has no page to
+    // focus on, so it shows the bars, and going back to a page puts them away again. Opening or closing one half of a split leaves it as it is,
     // since the document still on screen is where you were.
     val lastFront = remember { arrayOf(emptyList<String>()) }
+    val fullscreenKeeper = remember { com.inkslate.editor.FullscreenKeeper(AppFlavor.musicView) }
     val frontKey = if (homeShown) "" else listOfNotNull(primaryTab?.id, secondaryTab?.id).joinToString("|")
-    androidx.compose.runtime.LaunchedEffect(frontKey) {
+    androidx.compose.runtime.LaunchedEffect(frontKey, tabs.isEmpty()) {
         val front = listOfNotNull(primaryTab, secondaryTab)
         val stayed = front.any { it.id in lastFront[0] }
         lastFront[0] = front.map { it.id }
-        immersive = when {
-            homeShown -> false
-            stayed -> immersive
-            else -> focusedTab?.fullscreen ?: false
+        val overPages = !homeShown && focusedTab != null
+        immersive = if (overPages) fullscreenKeeper.inFront(focusedTab?.fullscreen ?: false, stayed)
+            else fullscreenKeeper.onHome(stay = false, noTabs = tabs.isEmpty())
+        // Only over a page: Home showing the bars is not a choice to leave focus mode.
+        if (overPages) snapshotFlow { immersiveState.value }.collect { on ->
+            fullscreenKeeper.set(on)
+            front.forEach { it.fullscreen = on }
         }
-        snapshotFlow { immersiveState.value }.collect { on -> front.forEach { it.fullscreen = on } }
     }
     val wholeScreen = AppFlavor.alwaysFullscreen || (!homeShown && focusedTab != null && (AppFlavor.musicView || immersive))
     androidx.compose.runtime.SideEffect { AppFlavor.windowFullscreen = wholeScreen }

@@ -267,8 +267,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             SwitchRow(
                 title = "Stay fullscreen on Home",
                 subtitle = "Going Home from a fullscreen document keeps the status and navigation " +
-                    "bars hidden. Off, Home always brings them back. Each document still comes " +
-                    "back the way you left it.",
+                    "bars hidden. Off, Home always brings them back, and returning to a " +
+                    "document goes fullscreen again.",
                 checked = tools.fullscreenOnHome
             ) { tools.fullscreenOnHome = it; tools.persistNow() }
 

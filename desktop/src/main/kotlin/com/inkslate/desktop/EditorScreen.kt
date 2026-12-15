@@ -86,6 +86,9 @@ import com.inkslate.core.SaveMode
 import com.inkslate.core.SearchHit
 import com.inkslate.core.Palette
 import com.inkslate.core.Stroke
+import com.inkslate.editor.ClipboardHistory
+import com.inkslate.editor.ClipboardTray
+import com.inkslate.editor.InkClip
 import com.inkslate.editor.TextBar
 import com.inkslate.editor.TextBox
 import com.inkslate.editor.TextBoxOverlay
@@ -122,18 +125,6 @@ private const val MAX_CANVAS_SPAN = 48_000f
 
 private enum class WriteState(val label: String) {
     SAVED("saved"), UNSAVED("unsaved"), SAVING("saving...")
-}
-
-/**
- * Objects cut or copied, kept for as long as the app runs.
- *
- * A companion object rather than editor state, because the whole point of it is to survive
- * closing one document and opening another - which is how a diagram gets moved from last week's
- * notes into this week's.
- */
-private object Clipboard {
-    /** Watched by the toolbar, so Paste appears the moment there is something to paste. */
-    var contents: List<Stroke> by mutableStateOf(emptyList())
 }
 
 /**
@@ -181,6 +172,15 @@ fun EditorScreen(
     val images = remember(file) { ImageStore(file) }
     // Loaded lazily and kept, because a page redraws far more often than its pictures change.
     val loadedImages = remember(file) { mutableStateMapOf<String, ImageBitmap>() }
+    val clipboard = remember(file, textMeasurer) {
+        ClipboardTray { stroke ->
+            when (stroke.kind) {
+                Stroke.Kind.TEXT -> drawTextStroke(stroke, textMeasurer)
+                Stroke.Kind.IMAGE -> drawImageStroke(stroke) { loadedImages[it] ?: images.load(it) }
+                else -> drawStroke(stroke)
+            }
+        }
+    }
 
     var source by remember(file) { mutableStateOf<DesktopSource?>(null) }
 
@@ -1145,33 +1145,25 @@ fun EditorScreen(
 
     fun copySelection(): Int {
         val chosen = selected()
-        if (chosen.isNotEmpty()) Clipboard.contents = chosen
+        ClipboardHistory.put(chosen)
         return chosen.size
     }
 
-    fun paste() {
-        val from = Clipboard.contents
-        if (from.isEmpty()) {
-            scope.launch { snackbar.showSnackbar("Nothing copied yet") }
-            return
-        }
+    fun pasteClip(clip: InkClip, view: DocView, drop: androidx.compose.ui.geometry.Offset? = null) {
+        val from = clip.strokes
         val now = System.currentTimeMillis()
-        // Into the middle of what is being looked at, whichever page that is. At the place it was
-        // copied from, it could land well out of sight - or off a page smaller than its own.
-        val slot = pageMaps[host.activeViewIndex]?.inView(viewport)
-        val box = from.unionBounds()
-        var dx = 16f
-        var dy = 16f
-        if (slot != null && box != null) {
-            val middle = viewport.screenToDoc(viewport.centreOfView())
-            val at = slot.toInk(
-                middle.x.coerceIn(slot.originX, slot.originX + slot.width),
-                middle.y.coerceIn(slot.originY, slot.originY + slot.height)
-            )
-            dx = at.x - box.centerX
-            dy = at.y - box.centerY
-        }
-        val target = slot?.index ?: page
+        val vp = view.viewport
+        val middle = vp.screenToDoc(drop ?: vp.centreOfView())
+        val slot = pageMaps[view.index]?.slots?.minByOrNull { it.distanceSq(middle.x, middle.y) } ?: return
+        val at = slot.toInk(
+            middle.x.coerceIn(slot.originX, slot.originX + slot.width),
+            middle.y.coerceIn(slot.originY, slot.originY + slot.height)
+        )
+        val dx = at.x - clip.bounds.centerX
+        val dy = at.y - clip.bounds.centerY
+        val target = slot.index
+        host.activeViewIndex = view.index
+        if (tools.hasArmed) closeTray()
         val pasted = com.inkslate.core.Stamps.regroup(
             from.map {
                 it.copy(id = nextId(), pageIndex = target, updatedUtc = now).movedBy(dx, dy, now)
@@ -1181,6 +1173,12 @@ fun EditorScreen(
         pushOp(Op.added(pasted))
         selection = pasted.map { it.id }.toSet()
         tools.edit { it.tool = Tool.SELECT }
+    }
+
+    fun paste() {
+        val clip = ClipboardHistory.latest
+        if (clip != null) pasteClip(clip, host.activeView)
+        else scope.launch { snackbar.showSnackbar("Nothing copied yet") }
     }
 
     /** Put a page at the top of the window, which is what every jump here means. */
@@ -1959,6 +1957,8 @@ fun EditorScreen(
                 onPickColour = { pickingTextColour = it }
             ) else ToolBar(
                 state = tools,
+                clipboard = clipboard,
+                onPasteClip = { pasteClip(it, host.activeView) },
                 selectionCount = selection.size,
                 shapesOpen = trayOpen,
                 textOptions = selectedText()?.takeIf { placedSettings == null }?.let { text -> {
@@ -2007,7 +2007,7 @@ fun EditorScreen(
                     },
                     onClearSelection = { selection = emptySet() },
                     onPaste = ::paste,
-                    canPaste = Clipboard.contents.isNotEmpty(),
+                    canPaste = ClipboardHistory.latest != null,
                     onPickCustomColour = { pickingColour = true },
                     onToggleShapes = { if (trayOpen && selection.isEmpty()) closeTray() else openTray() },
                     // One text box selected: Edit opens it in the text editor - its words,
@@ -2064,6 +2064,7 @@ fun EditorScreen(
             } else {
                 DocumentCanvas(
                     source = src,
+                    clipboard = clipboard,
                     modifier = Modifier.graphicsLayer {
                         // Music is never seen before it is in place: not a frame in the corner at
                         // whatever size, then a snap to the middle.
@@ -2196,6 +2197,7 @@ fun EditorScreen(
                     map = map,
                     hiddenId = textBox?.existing?.id
                 )
+                com.inkslate.editor.ClipboardSurface(clipboard) { clip, local -> pasteClip(clip, view, local) }
                 textBox?.takeIf { textView === view }?.let { box ->
                     TextBoxOverlay(
                         box = box,

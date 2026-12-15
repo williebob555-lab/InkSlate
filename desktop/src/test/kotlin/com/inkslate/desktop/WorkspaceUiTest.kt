@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -202,5 +203,71 @@ class WorkspaceUiTest {
             shot("8-single")
             assertEquals(1, count("Document actions"))
         }
+    }
+
+    @Test
+    fun `fullscreen stays on from tab to tab and back from Home until it is turned off`() {
+        val dir = temp.newFolder()
+        for (name in listOf("Beta", "Alpha")) FileRepo().noteOpened(
+            BlankDocumentFactory.create(dir, BlankDocumentFactory.Spec(name = name, pageCount = 1)).getOrThrow())
+        runDesktopComposeUiTest(width = 1600, height = 1000) {
+            mainClock.autoAdvance = false
+            setContent { InkSlateTheme { AppRoot(Shortcuts(), NavigationHooks()) } }
+            settle()
+            fun tab(name: String) {
+                onNodeWithContentDescription("Close $name.pdf", useUnmergedTree = true)
+                    .performMouseInput { click(Offset(-40f, 10f)) }
+                settle(30)
+            }
+            onAllNodes(hasText("Alpha", substring = true), useUnmergedTree = true).onFirst().performClick()
+            waitFor("Alpha to open") { count("Close Alpha.pdf") == 1 && count("Focus mode") == 1 }
+            onNodeWithContentDescription("Open another document").performClick()
+            waitFor("Beta in the list") {
+                onAllNodes(hasText("Beta", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            onAllNodes(hasText("Beta", substring = true), useUnmergedTree = true).onFirst().performClick()
+            waitFor("Beta to open") { count("Close Beta.pdf") == 1 && count("Focus mode") == 1 }
+
+            onNodeWithContentDescription("Focus mode").performClick()
+            waitFor("fullscreen") { count("Leave fullscreen") == 1 }
+            tab("Alpha")
+            assertEquals("Alpha was never fullscreen itself, but joins it", 1, count("Leave fullscreen"))
+            assertEquals(0, count("Focus mode"))
+            tab("Beta")
+            assertEquals(1, count("Leave fullscreen"))
+
+            onNodeWithContentDescription("Open another document").performClick()
+            settle(30)
+            assertEquals("Home shows the bars", 0, count("Leave fullscreen"))
+            tab("Alpha")
+            assertEquals("and a document goes back to fullscreen", 1, count("Leave fullscreen"))
+
+            onNodeWithContentDescription("Leave fullscreen", useUnmergedTree = true).performClick()
+            settle(30)
+            tab("Beta")
+            assertEquals("turned off in one tab, it is off in the other", 0, count("Leave fullscreen"))
+            assertEquals(1, count("Focus mode"))
+        }
+    }
+
+    @Test
+    fun `music opens clean, stays clean between songs, and tools do not follow to the next one`() {
+        val keeper = com.inkslate.editor.FullscreenKeeper(freshIsFullscreen = true)
+        assertEquals(true, keeper.inFront(tabWas = true, sameDocument = false))
+        assertEquals("clean, so the song left with tools is clean too", true, keeper.inFront(tabWas = false, sameDocument = false))
+        keeper.set(false)
+        assertEquals("a split leaves the tools out", false, keeper.inFront(tabWas = false, sameDocument = true))
+        assertEquals("a fresh song opens clean", true, keeper.inFront(tabWas = true, sameDocument = false))
+        assertEquals(false, keeper.onHome(stay = false, noTabs = false))
+        assertEquals("the song whose tools were out still has them", false, keeper.inFront(tabWas = false, sameDocument = false))
+    }
+
+    @Test
+    fun `closing every tab starts over out of fullscreen`() {
+        val keeper = com.inkslate.editor.FullscreenKeeper(freshIsFullscreen = false)
+        keeper.set(true)
+        assertEquals("Home may be asked to stay fullscreen", true, keeper.onHome(stay = true, noTabs = false))
+        assertEquals("but never with no tab strip to leave it from", false, keeper.onHome(stay = true, noTabs = true))
+        assertEquals(false, keeper.inFront(tabWas = false, sameDocument = false))
     }
 }

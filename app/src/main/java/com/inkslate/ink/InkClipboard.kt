@@ -1,9 +1,8 @@
 package com.inkslate.ink
 
 import android.graphics.RectF
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import com.inkslate.editor.ClipboardHistory
+import com.inkslate.editor.InkClip
 
 /**
  * Process-wide clipboard for drawn objects.
@@ -17,33 +16,19 @@ import androidx.compose.runtime.setValue
  */
 object InkClipboard {
 
-    /** Watched by the toolbars, so Paste appears the moment there is something to paste. */
-    private var contents: List<Stroke> by mutableStateOf(emptyList())
-
-    /** Page size the objects were copied from, so a paste onto a smaller page can be scaled. */
-    private var sourcePageWidth: Float = 0f
-    private var sourcePageHeight: Float = 0f
-
-    val isEmpty: Boolean get() = contents.isEmpty()
-    val count: Int get() = contents.size
+    val isEmpty: Boolean get() = ClipboardHistory.latest == null
+    val count: Int get() = ClipboardHistory.latest?.strokes?.size ?: 0
 
     fun put(strokes: List<Stroke>, pageWidth: Float, pageHeight: Float) {
-        contents = strokes.map { it }        // Strokes are immutable data, so no deep copy needed
-        sourcePageWidth = pageWidth
-        sourcePageHeight = pageHeight
+        ClipboardHistory.put(strokes)
     }
 
     fun clear() {
-        contents = emptyList()
+        ClipboardHistory.clear()
     }
 
     /** Bounding box of the clipboard contents, in their original page coordinates. */
-    fun bounds(): RectF? {
-        if (contents.isEmpty()) return null
-        val r = RectF(contents.first().bounds())
-        contents.drop(1).forEach { r.union(it.bounds()) }
-        return r
-    }
+    fun bounds(): RectF? = ClipboardHistory.latest?.bounds?.toRectF()
 
     /**
      * Objects ready to drop onto a page of the given size, centred on ([atX], [atY]).
@@ -56,9 +41,10 @@ object InkClipboard {
         atX: Float,
         atY: Float,
         pageWidth: Float,
-        pageHeight: Float
+        pageHeight: Float,
+        clip: InkClip? = ClipboardHistory.latest
     ): List<Stroke> {
-        val src = bounds() ?: return emptyList()
+        val src = clip?.bounds?.toRectF() ?: return emptyList()
         val now = System.currentTimeMillis()
 
         val fitScale = minOf(
@@ -73,6 +59,6 @@ object InkClipboard {
             postTranslate(atX, atY)
         }
 
-        return contents.map { it.transformed(m, ids.next()).copy(updatedUtc = now) }
+        return clip.strokes.map { it.transformed(m, ids.next()).copy(updatedUtc = now) }
     }
 }

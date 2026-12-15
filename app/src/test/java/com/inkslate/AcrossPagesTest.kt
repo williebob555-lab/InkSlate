@@ -21,6 +21,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], manifest = Config.NONE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AcrossPagesTest {
+    @org.junit.After fun clearClipboard() = com.inkslate.ink.InkClipboard.clear()
+
     private val box = Stroke(
         "original", Stroke.Kind.RECT, 0xFF000000.toInt(), 2f,
         listOf(InkPoint(200f, 600f, 2f), InkPoint(400f, 700f, 2f))
@@ -70,6 +72,42 @@ class AcrossPagesTest {
         assertEquals(1, view.strokesSnapshot().single().pageIndex)
     }
 
+    @Test fun `drag to the clipboard cuts once and undoes to the pre-drag position`() {
+        val view = view(Tool.SELECT, box)
+        val tray = com.inkslate.editor.ClipboardTray {}.apply {
+            open = true
+            bounds = androidx.compose.ui.geometry.Rect(0f, 1800f, 600f, 1880f)
+        }
+        view.clipboardTray = tray
+        view.selectAll()
+        view.copySelection()
+        drag(view, view.pageToScreen(0, 300f, 650f), PointF(300f, 1840f))
+        assertTrue(view.strokesSnapshot().isEmpty())
+        assertEquals(1, com.inkslate.editor.ClipboardHistory.entries.size)
+        assertFalse(tray.receiving)
+        view.undo()
+        assertEquals(listOf(box), view.strokesSnapshot())
+        view.redo()
+        assertTrue(view.strokesSnapshot().isEmpty())
+    }
+
+    @Test fun `older clip lands at the release point on the second page with a fresh id`() {
+        val view = view(Tool.SELECT)
+        val history = com.inkslate.editor.ClipboardHistory
+        history.put(listOf(box))
+        history.put(listOf(words))
+        val to = view.pageToScreen(1, 220f, 360f)
+        view.paste(history.entries[1], androidx.compose.ui.geometry.Offset(to.x, to.y))
+        val pasted = view.selectedStrokes().single()
+        assertEquals(1, pasted.pageIndex)
+        assertNotEquals(box.id, pasted.id)
+        assertEquals(220f, pasted.boundsBox().centerX, 1f)
+        assertEquals(360f, pasted.boundsBox().centerY, 1f)
+        assertEquals(words, history.latest!!.strokes.single())
+        view.undo()
+        assertTrue(view.strokesSnapshot().isEmpty())
+    }
+
     @Test fun `dragged past the end of the view it is still on a page and in sight`() {
         val view = view(Tool.SELECT, box)
         view.selectAll()
@@ -104,6 +142,27 @@ class AcrossPagesTest {
         val pasted = view.strokesSnapshot().single()
         assertEquals(1, pasted.pageIndex)
         assertEquals(listOf(pasted.id), view.selectedStrokes().map { it.id })
+    }
+
+    @Test fun `repeated paste selects only the latest copy until a blank tap`() {
+        val view = view(Tool.SELECT)
+        val history = com.inkslate.editor.ClipboardHistory
+        history.put(listOf(box, words))
+        val clip = history.latest!!
+        assertEquals(2, view.paste(clip))
+        val first = view.selectedStrokes()
+        assertEquals(2, first.size)
+        assertEquals(2, view.paste(clip))
+        val second = view.selectedStrokes()
+        assertEquals(2, second.size)
+        assertTrue(second.none { copy -> first.any { it.id == copy.id } })
+        assertEquals(4, view.strokesSnapshot().size)
+        val at = SystemClock.uptimeMillis()
+        val outside = view.pageToScreen(0, 550f, 60f)
+        touch(view, MotionEvent.ACTION_DOWN, outside, at)
+        touch(view, MotionEvent.ACTION_UP, outside, at + 20)
+        assertTrue(view.selectedStrokes().isEmpty())
+        assertEquals(4, view.strokesSnapshot().size)
     }
 
     @Test fun `the text tool asks for words where it is tapped and a box where it is dragged`() {

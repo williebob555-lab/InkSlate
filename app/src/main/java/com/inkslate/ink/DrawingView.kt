@@ -3184,6 +3184,15 @@ class DrawingView @JvmOverloads constructor(
 
     // ---- clipboard -----------------------------------------------------------
 
+    var clipboardTray: com.inkslate.editor.ClipboardTray? = null
+    private val windowLocation = IntArray(2)
+
+    private fun overClipboard(x: Float, y: Float): Boolean {
+        val tray = clipboardTray?.takeIf { it.open } ?: return false
+        getLocationInWindow(windowLocation)
+        return tray.contains(androidx.compose.ui.geometry.Offset(windowLocation[0] + x, windowLocation[1] + y))
+    }
+
     fun copySelection(): Int {
         val sel = selectedStrokes()
         if (sel.isEmpty()) return 0
@@ -3204,11 +3213,24 @@ class DrawingView @JvmOverloads constructor(
      * Paste at the centre of what is currently on screen, so the result lands where the user is
      * looking rather than wherever it happened to be copied from.
      */
-    fun paste(): Int {
-        if (InkClipboard.isEmpty) return 0
-        val c = viewCenterInPage()
+    fun paste(clip: com.inkslate.editor.InkClip? = com.inkslate.editor.ClipboardHistory.latest,
+              drop: androidx.compose.ui.geometry.Offset? = null): Int {
+        if (clip == null || (drop != null && slots.isEmpty())) return 0
+        disarmPlacement()
+        val c = if (drop == null) viewCenterInPage() else {
+            toDoc(drop.x, drop.y)
+            livePage = pageAtDoc(tmpPts[0], tmpPts[1])
+            toPage(drop.x, drop.y)
+            tmpPts.copyOf()
+        }
+        val slot = slots.getOrNull(livePage)
+        if (canvas == null && slot != null) {
+            c[0] = c[0].coerceIn(slot.cropLeft, slot.cropLeft + slot.visibleWidth)
+            c[1] = c[1].coerceIn(slot.cropTop, slot.cropTop + slot.visibleHeight)
+        }
         val target = writeLayerMask(livePage, c[0], c[1])
-        val pasted = Stamps.regroup(InkClipboard.paste(ids, c[0], c[1], pageWidthPt, pageHeightPt)) { ids.next() }
+        val pasted = Stamps.regroup(InkClipboard.paste(ids, c[0], c[1],
+            slot?.width ?: pageWidthPt, slot?.height ?: pageHeightPt, clip)) { ids.next() }
             // The page it was copied from means nothing here: it goes on the one being looked at.
             .map { it.copy(layerMask = target, pageIndex = livePage) }
         if (pasted.isEmpty()) return 0
@@ -4418,7 +4440,9 @@ class DrawingView @JvmOverloads constructor(
                     }
                     recordScribbleMotion(event.x, event.y, event.eventTime)
                 }
+                if (grab == Grab.MOVE) clipboardTray?.receiving = overClipboard(event.x, event.y)
                 onUp(cancelled = false, t = ending)
+                clipboardTray?.receiving = false
                 gestureConfig = null
             }
             MotionEvent.ACTION_CANCEL -> { abandonGesture(); gestureConfig = null }
@@ -5100,6 +5124,7 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun abandonGesture() {
+        clipboardTray?.receiving = false
         clearNoteGridPreview()
         liveNoteGridCell = null
         // A held touch never happened, so a second finger arriving costs nothing at all: no mark
@@ -5841,6 +5866,8 @@ class DrawingView @JvmOverloads constructor(
             )
             Grab.MOVE -> {
                 carriedTo[0] = e.x; carriedTo[1] = e.y
+                clipboardTray?.receiving = overClipboard(e.x, e.y)
+                if (clipboardTray?.receiving == true) return
                 followCarried()
                 startEdgeScroll()
             }
@@ -5944,6 +5971,7 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun edgeScrollStep(): FloatArray? {
+        if (clipboardTray?.receiving == true) return null
         if (grab != Grab.MOVE || drawingPointerId == -1 || slots.size < 2 || !layout.isContinuous) return null
         val density = resources.displayMetrics.density
         // Picking up something that happens to lie near the edge is not asking to scroll.
@@ -5996,6 +6024,19 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun endSelectGesture(cancelled: Boolean) {
+        if (!cancelled && grab == Grab.MOVE && selectionAtGrab.isNotEmpty() && clipboardTray?.receiving == true) {
+            // Remove the pre-drag selection so a single Undo returns it to its starting
+            // position, including any copies still visible on other annotation layers.
+            selectionAtGrab.forEachIndexed { n, original ->
+                val i = grabIndices.getOrNull(n) ?: return@forEachIndexed
+                if (strokes.getOrNull(i)?.id == original.id) strokes[i] = original
+            }
+            grab = Grab.NONE
+            selectionAtGrab = emptyList()
+            cutSelection()
+            onSelectionActionFinished?.invoke()
+            return
+        }
         var completedAction = cancelled && grab != Grab.MARQUEE && grab != Grab.NONE &&
             selectionAtGrab.isNotEmpty()
         when (grab) {

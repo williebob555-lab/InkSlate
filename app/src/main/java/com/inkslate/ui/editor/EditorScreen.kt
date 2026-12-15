@@ -111,6 +111,9 @@ import com.inkslate.ink.PageLayout
 import com.inkslate.ink.RenderStats
 import com.inkslate.ink.Stroke
 import com.inkslate.ink.StrokeRasteriser
+import androidx.compose.ui.graphics.nativeCanvas
+import com.inkslate.editor.ClipboardTray
+import com.inkslate.editor.InkClip
 import com.inkslate.pdf.OutlineEntry
 import com.inkslate.pdf.PageDim
 import com.inkslate.pdf.PageSources
@@ -320,6 +323,10 @@ fun EditorScreen(
         ImageStore.linkedDir = File(context.filesDir, "linked-images")
         ImageStore(file)
     }
+    val clipboard = remember(imageStore) {
+        val renderer = com.inkslate.ink.StrokeRenderer(false).apply { imageResolver = imageStore::load }
+        ClipboardTray { stroke -> renderer.draw(drawContext.canvas.nativeCanvas, stroke) }
+    }
     var bookmarkPrompt by remember { mutableStateOf<Int?>(null) }
     var outline by remember { mutableStateOf<List<OutlineEntry>?>(null) }
     var bookmarks by remember { mutableStateOf<List<InkBookmark>>(emptyList()) }
@@ -414,6 +421,12 @@ fun EditorScreen(
             tools.edit { it.tool = Tool.SELECT }
         }
         tools.applyTo(view)
+    }
+
+    fun pasteClip(view: DrawingView?, clip: InkClip?, drop: androidx.compose.ui.geometry.Offset? = null) {
+        if (view != null && view.paste(clip, drop) > 0) {
+            selectForPlacing(view)
+        } else if (clip == null) scope.launch { snackbar.showSnackbar("Nothing copied yet") }
     }
 
     // Focus mode hides the system bars, which belong to the whole screen - so it is the
@@ -2211,6 +2224,8 @@ fun EditorScreen(
                 val chosenText = remember(selectedText, selectionCount, undoTick) { drawingView.value?.selectedText() }
                 ToolBar(
                     state = tools,
+                    clipboard = clipboard,
+                    onPasteClip = { pasteClip(drawingView.value, it) },
                     selectionCount = selectionCount,
                     canCrop = canCrop,
                     cropping = cropping,
@@ -2295,16 +2310,7 @@ fun EditorScreen(
                             drawingView.value?.clearSelection()
                             finishOneShotSelection()
                         },
-                        onPaste = {
-                            val view = drawingView.value
-                            val n = view?.paste() ?: 0
-                            if (n > 0 && view != null) {
-                                // Left selected and movable: where it landed is rarely quite where
-                                // it is wanted.
-                                selectForPlacing(view)
-                                dirty = true; undoTick++
-                            } else scope.launch { snackbar.showSnackbar("Nothing copied yet") }
-                        },
+                        onPaste = { pasteClip(drawingView.value, com.inkslate.editor.ClipboardHistory.latest) },
                         canPaste = canPaste,
                         onCycleMode = { held ->
                             tools.advanceMode(drawingView.value, held)
@@ -2754,6 +2760,7 @@ fun EditorScreen(
                     // changes - not only to the one whose bar changed it.
                     update = { view ->
                         @Suppress("UNUSED_VARIABLE") val rev = tools.revision
+                        view.clipboardTray = clipboard
                         tools.applyTo(view)
                         view.rulerVisible = tools.rulerVisible && tools.rulerOwner === host
                         view.pageFilter = pageFilter
@@ -2764,6 +2771,10 @@ fun EditorScreen(
             }
 
             val surface = slot.view
+            if (surface != null) com.inkslate.editor.ClipboardSurface(clipboard) { clip, local ->
+                host.activeViewIndex = slot.index
+                pasteClip(surface, clip, local)
+            }
             textBox?.takeIf { surface != null && surface === textSurface }?.let { box ->
                 // Read here for the scale, and again in the lambda for the place.
                 @Suppress("UNUSED_VARIABLE") val moved = textCamera

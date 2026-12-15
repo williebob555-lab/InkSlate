@@ -199,6 +199,8 @@ fun ToolBar(
     shapesOpen: Boolean = false,
     /** One text selected: how it looks takes the place of the pen's own settings. */
     textOptions: (@Composable () -> Unit)? = null,
+    clipboard: com.inkslate.editor.ClipboardTray = remember { com.inkslate.editor.ClipboardTray {} },
+    onPasteClip: (com.inkslate.editor.InkClip) -> Unit = {},
     actions: ToolBarActions
 ) {
     // A snapshot keyed on the revision counter. Reading the counter as a bare statement was not
@@ -355,12 +357,16 @@ fun ToolBar(
         }
         // Always there and dimmed when empty, so copying something never shifts the other buttons.
         add(ToolItem(Icons.Default.ContentPaste, "Paste", enabled = actions.canPaste) { actions.onPaste() })
+        add(ToolItem(Icons.Default.ContentCopy, "Clipboard", clipboard.open, keepWithPrevious = true) {
+            clipboard.open = !clipboard.open
+        })
         add(ToolItem(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = actions.canUndo) { actions.onUndo() })
         add(ToolItem(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = actions.canRedo) { actions.onRedo() })
     }
 
     Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
         Column(Modifier.fillMaxWidth()) {
+            com.inkslate.editor.ClipboardStrip(clipboard, onPasteClip)
             // ---- selection actions, shown only while something is selected ----
             AnimatedVisibility(visible = selectionCount > 0 && !cropping) {
                 val properties = actions.selectionProperties ?: com.inkslate.core.SelectionProperties(
@@ -386,7 +392,10 @@ fun ToolBar(
             }
 
 
-            if (textOptions != null && selectionCount > 0) {
+            if (clipboard.open && (stackPanel || shortWindow)) {
+                // Leave a usable drop target above the strip on phones and short windows.
+                ToolButtons(tools, Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+            } else if (textOptions != null && selectionCount > 0) {
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { textOptions() }
                 ToolButtons(tools, Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
             } else {

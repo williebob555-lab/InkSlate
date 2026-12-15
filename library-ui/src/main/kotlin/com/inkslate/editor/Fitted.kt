@@ -47,7 +47,7 @@ private const val SWIPE_DP = 28f
 @Composable
 fun PagedStrip(
     count: Int, itemDp: Float, label: String, modifier: Modifier = Modifier,
-    gapDp: Float = 3f, rows: Int = 1, reveal: Int = -1, item: @Composable (Int) -> Unit
+    gapDp: Float = 3f, rows: Int = 1, reveal: Int = -1, itemHeightDp: Float = itemDp, item: @Composable (Int) -> Unit
 ) {
     BoxWithConstraints(modifier) {
         val all = fitting(maxWidth.value, itemDp, gapDp)
@@ -62,11 +62,11 @@ fun PagedStrip(
             Column(verticalArrangement = Arrangement.spacedBy(gapDp.dp)) {
                 (shown * perPage until minOf(count, (shown + 1) * perPage)).chunked(perRow).forEach { line ->
                     Row(horizontalArrangement = Arrangement.spacedBy(gapDp.dp), verticalAlignment = Alignment.CenterVertically) {
-                        line.forEach { i -> key(i) { Box(Modifier.size(itemDp.dp), contentAlignment = Alignment.Center) { item(i) } } }
+                        line.forEach { i -> key(i) { Box(Modifier.size(itemDp.dp, itemHeightDp.dp), contentAlignment = Alignment.Center) { item(i) } } }
                     }
                 }
             }
-            if (pages > 1) TurnButton(label, shown, pages, Modifier.size(TURN_DP.dp, itemDp.dp)) { page = (shown + 1) % pages }
+            if (pages > 1) TurnButton(label, shown, pages, Modifier.size(TURN_DP.dp, itemHeightDp.dp)) { page = (shown + 1) % pages }
         }
     }
 }
@@ -178,7 +178,7 @@ internal fun FitText(
 
 class ToolItem(
     val icon: ImageVector, val label: String, val selected: Boolean = false,
-    val enabled: Boolean = true, val onClick: () -> Unit
+    val enabled: Boolean = true, val keepWithPrevious: Boolean = false, val onClick: () -> Unit
 )
 
 private const val TOOL_DP = 46f
@@ -192,7 +192,12 @@ fun ToolButtons(tools: List<ToolItem>, modifier: Modifier = Modifier) {
         val rows = (tools.size + most - 1) / most
         val perRow = (tools.size + rows - 1) / rows
         Column {
-            tools.chunked(perRow).forEach { line ->
+            var start = 0
+            while (start < tools.size) {
+                var end = minOf(start + perRow, tools.size)
+                if (end - start > 1 && tools.getOrNull(end)?.keepWithPrevious == true) end--
+                val line = tools.subList(start, end)
+                start = end
                 Row(Modifier.fillMaxWidth()) {
                     line.forEach { ToolButton(it, Modifier.weight(1f)) }
                     repeat(perRow - line.size) { Spacer(Modifier.weight(1f)) }
