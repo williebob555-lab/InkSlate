@@ -43,7 +43,10 @@ fun HomeScreen(
     /** A new document, into the folder being looked at (null: wherever new documents go). */
     onNewDocument: (File?) -> Unit,
     refreshKey: Int,
-    navigation: NavigationHooks
+    navigation: NavigationHooks,
+    /** The folder to open at; null is the top. See LibraryHome. */
+    openAt: File? = null,
+    openAtKey: Int = 0
 ) {
     val backend = remember { DesktopLibrary(FileRepo()) }
     val platform = remember(navigation) {
@@ -68,7 +71,9 @@ fun HomeScreen(
         onOpenFile = onOpenFile,
         onBrowse = onBrowse,
         onOpenSettings = onOpenSettings,
-        onNewDocument = onNewDocument
+        onNewDocument = onNewDocument,
+        openAt = openAt,
+        openAtKey = openAtKey
     )
 }
 

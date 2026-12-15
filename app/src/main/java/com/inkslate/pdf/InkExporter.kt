@@ -813,7 +813,11 @@ object InkExporter {
      */
     private fun drawText(pdf: PDDocument, cs: PDPageContentStream, s: Stroke) {
         val font = fontFor(s)
-        val box = s.rawBounds()
+        fun measure(text: String): Float = runCatching {
+            font.getStringWidth(sanitise(text)) / 1000f * s.textSize
+        }.getOrDefault(text.length * s.textSize * 0.55f)
+        val set = s.setText(::measure)
+        val box = set.box.toRectF()
 
         // box background, then border, then the text on top
         if (s.boxFillColor != Color.TRANSPARENT) {
@@ -830,22 +834,14 @@ object InkExporter {
             cs.stroke()
         }
 
-        fun measure(text: String): Float = runCatching {
-            font.getStringWidth(sanitise(text)) / 1000f * s.textSize
-        }.getOrDefault(text.length * s.textSize * 0.55f)
-
-        val lines = s.wrapLines(::measure)
-        val contentWidth = box.width() - s.padding * 2f
         val ascent = runCatching {
-            font.fontDescriptor.ascent / 1000f * s.textSize
-        }.getOrDefault(s.textSize * 0.75f)
+            font.fontDescriptor.ascent / 1000f * set.size
+        }.getOrDefault(set.size * 0.75f)
 
         var y = box.top + s.padding + ascent
-        for (line in lines) {
-            val offset = s.lineOffsetX(measure(line), contentWidth)
-            showText(cs, font, s.textSize, s.color, box.left + s.padding + offset, y, line)
-            y += s.textSize * s.lineSpacing
-            if (s.boxHeight > 0f && y > box.bottom) break
+        set.lines.forEachIndexed { i, line ->
+            showText(cs, font, set.size, s.color, box.left + s.padding + set.offsets[i], y, line)
+            y += set.size * s.lineSpacing
         }
     }
 

@@ -40,6 +40,8 @@ class ContextActions(
     val done: () -> Unit,
     val copy: (() -> Unit)? = null,
     val cut: (() -> Unit)? = null,
+    /** Present while something has been copied or cut. */
+    val paste: (() -> Unit)? = null,
     val edit: (() -> Unit)? = null,
     val editLabel: String = "Edit settings",
     val crop: (() -> Unit)? = null,
@@ -242,12 +244,13 @@ private fun LayerProperty(mask: Int?, transfer: (Int, Boolean) -> Unit) {
 
 @Composable
 private fun MoreActions(a: ContextActions) {
-    if (a.copy == null && a.cut == null && a.savePicture == null) return
+    if (a.copy == null && a.cut == null && a.paste == null && a.savePicture == null) return
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreHoriz, "More selection actions") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             listOf(Triple("Copy", Icons.Default.ContentCopy, a.copy), Triple("Cut", Icons.Default.ContentCut, a.cut),
+                Triple("Paste", Icons.Default.ContentPaste, a.paste),
                 Triple("Save as PNG", Icons.Default.SaveAlt, a.savePicture)).forEach { (name, icon, click) ->
                 if (click != null) DropdownMenuItem(text = { Text(name) }, leadingIcon = { Icon(icon, null) },
                     onClick = { open = false; click() })

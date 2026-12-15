@@ -291,6 +291,46 @@ enum class TextFont(val label: String) {
 @Serializable
 enum class TextAlign(val label: String) { LEFT("Left"), CENTER("Centre"), RIGHT("Right") }
 
+/** What a text box does with more words than it has room for. */
+@Serializable
+enum class TextFit {
+    /** Wrap to the width and carry on past the bottom. A box with no height of its own grows. */
+    SPILL_DOWN,
+
+    /** Never wrap: lines run out past the side the alignment leaves open - both, when centred. */
+    SPILL_SIDES,
+
+    /** Wrap, and set the words smaller until all of them are inside. */
+    SHRINK;
+
+    /** Said as what will be seen, which for the sides depends on [align]. */
+    fun label(align: TextAlign): String = when (this) {
+        SPILL_DOWN -> "Spill down"
+        SPILL_SIDES -> when (align) {
+            TextAlign.LEFT -> "Spill right"
+            TextAlign.CENTER -> "Spill both sides"
+            TextAlign.RIGHT -> "Spill left"
+        }
+        SHRINK -> "Shrink to fit"
+    }
+}
+
+/** Below this nothing is gained by shrinking: it could not be read, so the rest spills. */
+private const val SMALLEST_TEXT = 4f
+
+/**
+ * A text stroke set in a particular font: the size it came out at, its lines, how far each starts
+ * from the left of the content, and the box itself. The words may reach outside [box]; that is
+ * what [TextFit] is about.
+ */
+class TextSetting(
+    val size: Float,
+    val lines: List<String>,
+    val offsets: List<Float>,
+    val widths: List<Float>,
+    val box: Box
+)
+
 /** A sampled input point in page space, y increasing downward. */
 @Serializable
 data class InkPoint(val x: Float, val y: Float, val width: Float)
@@ -360,7 +400,9 @@ data class Stroke(
     /** One or more [AnnotationLayers] bits. Old documents decode into layer 1. */
     val layerMask: Int = AnnotationLayers.ONE,
     /** Wall-clock millis of the last edit. Last-writer-wins key when two devices merge. */
-    val updatedUtc: Long = 0L
+    val updatedUtc: Long = 0L,
+    /** What a [Kind.TEXT] stroke does with words its box has no room for. */
+    val textFit: TextFit = TextFit.SPILL_DOWN
 ) {
     @Serializable
     enum class Kind { FREEHAND, LINE, ARROW, RECT, ELLIPSE, TEXT, TABLE, IMAGE }
@@ -483,13 +525,16 @@ data class Stroke(
     fun rawBoundsBox(): Box {
         if (points.isEmpty()) return Box(0f, 0f, 0f, 0f)
         if (kind == Kind.TEXT) {
-            val p = points[0]
-            val lines = wrapLines { estimateWidth(it) }
-            val w = if (boxWidth > 0f) boxWidth
-            else max(8f, lines.maxOfOrNull { estimateWidth(it) } ?: 0f) + padding * 2f
-            val h = if (boxHeight > 0f) boxHeight
-            else max(1, lines.size) * textSize * lineSpacing + padding * 2f
-            return Box(p.x, p.y, p.x + w, p.y + h)
+            // The box and whatever has spilled out of it: culling and erasing go by this, and
+            // words outside their box are still words on the page.
+            val set = setText { estimateWidth(it) }
+            var all = set.box
+            set.lines.forEachIndexed { i, _ ->
+                val left = set.box.left + padding + set.offsets[i]
+                val top = set.box.top + padding + i * set.size * lineSpacing
+                all = all.union(Box(left, top, left + set.widths[i], top + set.size * lineSpacing))
+            }
+            return all
         }
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
@@ -510,6 +555,11 @@ data class Stroke(
         }
         return Box(minX - pad, minY - pad, maxX + pad, maxY + pad)
     }
+
+    /** What a selection frame goes round: a text box's own edges, whatever its words are doing. */
+    fun frameBox(): Box =
+        if (kind == Kind.TEXT && rotation == 0f && points.isNotEmpty()) setText { estimateWidth(it) }.box
+        else boundsBox()
 
     /** Bounds including rotation. */
     fun boundsBox(): Box {
@@ -548,10 +598,49 @@ data class Stroke(
      */
     fun wrapLines(measure: (String) -> Float): List<String> {
         val raw = text ?: return emptyList()
-        val hard = raw.lines()
-        if (boxWidth <= 0f) return hard
+        if (boxWidth <= 0f || textFit == TextFit.SPILL_SIDES) return raw.lines()
+        return wrapAt((boxWidth - padding * 2f).coerceAtLeast(1f), measure)
+    }
 
-        val limit = (boxWidth - padding * 2f).coerceAtLeast(1f)
+    /**
+     * Set [text] as it is to be drawn. [measure] gives a line's width in the font doing the
+     * drawing, at [textSize]; shrinking scales those widths rather than asking again.
+     *
+     * The one place this is worked out, so the screen, both exporters and the box being typed in
+     * cannot disagree about where the words went.
+     */
+    fun setText(measure: (String) -> Float): TextSetting {
+        val p = points.firstOrNull() ?: InkPoint(0f, 0f, 1f)
+        val room = (boxWidth - padding * 2f).coerceAtLeast(1f)
+        var scale = 1f
+        var lines = wrapLines(measure)
+        if (textFit == TextFit.SHRINK && boxWidth > 0f && boxHeight > 0f && !text.isNullOrEmpty()) {
+            val tall = boxHeight - padding * 2f + .01f
+            // A word broken in half to keep its size does not read as fitting.
+            val longest = text.split(' ', '\n').maxOf(measure)
+            fun fits(k: Float): Boolean = longest * k <= room + .01f &&
+                wrapAt(room / k, measure).size * textSize * k * lineSpacing <= tall
+            if (!fits(1f)) {
+                var low = min(1f, SMALLEST_TEXT / textSize.coerceAtLeast(.01f))
+                var high = 1f
+                repeat(12) {
+                    val mid = (low + high) / 2f
+                    if (fits(mid)) low = mid else high = mid
+                }
+                scale = low
+                lines = wrapAt(room / scale, measure)
+            }
+        }
+        val widths = lines.map { if (it.isEmpty()) 0f else measure(it) * scale }
+        val content = if (boxWidth > 0f) room else max(8f, widths.maxOrNull() ?: 0f)
+        val size = textSize * scale
+        val w = if (boxWidth > 0f) boxWidth else content + padding * 2f
+        val h = if (boxHeight > 0f) boxHeight else max(1, lines.size) * size * lineSpacing + padding * 2f
+        return TextSetting(size, lines, widths.map { lineOffsetX(it, content) }, widths, Box(p.x, p.y, p.x + w, p.y + h))
+    }
+
+    private fun wrapAt(limit: Float, measure: (String) -> Float): List<String> {
+        val hard = text.orEmpty().lines()
         val out = ArrayList<String>()
         for (paragraph in hard) {
             if (paragraph.isEmpty()) { out.add(""); continue }
@@ -580,7 +669,22 @@ data class Stroke(
         return out
     }
 
-    private fun estimateWidth(s: String): Float = s.length * textSize * 0.55f
+    /**
+     * A line's width without a font to ask. Near enough to wrap at the right words nearly always,
+     * which one width for every letter was not: "illicit" and "WOMMM" came out the same.
+     */
+    private fun estimateWidth(s: String): Float {
+        var em = 0f
+        for (c in s) em += when {
+            font == TextFont.MONO -> .6f
+            c in "ijl|'`.,:;!" -> .25f
+            c in " tfrI()[]/\\-\"" -> .3f
+            c in "mwMW@%" -> .87f
+            c.isUpperCase() -> .68f
+            else -> .55f
+        }
+        return em * textSize * if (bold) 1.06f else 1f
+    }
 
     fun lineOffsetX(lineWidth: Float, boxContentWidth: Float): Float = when (align) {
         TextAlign.LEFT -> 0f

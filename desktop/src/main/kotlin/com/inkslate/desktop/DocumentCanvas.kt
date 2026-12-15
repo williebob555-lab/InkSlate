@@ -70,6 +70,24 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** Where the pages are, as last laid out, for what is drawn over them from outside the canvas. */
+class PageMap {
+    var slots by mutableStateOf<List<PageSlot>>(emptyList())
+
+    /** A point in ink coordinates on [page], as a place in the window [viewport] looks through. */
+    fun toScreen(page: Int, x: Float, y: Float, viewport: Viewport): Offset {
+        val slot = slots.firstOrNull { it.index == page } ?: return Offset.Zero
+        val doc = slot.fromInk(x, y)
+        return viewport.docToScreen(doc.x, doc.y)
+    }
+
+    /** The page under the middle of the window, or the nearest to it. */
+    fun inView(viewport: Viewport): PageSlot? {
+        val at = viewport.centreOfView().let(viewport::screenToDoc)
+        return slots.minByOrNull { it.distanceSq(at.x, at.y) }
+    }
+}
+
 /** One page placed in document space. */
 class PageSlot(
     val index: Int,
@@ -159,7 +177,7 @@ fun DocumentCanvas(
     newId: () -> String,
     onCommitted: (Op) -> Unit,
     onEditText: (Stroke) -> Unit,
-    onPlaceText: (Float, Float, Int) -> Unit,
+    onPlaceText: (Float, Float, Int, InkBox?) -> Unit,
     onStampPlaced: () -> Unit = {},
     onDrew: (InkBox) -> Unit = {},
     /** For inputs bound to undo and redo - a thumb button, by default. See InputBindings. */
@@ -188,6 +206,10 @@ fun DocumentCanvas(
     recentre: () -> Unit = {},
     /** The file shown, for the music tools' marks and gestures (InkSheets); null for none. */
     musicPath: String? = null,
+    /** Told where the pages are, for what is laid over them: the text box being typed in. */
+    map: PageMap? = null,
+    /** The mark whose text is open in that box, which is not drawn under it. */
+    hiddenId: String? = null,
     modifier: Modifier = Modifier
 ) {
     // Drawn again when the music tools change what they lay on the pages.
@@ -319,6 +341,25 @@ fun DocumentCanvas(
      * stroke doing the growing.
      */
     val pages = rememberUpdatedState(slots)
+    androidx.compose.runtime.SideEffect { map?.slots = slots }
+    val hidden by rememberUpdatedState(hiddenId)
+    val onCanvas by rememberUpdatedState(canvas != null)
+    var carried by remember { mutableStateOf<Carry?>(null) }
+    // Something held near the edge of the window scrolls the pages under it, so one that is out
+    // of sight can be reached without letting go.
+    LaunchedEffect(carried) {
+        val held = carried ?: return@LaunchedEffect
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (!held.travelled || pages.value.size < 2 || !layout.isContinuous) continue
+            val x = com.inkslate.core.PageDrop.edgeScroll(held.at.x, viewport.viewSize.width, 48f, 14f)
+            val y = com.inkslate.core.PageDrop.edgeScroll(held.at.y, viewport.viewSize.height, 48f, 14f)
+            if (x != 0f || y != 0f) {
+                viewport.panBy(x, y)
+                held.follow()
+            }
+        }
+    }
 
     /** And what is selected, for the same reason: the gesture outlives any change to it. */
     val chosen = rememberUpdatedState(selection)
@@ -780,7 +821,10 @@ fun DocumentCanvas(
                         onCaptureRegion = onCaptureRegion,
                         wordsUnder = wordsUnder,
                         action = action,
-                        rulerOwner = rulerOwner
+                        rulerOwner = rulerOwner,
+                        pages = { if (onCanvas) emptyList() else pages.value },
+                        onCarry = { carried = it },
+                        hiddenId = hidden
                     )
                 }
             }
@@ -817,7 +861,8 @@ fun DocumentCanvas(
                                 tileAlpha = rasters[slot.index]?.shown(fadeNow) ?: 1f,
                                 overview = overviews[slot.index],
                                 strokes = byPage[slot.index].orEmpty(),
-                                visibleStrokes = regions[slot.index]?.query(onScreen).orEmpty(),
+                                visibleStrokes = regions[slot.index]?.query(onScreen).orEmpty()
+                                    .let { all -> if (hiddenId == null) all else all.filter { it.id != hiddenId } },
                                 selection = selection,
                                 live = if (livePage == slot.index) live else emptyList(),
                                 pending = pending?.takeIf { it.pageIndex == slot.index },
@@ -837,6 +882,25 @@ fun DocumentCanvas(
                                 images = images,
                                 marks = musicPath?.let { path -> marksVersion.let { com.inkslate.core.Perform.pageMarks?.invoke(path, slot.index, extents.getOrNull(slot.index)?.width ?: slot.width, extents.getOrNull(slot.index)?.height ?: slot.height) } }
                             )
+                        }
+                    }
+                    // What is in the hand, where it hangs over the edge of the page it came from.
+                    // Only that part: the rest was drawn with its page, and translucent ink laid
+                    // down twice is a different colour.
+                    carried?.takeIf { canvas == null }?.let { held ->
+                        slots.firstOrNull { it.index == held.page }?.let { from ->
+                            clipRect(
+                                from.originX, from.originY, from.originX + from.width, from.originY + from.height,
+                                clipOp = androidx.compose.ui.graphics.ClipOp.Difference
+                            ) {
+                                translate(from.originX - from.inkLeft, from.originY - from.inkTop) {
+                                    for (s in byPage[held.page].orEmpty()) if (s.id in held.ids) when (s.kind) {
+                                        Stroke.Kind.TEXT -> drawTextStroke(s, textMeasurer)
+                                        Stroke.Kind.IMAGE -> drawImageStroke(s, images)
+                                        else -> drawStroke(s)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

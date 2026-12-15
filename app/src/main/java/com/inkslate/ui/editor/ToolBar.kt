@@ -155,7 +155,6 @@ class ToolBarActions(
     val onClearSelection: () -> Unit,
     val onPaste: () -> Unit,
     val canPaste: Boolean,
-    val onInsertTable: (Int, Int) -> Unit,
     /**
      * Step the input switch on. The argument is which pen button was held as it was tapped -
      * 0 for none - which is how the hidden button profiles are reached.
@@ -261,6 +260,7 @@ fun ToolBar(
                         done = actions.onClearSelection,
                         copy = actions.onCopySelection,
                         cut = actions.onCutSelection,
+                        paste = if (actions.canPaste) actions.onPaste else null,
                         edit = actions.onEditStamp ?: actions.onEditText,
                         editLabel = if (actions.onEditText != null) "Edit text" else "Edit settings",
                         crop = if (canCrop) actions.onBeginCrop else null,
@@ -552,13 +552,10 @@ fun ToolBar(
                             ToolButton(Icons.Default.TextFields, "Text", cfg.tool == Tool.TEXT) {
                                 change { state.edit { it.tool = Tool.TEXT } }
                             }
-                            // Tables, captures, rulers, stamps and pictures are for homework; music is
+                            // Captures, rulers, stamps and pictures are for homework; music is
                             // marked in pen and text.
                             ToolButton(Icons.Default.Interests, "Shapes", shapesOpen) { actions.onToggleShapes() }
                             if (!com.inkslate.AppFlavor.musicView) {
-                                ToolButton(Icons.Default.GridOn, "Table", false) {
-                                    actions.onInsertTable(state.tableRows, state.tableCols)
-                                }
                                 ToolButton(Icons.Default.CropFree, "Capture", cfg.tool == Tool.REGION) {
                                     change { state.edit { it.tool = Tool.REGION } }
                                 }
@@ -570,14 +567,15 @@ fun ToolBar(
                                 ToolButton(Icons.Default.Image, "Picture", false) { actions.onInsertPicture() }
                                 ToolButton(Icons.Default.PhotoCamera, "Photo", false) { actions.onTakePhoto() }
                             }
-                            if (actions.canPaste) {
-                                ToolButton(Icons.Default.ContentPaste, "Paste", false) { actions.onPaste() }
-                            }
                         }
                     }
                 }
                 ToolDivider()
-                // These never disappear into the scroller.
+                // These never disappear into the scroller. Paste is one of them while there is
+                // something to paste: at the far end of the scrolling row it could not be found.
+                if (actions.canPaste) {
+                    ToolButton(Icons.Default.ContentPaste, "Paste", false) { actions.onPaste() }
+                }
                 ToolButton(Icons.AutoMirrored.Filled.Undo, "Undo", false, enabled = actions.canUndo) {
                     actions.onUndo()
                 }
@@ -640,15 +638,6 @@ fun ToolBar(
                         range = 0.1f..1f,
                         display = { "${(it * 100).toInt()}%" }
                     ) { v -> change { state.edit { it.opacity = v } } }
-
-                    if (cfg.tool == Tool.TEXT) {
-                        SliderRow(
-                            label = "Text size",
-                            value = cfg.textSize,
-                            range = 6f..64f,
-                            display = { "%.0f".format(it) }
-                        ) { v -> change { state.edit { it.textSize = v } } }
-                    }
 
                     if (cfg.tool == Tool.SELECT) {
                         // The same drag, doing the same job, in whichever shape suits what is

@@ -142,7 +142,15 @@ fun LibraryHome(
     /** A new document, into the folder being looked at (null: wherever new documents go). */
     onNewDocument: (File?) -> Unit,
     /** Add files with the host platform's native picker into the folder being looked at. */
-    onImport: ((File?) -> Unit)? = null
+    onImport: ((File?) -> Unit)? = null,
+    /**
+     * A folder to open at, rather than the top: the one the document in front is in, when another
+     * is being opened beside it. Home works the same there as anywhere - back goes up towards the
+     * top of Home - even for a folder that was never added to it.
+     */
+    openAt: File? = null,
+    /** Changed to go to [openAt] again when Home is already showing. */
+    openAtKey: Int = 0
 ) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -152,6 +160,9 @@ fun LibraryHome(
     // Where we are below Home. With one folder added, Home is that folder and the trail starts
     // inside it; with several, the trail starts at one of them.
     var trail by remember { mutableStateOf<List<File>>(emptyList()) }
+    // Until the way to [openAt] is known nothing is listed: the top of Home flashing past first
+    // looks like having been sent to the wrong place.
+    var arriving by remember { mutableStateOf(openAt != null) }
     val home = roots.singleOrNull()
     val here: File? = trail.lastOrNull() ?: home
     val atTop = trail.isEmpty()
@@ -237,7 +248,17 @@ fun LibraryHome(
         if (trail.isNotEmpty() && !trail.last().isDirectory) trail = trail.takeWhile { it.isDirectory }
     }
 
-    LaunchedEffect(refreshKey, reload, trail, deep, searching) {
+    LaunchedEffect(openAtKey) {
+        trail = if (openAt == null) emptyList() else withContext(Dispatchers.IO) {
+            if (openAt.isDirectory) pathTo(openAt, backend.libraryFolders()) else emptyList()
+        }
+        query = ""
+        selected = emptySet()
+        arriving = false
+    }
+
+    LaunchedEffect(refreshKey, reload, trail, deep, searching, arriving) {
+        if (arriving) return@LaunchedEffect
         loading = docs.isEmpty() && folders.isEmpty()
         show(load())
         loading = false
@@ -248,7 +269,7 @@ fun LibraryHome(
     LaunchedEffect(trail, deep, searching) {
         while (true) {
             delay(HOME_REFRESH_MS)
-            if (drag.active) continue
+            if (drag.active || arriving) continue
             val fresh = load()
             if (fresh != shownLoaded) show(fresh)
         }

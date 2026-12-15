@@ -122,7 +122,12 @@ class WorkspaceUiTest {
 
             // A second, from Home again, by way of the new-tab button.
             onNodeWithContentDescription("Open another document").performClick()
-            settle()
+            // It opens on the folder the document in front is in, as a folder inside Home.
+            waitFor("the folder Alpha is in") {
+                onAllNodes(hasText("Search in ${dir.name}"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                    onAllNodes(hasText("Beta", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            shot("1b-another-from-this-folder")
             onAllNodes(hasText("Beta", substring = true), useUnmergedTree = true).onFirst().performClick()
             waitFor("Beta to open") { count("Close Beta.pdf") == 1 }
             shot("2-beta")

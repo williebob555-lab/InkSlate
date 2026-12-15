@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
@@ -41,6 +42,7 @@ import com.inkslate.core.ScribbleErase
 import com.inkslate.core.StylusButtonAction
 import com.inkslate.core.InputMode
 import com.inkslate.core.ToolConfig
+import com.inkslate.core.withTextFrame
 
 private typealias Op = InkModel.Op
 
@@ -1489,7 +1491,10 @@ class DrawingView @JvmOverloads constructor(
     }
 
     /** Raised when the TEXT tool is tapped, or an existing text object is double-tapped. */
-    var onTextRequested: ((pageX: Float, pageY: Float, existing: Stroke?) -> Unit)? = null
+    var onTextRequested: ((TextRequest) -> Unit)? = null
+
+    /** Text wanted at a point - [existing] if there is some there - or in a box dragged out. */
+    class TextRequest(val page: Int, val x: Float, val y: Float, val existing: Stroke?, val width: Float? = null, val height: Float? = null)
 
     /** Raised when a table cell is double-tapped, so the host can prompt for its contents. */
     var onCellRequested: ((table: Stroke, row: Int, col: Int) -> Unit)? = null
@@ -2984,36 +2989,108 @@ class DrawingView @JvmOverloads constructor(
         strokes.removeAll(sel.toSet()); strokes.addAll(0, sel); changed()
     }
 
+    // ---- text being typed ----------------------------------------------------
+
     /**
-     * Place a text box. [boxWidth] of 0 means the text never wraps and the box hugs its content.
+     * The mark whose text is open in a box over the page, which is not drawn while it is.
+     *
+     * The words are shown live in the box itself; drawing the old ones underneath would put two
+     * versions of the same sentence on top of each other.
      */
-    fun addText(
-        pageX: Float,
-        pageY: Float,
-        text: String,
-        size: Float,
-        textColor: Int,
-        bold: Boolean = false,
-        italic: Boolean = false,
-        font: TextFont = TextFont.SANS,
-        align: TextAlign = TextAlign.LEFT,
-        boxWidth: Float = 0f,
-        boxFillColor: Int = android.graphics.Color.TRANSPARENT,
-        boxBorder: Boolean = false,
-        link: String? = null
-    ) {
-        if (text.isBlank()) return
-        val s = Stroke(
-            id = ids.next(), kind = StrokeKind.TEXT, color = textColor, baseWidth = 1f,
-            points = listOf(InkPoint(pageX, pageY, 1f)), text = text, textSize = size,
-            bold = bold, italic = italic, font = font, align = align, pageIndex = livePage,
-            boxWidth = boxWidth, boxFillColor = boxFillColor, boxBorder = boxBorder,
-            link = link, opacity = opacity,
-            layerMask = writeLayerMask(livePage, pageX, pageY), updatedUtc = now()
-        )
-        strokes.add(s); pushOp(Op(listOf(s), emptyList()))
-        growCanvasForAll(listOf(s)); changed()
+    var editingTextId: String? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** The part of [page] that shows, in its own points: where a new text box may go. */
+    fun paperOf(page: Int): Box? {
+        val slot = slots.getOrNull(page) ?: return null
+        if (canvas?.isUnbounded == true) {
+            val o = originOf(page)
+            val seen = RectF(0f, 0f, width.toFloat(), height.toFloat()).also { viewToPage.mapRect(it) }
+            return Box(seen.left - o[0], seen.top - o[1], seen.right - o[0], seen.bottom - o[1])
+        }
+        return Box(slot.cropLeft, slot.cropTop, slot.cropLeft + slot.visibleWidth, slot.cropTop + slot.visibleHeight)
     }
+
+    /** A point on [page] as a place in this view. */
+    fun pageToScreen(page: Int, x: Float, y: Float): PointF {
+        val o = originOf(page)
+        val at = floatArrayOf(x + o[0], y + o[1])
+        pageToView.mapPoints(at)
+        return PointF(at[0], at[1])
+    }
+
+    fun screenScale(): Float = currentScale()
+
+    /** Slide the page up or down, if need be, until a line from [top] to [bottom] can be seen. */
+    fun reveal(top: Float, bottom: Float) {
+        val margin = 20f * resources.displayMetrics.density
+        // Tabs and the document's buttons lie over the top of the page.
+        val head = 64f * resources.displayMetrics.density
+        val dy = when {
+            bottom > height - margin -> height - margin - bottom
+            top < head -> (head - top).coerceAtMost((height - margin - bottom).coerceAtLeast(0f))
+            else -> 0f
+        }
+        if (abs(dy) < 1f) return
+        pageToView.postTranslate(0f, dy)
+        syncInverse(); invalidate()
+        onTransformChanged?.invoke(); reportVisiblePages(); scheduleDetail()
+    }
+
+    /**
+     * Put finished text on the page as one undo step: new, changed, or gone if it was emptied.
+     *
+     * [next] is on the page it was typed on, and is moved to another if that is where its box was
+     * dragged. Returns what was placed, or null if there is nothing to show for it.
+     */
+    fun finishText(existing: Stroke?, next: Stroke): Stroke? {
+        editingTextId = null
+        if (next.text.isNullOrBlank()) {
+            if (existing != null) deleteStroke(existing)
+            return null
+        }
+        if (next === existing) return existing
+        val placed = settledText(next)
+        if (existing != null) {
+            // Rubbed out meanwhile, here or on another device: typing in it is wanting it back.
+            val i = strokes.indexOfFirst { it.id == existing.id }
+            val was = strokes.getOrNull(i)
+            if (i >= 0) strokes[i] = placed else strokes.add(placed)
+            growCanvasForAll(listOf(placed))
+            pushOp(Op(listOf(placed), listOfNotNull(was)))
+            changed()
+            return placed
+        }
+        val at = placed.points.first()
+        val added = placed.copy(
+            id = ids.next(), opacity = opacity, layerMask = writeLayerMask(placed.pageIndex, at.x, at.y)
+        )
+        strokes.add(added)
+        growCanvasForAll(listOf(added))
+        pushOp(Op(listOf(added), emptyList()))
+        changed()
+        return added
+    }
+
+    private fun settledText(s: Stroke): Stroke {
+        if (canvas != null || slots.isEmpty()) return s
+        val from = originOf(s.pageIndex)
+        val landing = com.inkslate.core.PageDrop.landing(s.frameBox().offset(from[0], from[1]), landingPages()) ?: return s
+        val to = originOf(landing.page)
+        val dx = from[0] - to[0] + landing.dx
+        val dy = from[1] - to[1] + landing.dy
+        if (landing.page == s.pageIndex && dx == 0f && dy == 0f) return s
+        return s.copy(points = s.points.map { it.copy(x = it.x + dx, y = it.y + dy) }, pageIndex = landing.page)
+    }
+
+    private fun landingPages(): List<Pair<Int, Box>> =
+        com.inkslate.core.PageArranger.drawRange(slots.size, layout, currentPage)
+            .map { slots[it] }
+            .map { it.index to Box(it.rect.left, it.rect.top, it.rect.right, it.rect.bottom) }
 
     /** Flash a set of rectangles on a page, to show where a search result sits. */
     fun flashHighlight(page: Int, rects: List<RectF>) {
@@ -3119,7 +3196,8 @@ class DrawingView @JvmOverloads constructor(
         val c = viewCenterInPage()
         val target = writeLayerMask(livePage, c[0], c[1])
         val pasted = Stamps.regroup(InkClipboard.paste(ids, c[0], c[1], pageWidthPt, pageHeightPt)) { ids.next() }
-            .map { it.copy(layerMask = target) }
+            // The page it was copied from means nothing here: it goes on the one being looked at.
+            .map { it.copy(layerMask = target, pageIndex = livePage) }
         if (pasted.isEmpty()) return 0
         strokes.addAll(pasted)
         growCanvasForAll(pasted)
@@ -3200,6 +3278,7 @@ class DrawingView @JvmOverloads constructor(
             ow == 0 || oh == 0 -> fitWidth()
             else -> { clampTranslation(); syncInverse() }
         }
+        onTransformChanged?.invoke()
         // A camera asked for before the view had been measured is applied here, the moment it
         // can be. Without this, reopening a document was a race the restore usually lost on a
         // cold start, and the position was silently dropped rather than visibly wrong - which is
@@ -3603,12 +3682,13 @@ class DrawingView @JvmOverloads constructor(
             )
             val queryStarted = System.nanoTime()
             val preview = noteGridPreviewStrokes?.takeIf { slot.index == livePage }
-            val onPage = preview?.filter { RectF.intersects(it.bounds(), localViewport) } ?: if (enhancementsReady) strokeRegions[slot.index]?.query(
+            val hidden = editingTextId
+            val onPage = (preview?.filter { RectF.intersects(it.bounds(), localViewport) } ?: if (enhancementsReady) strokeRegions[slot.index]?.query(
                 com.inkslate.core.Box(
                     localViewport.left, localViewport.top,
                     localViewport.right, localViewport.bottom
                 )
-            ).orEmpty() else emptyList()
+            ).orEmpty() else emptyList()).let { all -> if (hidden == null) all else all.filter { it.id != hidden } }
             queryNs += System.nanoTime() - queryStarted
             val focus = floatArrayOf(inkFocusX, inkFocusY)
             viewToPage.mapPoints(focus)
@@ -3623,7 +3703,7 @@ class DrawingView @JvmOverloads constructor(
             }
             val layered = pageFilters.isNotEmpty() || visibleLayerMask != AnnotationLayers.ONE ||
                 !visibleOpacityIsFull || nonDefaultMembership
-            val cacheEligible = preview == null && pageFilters.isEmpty() && visibleLayerMask != 0 && visibleOpacityIsFull
+            val cacheEligible = preview == null && hidden == null && pageFilters.isEmpty() && visibleLayerMask != 0 && visibleOpacityIsFull
             val cameraMoving = gesturing || !scroller.isFinished
             // Raster chunks are a pressure valve, not the normal renderer. Direct vectors stay
             // sharper and update immediately while every visible path fits in the geometry cache.
@@ -3668,6 +3748,8 @@ class DrawingView @JvmOverloads constructor(
             canvas.restore()
         }
         canvas.restore()
+
+        drawCarried(canvas)
 
         drawSelectionChrome(canvas)
 
@@ -3922,6 +4004,26 @@ class DrawingView @JvmOverloads constructor(
         return pts
     }
 
+    /**
+     * The part of a selection being dragged that hangs over the edge of its page.
+     *
+     * Each page clips its own ink, which is right for ink at rest and wrong for something in the
+     * hand: it vanished at the edge of the page it came from. Only what is outside that page is
+     * drawn here, so translucent ink is never laid down twice.
+     */
+    private fun drawCarried(canvas: Canvas) {
+        if (grab != Grab.MOVE || selectionAtGrab.isEmpty() || this.canvas != null) return
+        val carried = selectedStrokes()
+        val slot = slots.getOrNull(carried.firstOrNull()?.pageIndex ?: return) ?: return
+        val o = originOf(slot.index)
+        val save = canvas.save()
+        canvas.concat(pageToView)
+        canvas.clipOutRect(slot.rect)
+        canvas.translate(o[0], o[1])
+        drawLayeredStrokes(canvas, carried, emptyList())
+        canvas.restoreToCount(save)
+    }
+
     private fun drawSelectionChrome(canvas: Canvas) {
         if (selection.isEmpty()) return
         // A lone line gets a handle on each end and no frame: a frame around a diagonal line is
@@ -3955,6 +4057,10 @@ class DrawingView @JvmOverloads constructor(
     private fun selectionBounds(): RectF? {
         val sel = selectedStrokes()
         if (sel.isEmpty()) return null
+        sel.singleOrNull()?.takeIf { it.kind == StrokeKind.TEXT }?.let { st ->
+            val o = originOf(st.pageIndex)
+            return st.frameBox().toRectF().also { it.offset(o[0], o[1]) }
+        }
         var out: RectF? = null
         for (st in sel) {
             val o = originOf(st.pageIndex)
@@ -4180,6 +4286,7 @@ class DrawingView @JvmOverloads constructor(
             buttonAction == StylusButtonAction.ERASE
         var t = when {
             forceErase -> Tool.ERASER
+            isFinger && fingerServesText() -> Tool.PAN
             buttonAction == StylusButtonAction.PROFILE -> configForButton(heldButton).tool
             buttonAction.heldTool != null -> buttonAction.heldTool!!
             else -> tool
@@ -4225,6 +4332,19 @@ class DrawingView @JvmOverloads constructor(
                 // that landed and lifted without moving - so writing near the edge still writes,
                 // and the pen never turns pages at all.
                 val tapped = pending
+                // The text tool is picked for the pen, but words are as often placed with a
+                // finger. A finger has its own tool, so its tap used to pan or leave a dot.
+                if (tapped != null && !tapped.isStylus && fingerServesText()) {
+                    val x = tapped.startX
+                    val y = tapped.startY
+                    discardPending()
+                    toDoc(x, y)
+                    livePage = pageAtDoc(tmpPts[0], tmpPts[1])
+                    toPage(x, y)
+                    liveLayerMask = writeLayerMask(livePage, tmpPts[0], tmpPts[1])
+                    onTextRequested?.invoke(TextRequest(livePage, tmpPts[0], tmpPts[1], textAt(tmpPts[0], tmpPts[1])))
+                    return true
+                }
                 // A tap on a link opens it - text given a web address, or a link the PDF already
                 // had - rather than making a dot. Not while placing text or selecting, where a tap
                 // means those.
@@ -4257,14 +4377,15 @@ class DrawingView @JvmOverloads constructor(
                     }
                 }
                 // A tap has to keep working: placing a stamp, selecting an object, deselecting.
-                commitPending()
-                if (live != null && liveKind == StrokeKind.FREEHAND && t == Tool.DRAW) {
+                // Committing can change hands, and so the tool; the gesture ends as it began.
+                val ending = commitPending() ?: t
+                if (live != null && liveKind == StrokeKind.FREEHAND && ending == Tool.DRAW) {
                     for (h in 0 until event.historySize) {
                         recordScribbleMotion(event.getHistoricalX(h), event.getHistoricalY(h), event.getHistoricalEventTime(h))
                     }
                     recordScribbleMotion(event.x, event.y, event.eventTime)
                 }
-                onUp(cancelled = false, t = t)
+                onUp(cancelled = false, t = ending)
                 gestureConfig = null
             }
             MotionEvent.ACTION_CANCEL -> { abandonGesture(); gestureConfig = null }
@@ -4360,9 +4481,11 @@ class DrawingView @JvmOverloads constructor(
                 eraseAt(e.x, e.y)
             }
             Tool.TEXT -> {
+                // Nothing opens until the pen lifts: a press that moves is carrying the text under
+                // it, and a window opened mid-press took the rest of the gesture with it.
                 toPage(e.x, e.y)
-                val hit = topmostAt(tmpPts[0], tmpPts[1])
-                onTextRequested?.invoke(tmpPts[0], tmpPts[1], hit?.takeIf { it.kind == StrokeKind.TEXT })
+                textPress = floatArrayOf(tmpPts[0], tmpPts[1], e.x, e.y)
+                textPressed = textAt(tmpPts[0], tmpPts[1])
             }
             Tool.PAN -> {
                 // nothing to set up: the drag itself is the gesture
@@ -4544,7 +4667,7 @@ class DrawingView @JvmOverloads constructor(
             t == Tool.REGION -> {
                 appendLive(e.x, e.y, e.pressure, isStylus, Tool.RECT)
             }
-            t == Tool.TEXT -> Unit
+            t == Tool.TEXT -> moveTextPress(e)
             else -> {
                 // Stylus digitisers report far faster than the display refreshes; consuming the
                 // historical samples is most of the smoothness win on handwriting.
@@ -4805,7 +4928,7 @@ class DrawingView @JvmOverloads constructor(
                 invalidate()
             }
             Tool.SELECT -> endSelectGesture(cancelled)
-            Tool.TEXT -> Unit
+            Tool.TEXT -> endTextPress(cancelled)
             else -> commitLive(cancelled)
         }
         drawingPointerId = -1
@@ -4909,17 +5032,21 @@ class DrawingView @JvmOverloads constructor(
      * Order matters: the down is delivered first so the stroke starts at the right point and on
      * the right page, then each buffered move in the order it arrived.
      */
-    private fun commitPending() {
-        val p = pending ?: return
+    private fun commitPending(): Tool? {
+        val p = pending ?: return null
         pending = null
         // This is the moment the touch is known to be a stroke and not the first finger of a
         // pinch, so it is the moment the profile may switch. Resolving the tool afterwards
         // matters: it has to come from the profile the stroke will actually be drawn with.
-        if (autoSwitchInput && !p.isStylus) switchInputMode(InputMode.TOUCH)
-        val t = if (p.forceErase) Tool.ERASER else tool
+        val forText = !p.isStylus && fingerServesText()
+        if (autoSwitchInput && !p.isStylus && !forText) switchInputMode(InputMode.TOUCH)
+        var t = if (p.forceErase) Tool.ERASER else if (forText) Tool.PAN else tool
+        // A finger leaves a temporary selection the same way the pen does: by touching elsewhere.
+        if (t == Tool.SELECT && leaveTemporarySelection(p.startX, p.startY)) t = tool
         onDown(p.down, p.pointerIndex, p.isStylus, t)
         for (m in p.moves) onMove(m, p.isStylus, t)
         p.recycle()
+        return t
     }
 
     private fun switchInputMode(wanted: InputMode) {
@@ -4979,6 +5106,11 @@ class DrawingView @JvmOverloads constructor(
         live = null
         eraserCursor = null
         marquee = null
+        if (textPress != null) {
+            textPress = null
+            textPressed = null
+            if (grab == Grab.MOVE) { selection.clear(); onSelectionChanged?.invoke(0) }
+        }
         grab = Grab.NONE
         selectionAtGrab = emptyList()
         velocityTracker?.recycle()
@@ -5204,9 +5336,14 @@ class DrawingView @JvmOverloads constructor(
             val path = ArrayList<Float>(l.size * 2)
             l.forEach { p -> path.add(p.x); path.add(p.y) }
             val previousReach = liveEraser
-            liveEraser = max(3f, finished.baseWidth * 2.25f)
-            eraseAlong(path)
-            liveEraser = previousReach
+            // Unlike the eraser tool, a scratch has no visible radius cursor. Its reach must
+            // match the drawn line, otherwise empty space beside ink can silently delete it.
+            liveEraser = finished.baseWidth / 2f
+            try {
+                eraseAlong(path)
+            } finally {
+                liveEraser = previousReach
+            }
             if (erasedThisGesture.isNotEmpty()) {
                 pushEraseOp()
                 invalidate()
@@ -5501,6 +5638,74 @@ class DrawingView @JvmOverloads constructor(
                 it.hitTest(px, py, 4f)
         }
 
+    // ---- the text tool -------------------------------------------------------
+
+    /** Where the text tool went down: page x, page y, view x, view y. */
+    private var textPress: FloatArray? = null
+    private var textPressed: Stroke? = null
+    private val textDragSlopPx = 8f * resources.displayMetrics.density
+
+    /**
+     * While the pen has the text tool, the finger works for it: a tap places or opens text, and a
+     * drag moves the page - whatever the finger is set to draw with the rest of the time.
+     */
+    private fun fingerServesText(): Boolean =
+        activeMode == InputMode.PEN && penConfig.tool == Tool.TEXT && touchConfig.tool != Tool.TEXT &&
+            !fitWholePage && armedPlacement == null && cropTargetId == null
+
+    /** Text under a point, even where ink has since been drawn over it. */
+    private fun textAt(px: Float, py: Float): Stroke? = strokes.lastOrNull {
+        it.kind == StrokeKind.TEXT && it.pageIndex == livePage && it.id != editingTextId &&
+            (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0 && it.hitTest(px, py, 6f)
+    }
+
+    /** With the text tool, dragging text moves it - no trip to Select and back for a nudge. */
+    private fun moveTextPress(e: MotionEvent) {
+        val press = textPress ?: return
+        if (grab != Grab.MOVE) {
+            if (marquee == null && hypot(e.x - press[2], e.y - press[3]) < textDragSlopPx) return
+            val text = textPressed
+            if (text == null) {
+                // Nothing under the press: the drag is the box the words are to go in.
+                toPage(e.x, e.y)
+                marquee = RectF(
+                    min(press[0], tmpPts[0]), min(press[1], tmpPts[1]),
+                    max(press[0], tmpPts[0]), max(press[1], tmpPts[1])
+                )
+                return
+            }
+            selection.clear(); selection.add(text.id)
+            grabStartPage = floatArrayOf(press[0], press[1])
+            grabStartView = floatArrayOf(press[2], press[3])
+            selBoundsAtGrab = selectionBoundsLocal() ?: RectF()
+            selectionAtGrab = selectedStrokes()
+            rememberGrabIndices()
+            grabIsStamp = false
+            grab = Grab.MOVE
+        }
+        updateSelectGesture(e)
+    }
+
+    private fun endTextPress(cancelled: Boolean) {
+        val press = textPress
+        val text = textPressed
+        textPress = null
+        textPressed = null
+        if (grab == Grab.MOVE) {
+            endSelectGesture(cancelled)
+            selection.clear()
+            onSelectionChanged?.invoke(0)
+        } else if (!cancelled && press != null) {
+            val drawn = marquee
+            onTextRequested?.invoke(
+                if (drawn != null && drawn.width() >= com.inkslate.core.MIN_TEXT_BOX)
+                    TextRequest(livePage, drawn.left, drawn.top, null, drawn.width(), drawn.height())
+                else TextRequest(livePage, press[0], press[1], text)
+            )
+        }
+        marquee = null
+    }
+
     // ---- selection gestures --------------------------------------------------
 
     private fun leaveTemporarySelection(vx: Float, vy: Float): Boolean {
@@ -5517,6 +5722,7 @@ class DrawingView @JvmOverloads constructor(
     private fun beginSelectGesture(e: MotionEvent, doubleTap: Boolean) {
         toPage(e.x, e.y)
         grabStartPage = floatArrayOf(tmpPts[0], tmpPts[1])
+        grabStartView = floatArrayOf(e.x, e.y)
         selBoundsAtGrab = selectionBoundsLocal() ?: RectF()
         selectionAtGrab = selectedStrokes()
         rememberGrabIndices()
@@ -5552,7 +5758,8 @@ class DrawingView @JvmOverloads constructor(
         if (doubleTap) {
             when (hit.kind) {
                 StrokeKind.TEXT -> {
-                    onTextRequested?.invoke(hit.points[0].x, hit.points[0].y, hit); grab = Grab.NONE; return
+                    grab = Grab.NONE
+                    onTextRequested?.invoke(TextRequest(hit.pageIndex, hit.points[0].x, hit.points[0].y, hit)); return
                 }
                 StrokeKind.TABLE -> {
                     val cell = cellAt(hit, grabStartPage[0], grabStartPage[1])
@@ -5599,14 +5806,24 @@ class DrawingView @JvmOverloads constructor(
                 min(grabStartPage[0], px), min(grabStartPage[1], py),
                 max(grabStartPage[0], px), max(grabStartPage[1], py)
             )
-            Grab.MOVE -> applyLiveTransform(
-                Matrix().apply { setTranslate(px - grabStartPage[0], py - grabStartPage[1]) }
-            )
+            Grab.MOVE -> {
+                carriedTo[0] = e.x; carriedTo[1] = e.y
+                followCarried()
+                startEdgeScroll()
+            }
             Grab.TL, Grab.TR, Grab.BL, Grab.BR -> {
                 val b = selBoundsAtGrab
                 if (b.width() < 0.5f || b.height() < 0.5f) return
                 val anchorX = if (grab == Grab.TL || grab == Grab.BL) b.right else b.left
                 val anchorY = if (grab == Grab.TL || grab == Grab.TR) b.bottom else b.top
+                selectionAtGrab.singleOrNull()?.takeIf { it.kind == StrokeKind.TEXT && it.rotation == 0f }?.let { text ->
+                    val i = grabIndices.getOrElse(0) { -1 }
+                    if (i in strokes.indices && strokes[i].id == text.id) {
+                        strokes[i] = text.withTextFrame(anchorX, anchorY, px, py).copy(updatedUtc = now())
+                        contentMoved()
+                    }
+                    return
+                }
                 var sx = (px - anchorX) / (grabStartPage[0] - anchorX)
                 var sy = (py - anchorY) / (grabStartPage[1] - anchorY)
                 if (!sx.isFinite() || abs(sx) < 0.04f) sx = 0.04f
@@ -5646,6 +5863,86 @@ class DrawingView @JvmOverloads constructor(
             }
             Grab.NONE -> Unit
         }
+    }
+
+    // ---- carrying a selection to another page --------------------------------
+
+    /** Where the press that began the drag landed, and where the pointer is now, in view pixels. */
+    private var grabStartView = floatArrayOf(0f, 0f)
+    private val carriedTo = floatArrayOf(0f, 0f)
+    private var edgeScrolling = false
+
+    /**
+     * Pages scroll under a selection held near the edge of the screen, so one that is out of
+     * sight can be reached in a single drag.
+     */
+    private val edgeScroll = object : Runnable {
+        override fun run() {
+            edgeScrolling = false
+            val step = edgeScrollStep() ?: return
+            val before = reachOnScreen()
+            pageToView.postTranslate(step[0], step[1])
+            clampTranslation(heldFrom = before)
+            syncInverse()
+            // The page moved and the hand did not, so what it holds is now over somewhere new.
+            followCarried()
+            invalidate()
+            onTransformChanged?.invoke(); reportVisiblePages(); scheduleDetail()
+            startEdgeScroll()
+        }
+    }
+
+    /** Put what is being dragged under the pointer, or just inside the view if that has left it. */
+    private fun followCarried() {
+        val margin = 28f * resources.displayMetrics.density
+        toPage(
+            com.inkslate.core.PageDrop.heldInView(carriedTo[0], grabStartView[0], width.toFloat(), margin),
+            com.inkslate.core.PageDrop.heldInView(carriedTo[1], grabStartView[1], height.toFloat(), margin)
+        )
+        applyLiveTransform(
+            Matrix().apply { setTranslate(tmpPts[0] - grabStartPage[0], tmpPts[1] - grabStartPage[1]) }
+        )
+    }
+
+    private fun startEdgeScroll() {
+        if (edgeScrolling || edgeScrollStep() == null) return
+        edgeScrolling = true
+        postOnAnimation(edgeScroll)
+    }
+
+    private fun edgeScrollStep(): FloatArray? {
+        if (grab != Grab.MOVE || drawingPointerId == -1 || slots.size < 2 || !layout.isContinuous) return null
+        val density = resources.displayMetrics.density
+        // Picking up something that happens to lie near the edge is not asking to scroll.
+        if (hypot(carriedTo[0] - grabStartView[0], carriedTo[1] - grabStartView[1]) < 24f * density) return null
+        val x = com.inkslate.core.PageDrop.edgeScroll(carriedTo[0], width.toFloat(), 56f * density, 12f * density)
+        val y = com.inkslate.core.PageDrop.edgeScroll(carriedTo[1], height.toFloat(), 72f * density, 12f * density)
+        return if (x == 0f && y == 0f) null else floatArrayOf(x, y)
+    }
+
+    /**
+     * Give a selection that has just been let go to the page it is now over.
+     *
+     * Coordinates are local to a page, so changing page changes them too; nothing moves on screen
+     * unless it was dropped off the paper altogether.
+     */
+    private fun settleOnPage(moved: List<Stroke>): List<Stroke> {
+        if (canvas != null || moved.isEmpty()) return moved
+        val source = moved.first().pageIndex
+        if (moved.any { it.pageIndex != source }) return moved
+        val b = selectionBounds() ?: return moved
+        val landing = com.inkslate.core.PageDrop.landing(Box(b.left, b.top, b.right, b.bottom), landingPages())
+            ?: return moved
+        if (landing.page == source && landing.dx == 0f && landing.dy == 0f) return moved
+        val from = originOf(source)
+        val to = originOf(landing.page)
+        val shift = Matrix().apply { setTranslate(from[0] - to[0] + landing.dx, from[1] - to[1] + landing.dy) }
+        val settled = moved.map { it.transformed(shift).copy(pageIndex = landing.page, updatedUtc = now()) }
+        val byId = settled.associateBy { it.id }
+        for (i in strokes.indices) byId[strokes[i].id]?.let { strokes[i] = it }
+        livePage = landing.page
+        contentMoved()
+        return settled
     }
 
     private fun applyLiveTransform(m: Matrix, addRotation: Float = 0f) {
@@ -5699,6 +5996,7 @@ class DrawingView @JvmOverloads constructor(
                 if (!cancelled && selectionAtGrab.isNotEmpty()) {
                     var after = selectedStrokes()
                     val moved = after.zip(selectionAtGrab).any { (a, b) -> a != b }
+                    if (moved && grab == Grab.MOVE) after = settleOnPage(after)
                     val resized = grab == Grab.TL || grab == Grab.TR || grab == Grab.BL || grab == Grab.BR
                     val tag = if (moved && resized && grabIsStamp) Stamps.stampOf(after) else null
                     val kind = tag?.let { Stamps.kindOf(it) }

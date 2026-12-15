@@ -27,7 +27,10 @@ fun HomeScreen(
     onNewDocument: (File?) -> Unit,
     /** Use Android's system picker to copy or move content into the folder being looked at. */
     onImport: (File?) -> Unit,
-    refreshKey: Int
+    refreshKey: Int,
+    /** The folder to open at; null is the top. See LibraryHome. */
+    openAt: File? = null,
+    openAtKey: Int = 0
 ) {
     val context = LocalContext.current
     val backend = remember { AndroidLibrary(FileRepo(context), SavePrefs(context)) }
@@ -46,7 +49,9 @@ fun HomeScreen(
         onBrowse = onBrowse,
         onOpenSettings = onOpenSettings,
         onNewDocument = onNewDocument,
-        onImport = onImport
+        onImport = onImport,
+        openAt = openAt,
+        openAtKey = openAtKey
     )
 }
 
