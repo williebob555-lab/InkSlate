@@ -170,11 +170,13 @@ class CleanMaskTest {
             }
             Perform.musicBrush=ToolConfig(strokeWidth=12f)
             var updates=0;var changedPreviews=0
-            val remove=Perform.onMarksChanged{updates++}
+            val remove=onMyMarksChanged{updates++}
             try {
                 var previous=CleanMasks.getMask(state,path,0)!!.strokes.last()
                 val began=System.nanoTime()
                 repeat(120) { i ->
+                    // Something else in the app asking for a redraw is not the pen's doing.
+                    if(i==60)Thread{Perform.marksChanged()}.apply{start();join()}
                     Perform.musicGesture!!.invoke(path,0,floatArrayOf(40f,40f,41f+i*.01f,41f),false)
                     val current=CleanMasks.getMask(state,path,0)!!.strokes.last()
                     if(current!==previous){changedPreviews++;previous=current}
@@ -248,6 +250,15 @@ class CleanMaskTest {
         override fun onMain(block: () -> Unit) = block()
     }
 
+    /**
+     * Redraws asked for by this test's own thread. The signal is shared by the whole app, so a
+     * reading or a playback still finishing from an earlier test can raise it too.
+     */
+    private fun onMyMarksChanged(count: () -> Unit): () -> Unit {
+        val mine=Thread.currentThread()
+        return Perform.onMarksChanged{if(Thread.currentThread()===mine)count()}
+    }
+
     private fun file(folder: File, name: String) = File(folder, name).apply {
         writeText("%PDF-1.4\n$name\nstartxref\n0\n%%EOF")
     }.absolutePath
@@ -257,7 +268,7 @@ class CleanMaskTest {
         val state=SheetsState(Platform(folder));val path=file(folder,"tap.pdf")
         val config=ToolConfig(strokeWidth=12f)
         var notifications=0
-        val remove=Perform.onMarksChanged{notifications++}
+        val remove=onMyMarksChanged{notifications++}
         try {
             assertTrue(CleanMasks.gesture(state,path,0,floatArrayOf(30f,40f),false,config,1f))
             assertEquals(1,notifications)
