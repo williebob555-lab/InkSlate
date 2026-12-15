@@ -244,6 +244,8 @@ fun EditorScreen(
     var exportPreset by remember { mutableStateOf<List<Int>?>(null) }
     var cropping by remember { mutableStateOf<Stroke?>(null) }
     var reopenTick by remember { mutableStateOf(0) }
+    // Where each view was looking as the pages were rearranged, as places in the new order.
+    var placesKept by remember { mutableStateOf<List<Pair<DocView, com.inkslate.core.PagePlace>>>(emptyList()) }
     /** The canvas paper the page was last read again for; see [refreshPageIfGrown]. */
     var pageReadFor by remember(file) { mutableStateOf<com.inkslate.core.Box?>(null) }
     // Restored once per open, or every recomposition would drag the view back.
@@ -1244,6 +1246,18 @@ fun EditorScreen(
         }
         val origins = com.inkslate.core.PageArranger.arrange(extents, layout, clamped)
         origins.getOrNull(clamped)?.let { (x, y) -> viewport.goTo(x, y) }
+    }
+
+    // After a rearrangement: the same page at the same zoom, wherever it has gone to.
+    LaunchedEffect(loadCount) {
+        val kept = placesKept
+        placesKept = emptyList()
+        if (source == null) return@LaunchedEffect
+        kept.forEach { (v, place) ->
+            v.page = place.page
+            if (AppFlavor.musicView) { if (v === host.activeView) goToPage(place.page) }
+            else paperBox(place.page)?.let { v.viewport.restore(place.scale, it.left + place.dx, it.top + place.dy) }
+        }
     }
 
     /**
@@ -2459,6 +2473,7 @@ fun EditorScreen(
                 layout = layout,
                 onLayoutChange = { layout = it },
                 thumbnailFor = { index -> src.render(index, 180) },
+                canvasPaper = ink.canvas?.let { com.inkslate.core.PaperSpec(it.background, it.paperColor, it.lineColor, it.spacing) },
                 onApply = { plan ->
                     pagesOpen = false
                     scope.launch {
@@ -2493,6 +2508,13 @@ fun EditorScreen(
                         restructuring = true
                         val toArrange = currentInk()
                         ink = toArrange
+                        // Taken before the pages move, and said in terms of where they will be.
+                        val kept = host.views.mapNotNull { v ->
+                            paperBox(v.page)?.let { paper ->
+                                val at = v.viewport
+                                v to com.inkslate.core.PagePlace(v.page, at.scale, at.offset.x - paper.left, at.offset.y - paper.top).after(plan)
+                            }
+                        }
                         val done = withContext(Dispatchers.IO) {
                             DocumentIO.saveWorking(file, toArrange)
                             DocumentPages.rearrange(file, toArrange, plan)
@@ -2511,6 +2533,8 @@ fun EditorScreen(
                             }
                             diskStamp = DocumentIO.stampOf(file)
                             positionRestored = true
+                            // The same page at the same zoom, wherever it has gone to.
+                            placesKept = kept
                             reopenTick++
                             snackbar.showSnackbar("Pages rearranged")
                         }.onFailure {

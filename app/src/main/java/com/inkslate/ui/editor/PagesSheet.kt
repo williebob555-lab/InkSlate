@@ -83,6 +83,7 @@ import com.inkslate.pdf.PlannedPage
 import com.inkslate.ui.BlankPaperOptions
 import com.inkslate.ui.ColorPickerDialog
 import com.inkslate.ui.PaperPreview
+import com.inkslate.editor.neighbourPaper
 import com.inkslate.ui.PaperStyle
 import com.inkslate.ui.PaperTarget
 import com.inkslate.ui.toSpec
@@ -127,6 +128,8 @@ fun PagesSheet(
     /** Size of one of the document's own pages, so an inserted page can match its neighbour. */
     pageSizeAt: (Int) -> Pair<Float, Float>,
     thumbnailFor: suspend (Int) -> Bitmap?,
+    /** The paper one of the document's own pages is on, worked out from how it looks. */
+    paperOf: suspend (Int) -> com.inkslate.core.PaperSpec?,
     /** Thumbnail of a page in a file being imported, which this document has never opened. */
     importThumbnailFor: suspend (path: String, page: Int) -> Bitmap?,
     /** The document's canvas paper, or null when it is an ordinary fixed-page document. */
@@ -162,12 +165,14 @@ fun PagesSheet(
     // Remembered across insertions, so adding a second matching page is one tap rather than
     // rebuilding the same choices.
     var lastPaper by remember { mutableStateOf(PaperStyle()) }
+    var matchPaper by remember { mutableStateOf(true) }
 
     // Keyed by page *and* turn: a rotated thumbnail is a different picture, and two copies of
     // one page turned different ways must not share an entry.
     val thumbs = remember { mutableStateMapOf<String, Bitmap?>() }
     val context = LocalContext.current
-    val gridState = rememberLazyGridState()
+    // Opens at the page being read. In a long document the beginning is a long way from it.
+    val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
     val scope = rememberCoroutineScope()
 
     // The page being dragged, by position in the plan. Reordering happens as the finger passes
@@ -525,16 +530,19 @@ fun PagesSheet(
             documentWidth = match.first,
             documentHeight = match.second,
             initial = lastPaper,
+            match = neighbourPaper(canvasPaper?.toSpec(), neighbour, plan, paperOf)?.toStyle(),
+            matchFirst = matchPaper,
             insertAfter = inHand,
             onDismiss = { insertOpen = false },
-            onInsert = { count, w, h, paper ->
+            onInsert = { count, w, h, paper, matched ->
                 insertOpen = false
+                matchPaper = matched
                 val fresh = (0 until count).map {
                     PlannedPage(source = -1, uid = nextUid++, blankWidth = w, blankHeight = h, paper = paper.toSpec())
                 }
                 plan = PagePlan.inserted(plan, inHand + 1, fresh)
                 picked = fresh.map { it.uid }.toSet()
-                lastPaper = paper
+                if (!matched) lastPaper = paper
             }
         )
     }
@@ -547,10 +555,12 @@ fun PagesSheet(
                 documentWidth = page.blankWidth,
                 documentHeight = page.blankHeight,
                 initial = page.paper.toStyle(),
+                match = neighbourPaper(canvasPaper?.toSpec(), plan.getOrNull(at - 1) ?: plan.getOrNull(at + 1), plan, paperOf)?.toStyle(),
+                matchFirst = false,
                 insertAfter = null,
                 editingPage = at,
                 onDismiss = { restyling = null },
-                onInsert = { _, w, h, paper ->
+                onInsert = { _, w, h, paper, _ ->
                     restyling = null
                     plan = plan.toMutableList().also {
                         it[at] = page.copy(blankWidth = w, blankHeight = h, paper = paper.toSpec())
@@ -745,7 +755,7 @@ private fun PageTile(
                 // was chosen and a label cannot show them.
                 planned.isNew && !planned.isImported -> Box(Modifier.fillMaxSize()) {
                     val style = planned.paper.toStyle()
-                    PaperPreview(style, Modifier.fillMaxSize())
+                    PaperPreview(style, Modifier.fillMaxSize(), planned.blankWidth, planned.blankHeight)
                     Text(
                         style.background.label,
                         style = MaterialTheme.typography.labelSmall,

@@ -4,6 +4,11 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **A setlist can hold a page.** InkSheets: adding a bookmark to a setlist adds its page, and Pages and the annotation tools have Add to setlist for the page in view. A set's song menu has Open at page. Several places in one book are separate entries, each opening where it should.
+- **Open with opens your file.** Android: a document opened from another app is edited where it is when it is in your own storage, and heads Recents. Attachments with nowhere of their own are still copied to Documents/InkSlate, once.
+- **Rearranging keeps your view.** The same page stays in view at the same zoom, wherever it moved to.
+- **New pages can match the document.** Match document recognizes the paper of the page beside it: color, ruling and spacing. New paper is ruled in dark grey, and its preview shows the page in proportion with a piece at about actual size.
+- **Page menus open where you are.** Pages starts at the page in view, and contents and bookmarks start at the entry it falls under. Desktop thumbnails load outward from that page.
 - **The color bar never changes.** It is always the same 16 colors. Colors opens on your recent ones beside the palette the current color came from, then your custom colors on as many pages as they need, then the curated palettes. Custom has Add and Delete buttons, and the pin adds or removes the current color there. Colors that had been added to the bar are now in Custom.
 - **Tapping text with Select shows how it looks.** Its size, style, alignment, color and the rest appear ready to change while it stays selected. Edit text, or a double tap, still opens it for typing.
 - **Brush tab has room to read.** Brushes are two high with bigger samples and names, and Smoothing and Opacity are faders on the right.

@@ -552,6 +552,13 @@ fun AppRoot(
     }
 
     // an Open-with from another app jumps straight into the editor, as its own tab
+    // Back from another app: it may have opened a document here since Home was last drawn, in a
+    // window of its own, and Home would go on showing the recent documents from before.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        refreshKey++
+        onPauseOrDispose { }
+    }
+
     LaunchedEffect(openRequest) {
         openRequest?.let {
             openFile(it)

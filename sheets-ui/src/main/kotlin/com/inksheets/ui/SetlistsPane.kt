@@ -417,7 +417,8 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
     var editAssignments by remember { mutableStateOf(false) }
     var merging by remember { mutableStateOf<com.inksheets.core.Song?>(null) }
     var recordingsFor by remember { mutableStateOf<com.inksheets.core.Song?>(null) }
-    var addingElsewhere by remember { mutableStateOf<com.inksheets.core.Song?>(null) }
+    var addingElsewhere by remember { mutableStateOf<com.inksheets.core.SetlistEntry?>(null) }
+    var startingAt by remember { mutableStateOf<com.inksheets.core.SetlistEntry?>(null) }
     var colouringSong by remember { mutableStateOf<com.inksheets.core.Song?>(null) }
     val version = state.version
     val songs = remember(version) { library.songs.associateBy { it.id } }
@@ -598,20 +599,26 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
                     } else {
                         SongRow(
                             // Its colour in this setlist, where it has one; else its own.
-                            song = song.copy(color = entry.color ?: song.color),
+                            song = song.copy(title = entry.label ?: song.title, color = entry.color ?: song.color),
+                            note = entry.page?.let { page ->
+                                (if (entry.label != null) song.title + " \u00B7 " else "") + "Opens at page $page" +
+                                    (state.entryPart(entry, song)?.let { " \u00B7 " + com.inksheets.core.Instruments.partName(it) } ?: "")
+                            },
+                            onStartPage = { startingAt = entry },
                             unsure = PartChoice.fit(song, state.profile) == PartChoice.Fit.UNKNOWN,
                             standIn = PartChoice.standIn(song, state.profile)?.let { com.inksheets.core.Instruments.partName(it) },
-                            chosenPart = state.partFor(song),
+                            chosenPart = state.entryPart(entry, song),
                             onPart = { p ->
+                                if (entry.part != null) state.setEntryPage(setlist.id, entry.id, null)
                                 state.pickPart(song, p)
                                 state.playSetlist(setlist.id, setlist.entries.indexOfFirst { it.id == entry.id }.coerceAtLeast(0))
                             },
                             onColour = { colouringEntry = entry },
                             onOpen = { state.playSetlist(setlist.id, setlist.entries.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)) },
-                            onLook = { state.partFor(song)?.let { state.peeking = song to it } },
+                            onLook = { state.entryPart(entry, song)?.let { state.peeking = song to it } },
                             onEdit = { editAssignments = false; editing = song },
                             onEditParts = { editAssignments = true; editing = song },
-                            onAddToSetlist = { addingElsewhere = song },
+                            onAddToSetlist = { addingElsewhere = entry },
                             onTakeOutOfSetlist = { state.takeOut(setlist.id, entry.id) },
                             onRecordings = { recordingsFor = song },
                             onNotes = { state.notesFor = song },
@@ -643,10 +650,11 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
         )
     }
     recordingsFor?.let { song -> AudioDialog(state, song, onClose = { recordingsFor = null }) }
-    addingElsewhere?.let { song ->
+    startingAt?.let { entry -> StartPageDialog(state, setlist.id, entry) { startingAt = null } }
+    addingElsewhere?.let { entry ->
         SetlistChooserDialog(
             state,
-            onChosen = { other -> state.change { addToSetlist(other.id, song.id) }; addingElsewhere = null },
+            onChosen = { other -> state.change { addToSetlist(other.id, entry.songId, part = entry.part, page = entry.page, label = entry.label) }; addingElsewhere = null },
             onDismiss = { addingElsewhere = null }
         )
     }
@@ -712,6 +720,29 @@ internal fun NameDialog(title: String, initial: String, onDone: (String) -> Unit
         OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (text.isNotBlank()) onDone(text.trim()) }))
+    }
+}
+
+/** Which page an entry opens at in its set, typed; empty for the song's start. */
+@Composable
+private fun StartPageDialog(state: SheetsState, setlistId: String, entry: com.inksheets.core.SetlistEntry, onClose: () -> Unit) {
+    val song = state.library?.song(entry.songId) ?: return onClose()
+    val part = state.entryPart(entry, song)
+    val pages = remember(part) { part?.let { state.partFile(song, it) }?.let { f -> runCatching { state.platform.pageCount(f) }.getOrNull() } }
+    val first = part?.firstPage ?: 1
+    val last = part?.lastPage ?: pages ?: Int.MAX_VALUE
+    var text by remember { mutableStateOf(entry.page?.toString().orEmpty()) }
+    val page = text.toIntOrNull()
+    val good = text.isEmpty() || page != null && page in first..last
+    SheetDialog(title = "Open ${entry.label ?: song.title} at", onDismiss = onClose, buttons = {
+        if (entry.page != null) TextButton(onClick = { state.setEntryPage(setlistId, entry.id, null); onClose() }) { Text("From the start") }
+        TextButton(onClick = onClose) { Text("Cancel") }
+        TextButton(enabled = good, onClick = { state.setEntryPage(setlistId, entry.id, page); onClose() }) { Text("OK") }
+    }) {
+        OutlinedTextField(text, { v -> text = v.filter(Char::isDigit).take(5) }, label = { Text("Page") }, singleLine = true, isError = !good,
+            supportingText = { Text(if (last == Int.MAX_VALUE) "Only in this setlist" else "$first to $last. Only in this setlist") },
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth())
     }
 }
 

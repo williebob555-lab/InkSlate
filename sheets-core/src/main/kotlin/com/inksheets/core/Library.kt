@@ -179,8 +179,33 @@ data class SetlistEntry(
     /** A tempo for this performance, over the song's own. */
     val tempo: Int? = null,
     /** A colour for the song in this setlist only, over its own colour (ARGB). */
-    val color: Int? = null
-)
+    val color: Int? = null,
+    /**
+     * The page it opens at, 1-based in the file as a [Bookmark]'s is; null for the song's start.
+     * A method book is one song with many places in it, and a set is made of the places.
+     */
+    val page: Int? = null,
+    /** The part [page] is a page of, which is then the part opened; null for the player's own. */
+    val part: String? = null,
+    /** What that place is called, where it has a name of its own: a bookmarked excerpt's title. */
+    val label: String? = null
+) {
+    /**
+     * This entry opening at [page] of [part], or at the song's start for a null page.
+     *
+     * "None" is written out, as 0 and "", and taken back off by [read]. Edits from several devices
+     * are merged field by field, and one that is merely missing means an app too old to know of it,
+     * whose edits must not lose it - so taking a page off has to be said.
+     */
+    fun opening(page: Int?, part: String?, label: String?): SetlistEntry =
+        copy(page = page ?: 0, part = part.takeIf { page != null }.orEmpty(), label = label.takeIf { page != null }.orEmpty())
+
+    internal fun read(): SetlistEntry =
+        if (page == 0 || part == "" || label == "") copy(page = page?.takeIf { it > 0 }, part = part?.ifEmpty { null }, label = label?.ifEmpty { null }) else this
+
+    /** The same place in the same song: adding one twice is adding nothing. */
+    internal val place: Triple<String, String?, Int?> get() = Triple(songId, part, page)
+}
 
 data class Setlist(
     val id: String,
@@ -519,8 +544,10 @@ class Library(private val log: LibraryLog, now: () -> Long = System::currentTime
         for (list in setlists) {
             if (list.entries.none { it.songId == fromId }) continue
             // A setlist that already has the song keeps it once, where it was.
-            val next = if (list.entries.any { it.songId == intoId }) list.entries.filter { it.songId != fromId }
-            else list.entries.map { if (it.songId == fromId) it.copy(songId = intoId) else it }
+            // Particular pages of it all stay: they are places of their own.
+            val has = list.entries.any { it.songId == intoId && it.page == null }
+            val next = list.entries.filterNot { has && it.songId == fromId && it.page == null }
+                .map { if (it.songId == fromId) it.copy(songId = intoId) else it }
             editSetlist(list.id) { entries = next }
         }
         deleteSong(fromId)
@@ -647,17 +674,17 @@ class Library(private val log: LibraryLog, now: () -> Long = System::currentTime
      */
     fun mergeSetlists(from: List<String>, into: String) {
         val target = setlist(into) ?: return
-        val have = target.entries.map { it.songId }.toMutableSet()
+        val have = target.entries.map { it.place }.toMutableSet()
         val more = from.filter { it != into }.mapNotNull { setlist(it) }.flatMap { it.entries }
-            .filter { have.add(it.songId) }
-            .map { SetlistEntry(songId = it.songId, note = it.note, tempo = it.tempo, color = it.color) }
+            .filter { have.add(it.place) }
+            .map { it.copy(id = newId()) }
         if (more.isNotEmpty()) editSetlist(into) { entries = target.entries + more }
         from.filter { it != into }.forEach { deleteSetlist(it) }
     }
 
-    /** Add [songId] to the end of a setlist, or at [index]. */
-    fun addToSetlist(setlistId: String, songId: String, index: Int? = null): SetlistEntry {
-        val entry = SetlistEntry(songId = songId)
+    /** Add [songId] to the end of a setlist, or at [index]; with [page], that page of its [part]. */
+    fun addToSetlist(setlistId: String, songId: String, index: Int? = null, part: String? = null, page: Int? = null, label: String? = null): SetlistEntry {
+        val entry = SetlistEntry(songId = songId, part = part, page = page, label = label)
         val current = setlist(setlistId)?.entries.orEmpty().toMutableList()
         current.add((index ?: current.size).coerceIn(0, current.size), entry)
         editSetlist(setlistId) { entries = current }
@@ -946,7 +973,7 @@ class Library(private val log: LibraryLog, now: () -> Long = System::currentTime
         name = f.string("name") ?: "Untitled setlist",
         defaultInstrument = f.string("defaultInstrument"),
         folderId = f.string("folder"),
-        entries = f.list("entries", ENTRY_LIST),
+        entries = f.list("entries", ENTRY_LIST).map { it.read() },
         order = f.string("order")?.toDoubleOrNull() ?: 0.0,
         notes = f.string("notes"),
         date = f.string("date"),

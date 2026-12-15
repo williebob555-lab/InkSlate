@@ -135,7 +135,12 @@ fun NavigationSheet(
                     }
                 }
 
-                tab == 0 -> LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
+                tab == 0 -> LazyColumn(
+                    state = androidx.compose.foundation.lazy.rememberLazyListState(
+                        com.inkslate.core.PageLists.startAt(entries.map { it.pageIndex }, currentPage)
+                    ),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
                     items(entries) { entry ->
                         OutlineRow(entry, currentPage) {
                             if (entry.isResolvable) onGoToPage(entry.pageIndex)
@@ -164,7 +169,12 @@ fun NavigationSheet(
                     }
                 }
 
-                else -> LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
+                else -> LazyColumn(
+                    state = androidx.compose.foundation.lazy.rememberLazyListState(
+                        com.inkslate.core.PageLists.startAt(bookmarks.map { it.page }, currentPage)
+                    ),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
                     items(bookmarks) { bm ->
                         Row(
                             Modifier

@@ -734,6 +734,8 @@ internal fun SongRow(
     onAddToSetlist: (() -> Unit)? = null,
     /** A set entry can be removed without removing its song from the library. */
     onTakeOutOfSetlist: (() -> Unit)? = null,
+    /** In a setlist: choose the page it opens at there. */
+    onStartPage: (() -> Unit)? = null,
     onRecordings: (() -> Unit)? = null,
     /** Write the song's notes; its notes, shown beside its name, open them too. */
     onNotes: (() -> Unit)? = null,
@@ -882,6 +884,7 @@ internal fun SongRow(
                     }
                     HorizontalDivider()
                     onAddToSetlist?.let { DropdownMenuItem(text = { Text("Add to setlist...") }, leadingIcon = { Icon(Icons.Default.PlaylistAdd, null) }, onClick = { menu = false; it() }) }
+                    onStartPage?.let { DropdownMenuItem(text = { Text("Open at page...") }, leadingIcon = { Icon(Icons.Default.Bookmark, null) }, onClick = { menu = false; it() }) }
                     onTakeOutOfSetlist?.let { DropdownMenuItem(text = { Text("Take out of this setlist") }, leadingIcon = { Icon(Icons.Default.Close, null) }, onClick = { menu = false; it() }) }
                     onNotes?.let { DropdownMenuItem(text = { Text(if (song.notes == null) "Add notes..." else "Notes...") }, leadingIcon = { Icon(Icons.Default.Notes, null) }, onClick = { menu = false; it() }) }
                     onColour?.let { DropdownMenuItem(text = { Text(colourLabel) }, leadingIcon = { Icon(Icons.Default.Palette, null) }, onClick = { menu = false; it() }) }

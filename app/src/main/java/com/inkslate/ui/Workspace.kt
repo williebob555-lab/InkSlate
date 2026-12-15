@@ -176,6 +176,9 @@ class DocView(val index: Int) {
 
     /** Where the view was looking when it last left the screen, put back when it returns. */
     var savedCamera: FloatArray? = null
+
+    /** Where it was looking as the pages were rearranged, as a place in the new order. */
+    var savedPlace: com.inkslate.core.PagePlace? = null
 }
 
 /**

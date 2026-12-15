@@ -28,6 +28,18 @@ import java.io.File
 fun MusicPageActions(state: SheetsState, path: String, pages: List<Int>, close: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
     TextButton(onClick = { asking = true }) { Text("Make a part") }
+    var setting by remember { mutableStateOf(false) }
+    state.songAt(path)?.let { shown ->
+        TextButton(onClick = { setting = true }, enabled = pages.isNotEmpty()) { Text("Add to setlist") }
+        if (setting) SetlistChooserDialog(state, onChosen = { setlist ->
+            val page = pages.min() + 1
+            val here = shown.parts.filter { state.fileOf(it.file)?.absolutePath == path }
+            val part = here.firstOrNull { p -> (p.firstPage ?: 1) <= page && page <= (p.lastPage ?: Int.MAX_VALUE) } ?: here.firstOrNull()
+            state.addPageToSetlist(setlist, shown, part?.id, page)
+            setting = false
+            close()
+        }, onDismiss = { setting = false })
+    }
     if (!asking) return
 
     val song = remember(path, state.version) { state.songAt(path) }

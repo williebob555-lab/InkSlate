@@ -114,6 +114,32 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         companion.pageTurned(mark.page - 1)
     }
 
+    /** The part a setlist entry opens: the one its page is in, or else the player's own. */
+    internal fun entryPart(entry: com.inksheets.core.SetlistEntry, song: com.inksheets.core.Song): com.inksheets.core.Part? =
+        entry.part?.let { id -> song.parts.firstOrNull { it.id == id } } ?: partFor(song)
+
+    /** The page (0-based) a setlist entry opens at. A page of some other part means nothing in [part]. */
+    internal fun entryStart(entry: com.inksheets.core.SetlistEntry, part: com.inksheets.core.Part): Int =
+        (entry.page?.takeIf { entry.part == null || entry.part == part.id } ?: part.firstPage ?: 1) - 1
+
+    /** Put page [page] (1-based) of [song]'s [part] in a setlist, to open there when it is played. */
+    fun addPageToSetlist(setlist: com.inksheets.core.Setlist, song: com.inksheets.core.Song, part: String?, page: Int, label: String? = null) {
+        change { addToSetlist(setlist.id, song.id, part = part, page = page, label = label?.takeIf { it.isNotBlank() }) }
+        edgeNotice = "Page $page of ${song.title} added to ${setlist.name}"
+        edgeNoticeAt = System.currentTimeMillis()
+    }
+
+    /** Have an entry open at [page] (1-based) of the part it opens now, or at the start again for null. */
+    fun setEntryPage(setlistId: String, entryId: String, page: Int?) = change {
+        val entries = setlist(setlistId)?.entries ?: return@change
+        editSetlist(setlistId) {
+            this.entries = entries.map { e ->
+                if (e.id != entryId) e
+                else e.opening(page, song(e.songId)?.let { entryPart(e, it)?.id }, e.label.takeIf { e.page == page })
+            }
+        }
+    }
+
     /** Take [mark] off [song]. */
     fun removeBookmark(song: com.inksheets.core.Song, mark: com.inksheets.core.Bookmark) =
         change { editSong(song.id) { bookmarks = song.bookmarks.filterNot { it.samePlace(mark) } } }
@@ -472,7 +498,7 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         val song = lib.song(entry.songId) ?: run {
             edgeNotice = "This song was removed from the library"; edgeNoticeAt = System.currentTimeMillis(); return
         }
-        val selectedPart = partFor(song)
+        val selectedPart = entryPart(entry, song)
         if (selectedPart == null || partFile(song, selectedPart) == null) {
             edgeNotice = "Cannot open ${song.title}: its part is unavailable"
             edgeNoticeAt = System.currentTimeMillis()
@@ -482,27 +508,30 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         var focus = 0
         entries.forEachIndexed { i, e ->
             val s = lib.song(e.songId) ?: return@forEachIndexed
-            val part = partFor(s) ?: return@forEachIndexed
+            val part = entryPart(e, s) ?: return@forEachIndexed
             val file = partFile(s, part) ?: return@forEachIndexed
             if (i == index) focus = tabs.size
             if (tabs.none { it.first == file }) {
                 // Every song of a set opens at its start - not wherever it was last read, which put
                 // a song turn on page 3 of a part last left there.
-                com.inkslate.core.Perform.requestPage(file.absolutePath, if (i == index && resumePage != null) resumePage else (part.firstPage ?: 1) - 1)
+                com.inkslate.core.Perform.requestPage(file.absolutePath, entryStart(e, part))
                 tabs += file to s.title
             } else if (i == index) {
                 focus = tabs.indexOfFirst { it.first == file }
             }
         }
+        // Last, so it stands: several places in one book are one tab, and this is the one wanted.
+        val startPage = resumePage ?: entryStart(entry, selectedPart)
+        partFile(song, selectedPart)?.let { com.inkslate.core.Perform.requestPage(it.absolutePath, startPage) }
         // Opened to play, for "Recently opened" - once per set, not on every song turned to.
         if (playing?.first != setlistId) background { lib.markSetlistOpened(setlistId) }
         playing = setlistId to index
         frontEntry = entry.id
         current = song
-        rememberSetlistPosition(entry.id, resumePage ?: (selectedPart.firstPage ?: 1) - 1, partFile(song, selectedPart)?.absolutePath)
+        rememberSetlistPosition(entry.id, startPage, partFile(song, selectedPart)?.absolutePath)
         noteOpened(song)
         platform.openSet(tabs, focus)
-        companion.pageTurned(0)
+        companion.pageTurned(startPage)
     }
 
     /** The page in front (0-based) and how many the part has, for the strip. */
@@ -540,7 +569,7 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
     private fun entryFiles(setlistId: String): List<Pair<String, File?>> {
         val lib = library ?: return emptyList()
         return lib.setlist(setlistId)?.entries.orEmpty().map { e ->
-            e.id to lib.song(e.songId)?.let { s -> partFor(s)?.let { partFile(s, it) } }
+            e.id to lib.song(e.songId)?.let { s -> entryPart(e, s)?.let { partFile(s, it) } }
         }
     }
 
@@ -692,22 +721,24 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         val lib = library ?: return false
         val entry = lib.setlist(setlistId)?.entries?.getOrNull(next)
         val song = entry?.let { lib.song(it.songId) }
-        val part = song?.let { partFor(it) }
+        val part = song?.let { entryPart(entry, it) }
         val file = song?.let { s -> part?.let { partFile(s, it) } }
         if (song == null || part == null || file == null) {
             edgeNotice = if (song == null) "The next song was removed from the library" else "Cannot open ${song.title}: its part is unavailable"
             edgeNoticeAt = System.currentTimeMillis()
             return false
         }
-        // A song turned to starts at its start, whatever page its tab was left on.
-        if (file != null) com.inkslate.core.Perform.requestPage(file.absolutePath, (part?.firstPage ?: 1) - 1)
+        // A song turned to starts at its start, or the page it is in the set for, whatever page
+        // its tab was left on.
+        val start = entryStart(entry, part)
+        com.inkslate.core.Perform.requestPage(file.absolutePath, start)
         steppedAt = System.currentTimeMillis()
         if (entry != null && song != null && file != null && platform.focusSetTab(file)) {
             playing = setlistId to next
             frontEntry = entry.id
             current = song
             noteOpened(song)
-            companion.pageTurned(0)
+            companion.pageTurned(start)
             return true
         }
         playSetlist(setlistId, next)
@@ -937,6 +968,8 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
     /** Play [part] for the song in front only - every other song keeps the instrument's part. */
     fun switchThisSong(part: com.inksheets.core.Part) {
         val song = current ?: return
+        // A part chosen by hand is wanted over the page this song is in the set for.
+        playing?.let { (id, _) -> frontEntry?.let { e -> if (library?.setlist(id)?.entries?.firstOrNull { it.id == e }?.part != null) setEntryPage(id, e, null) } }
         savePicks(partPicks + (song.id to part.id))
         showAgain(song)
     }

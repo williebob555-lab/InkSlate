@@ -56,7 +56,7 @@ object BlankDocumentFactory {
         val background: Background = Background.PLAIN,
         val pageCount: Int = 1,
         val paperColor: Int = Color.WHITE,
-        val lineColor: Int = Color.parseColor("#8FA8C8"),
+        val lineColor: Int = com.inkslate.core.PaperSpec.RULING,
         /** Spacing of the ruling in points; ignored by PLAIN. */
         val spacing: Float = 24f,
         /**
@@ -142,7 +142,7 @@ object BlankDocumentFactory {
         w: Float,
         h: Float,
         paperColor: Int = Color.WHITE,
-        lineColor: Int = Color.parseColor("#8FA8C8"),
+        lineColor: Int = com.inkslate.core.PaperSpec.RULING,
         spacing: Float = 24f,
         left: Float = 0f,
         top: Float = 0f,
@@ -195,8 +195,9 @@ object BlankDocumentFactory {
 
     /** Suggested ruling colours, from crisp to barely there. */
     val LINE_COLORS = listOf(
+        "#2F3640", "#4A5568",
         "#8FA8C8", "#6E8BB0", "#A9BFDA", "#C3D2E6", "#DCE1E7", "#B9BFC7",
         "#9BC4A6", "#7FB08E", "#C8B79B", "#D8A9A9", "#B6A9D8", "#9AA0A6",
-        "#4A5568", "#2F3640", "#E0C48F", "#8C8C8C"
+        "#E0C48F", "#8C8C8C"
     ).map { Color.parseColor(it) }
 }

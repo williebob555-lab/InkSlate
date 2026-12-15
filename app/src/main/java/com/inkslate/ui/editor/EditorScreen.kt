@@ -817,7 +817,9 @@ fun EditorScreen(
                     pendingCamera = null
                     pendingPage = -1
                 } else {
-                    slot.savedCamera?.let { view.restoreCamera(it) }
+                    val place = slot.savedPlace
+                    if (place == null || !view.restorePlace(place)) slot.savedCamera?.let { view.restoreCamera(it) }
+                    slot.savedPlace = null
                     slot.savedCamera = null
                 }
                 EventLog.info(
@@ -3025,6 +3027,20 @@ fun EditorScreen(
                         }.getOrNull()
                     }
                 },
+                paperOf = { index ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val wide = (pageDims.getOrNull(index) ?: dim).width
+                            d.source.renderPage(index, com.inkslate.core.PaperRecognizer.widthFor(wide))?.let { b ->
+                                val pixels = IntArray(b.width * b.height)
+                                b.getPixels(pixels, 0, b.width, 0, 0, b.width, b.height)
+                                com.inkslate.core.PaperRecognizer.recognize(
+                                    pixels, b.width, b.height, wide, com.inkslate.pdf.BlankDocumentFactory.LINE_COLORS
+                                )
+                            }
+                        }.getOrNull()
+                    }
+                },
                 importThumbnailFor = { path, index ->
                     withContext(Dispatchers.IO) {
                         runCatching {
@@ -3137,6 +3153,11 @@ fun EditorScreen(
                                     }
                                 }
                                 fileRepo.invalidateThumb(d.file)
+                                // The same page at the same zoom, wherever it has gone to.
+                                host.views.forEach { v ->
+                                    v.savedPlace = v.view?.placeOnPage()?.after(plan)
+                                    v.savedPlace?.let { v.page = it.page }
+                                }
                                 // Nothing the editor is holding survives this: page count, page
                                 // sizes and every stroke id have changed. Reopen rather than
                                 // patch.

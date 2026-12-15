@@ -1,15 +1,6 @@
 package com.inkslate.ui.editor
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -20,9 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.inkslate.pdf.BlankDocumentFactory
 import com.inkslate.pdf.BlankDocumentFactory.PageSize
@@ -31,9 +20,9 @@ import com.inkslate.ui.ColorPickerDialog
 import com.inkslate.ui.OptionChip
 import com.inkslate.ui.OptionLabel
 import com.inkslate.ui.OptionWrapRow
-import com.inkslate.ui.PaperPreview
 import com.inkslate.ui.PaperStyle
 import com.inkslate.ui.PaperTarget
+import com.inkslate.ui.toSpec
 
 /**
  * What to insert, when adding blank pages to a document that already exists.
@@ -50,6 +39,10 @@ fun InsertPagesDialog(
     documentHeight: Float,
     /** The style last used in this sheet, so adding a second matching page is one tap. */
     initial: PaperStyle,
+    /** The paper of the page it goes beside, or null until that has been worked out. */
+    match: PaperStyle?,
+    /** Start on matching it: so until some other paper has been chosen here. */
+    matchFirst: Boolean,
     insertAfter: Int?,
     /**
      * Set when changing the paper of a blank page already in the plan, rather than adding pages.
@@ -57,9 +50,11 @@ fun InsertPagesDialog(
      */
     editingPage: Int? = null,
     onDismiss: () -> Unit,
-    onInsert: (count: Int, width: Float, height: Float, paper: PaperStyle) -> Unit
+    onInsert: (count: Int, width: Float, height: Float, paper: PaperStyle, matched: Boolean) -> Unit
 ) {
-    var paper by remember { mutableStateOf(initial) }
+    var chosen by remember { mutableStateOf(initial) }
+    var matching by remember { mutableStateOf(matchFirst) }
+    val paper = if (matching) match ?: PaperStyle() else chosen
     var count by remember { mutableStateOf(1) }
     // null means "match the document", which is the default and usually the whole answer
     var size by remember { mutableStateOf<PageSize?>(null) }
@@ -80,36 +75,25 @@ fun InsertPagesDialog(
             )
         },
         text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PaperPreview(
-                        paper,
-                        Modifier
-                            .height(72.dp)
-                            .aspectRatio(width / height)
-                            .clip(RoundedCornerShape(4.dp))
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline,
-                                RoundedCornerShape(4.dp)
-                            )
-                    )
-                    Text(
-                        when {
-                            editingPage != null -> "Not written until you apply"
-                            insertAfter == null -> "Added at the end of the document"
-                            else -> "Added after page ${insertAfter + 1}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp)
-                    )
-                }
+            com.inkslate.editor.PreviewAbove(preview = {
+                com.inkslate.editor.PaperScale(paper.toSpec(), width, height, pointDp = POINT_DP)
+            }) {
+                Text(
+                    when {
+                        editingPage != null -> "Not written until you apply"
+                        insertAfter == null -> "Added at the end of the document"
+                        else -> "Added after page ${insertAfter + 1}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
 
                 BlankPaperOptions(
                     style = paper,
-                    onChange = { paper = it },
-                    onPickColour = { target, _ -> picking = target }
+                    onChange = { chosen = it; matching = false },
+                    onPickColour = { target, _ -> picking = target },
+                    match = matching to { matching = true }
                 )
 
                 OptionLabel("Size")
@@ -134,7 +118,8 @@ fun InsertPagesDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onInsert(count, width, height, paper) }) {
+            // Not before the match is known, or the page would come out plain.
+            TextButton(enabled = !matching || match != null, onClick = { onInsert(count, width, height, paper, matching) }) {
                 Text(if (editingPage != null) "Done" else "Insert")
             }
         },
@@ -150,10 +135,14 @@ fun InsertPagesDialog(
             else BlankDocumentFactory.LINE_COLORS,
             onDismiss = { picking = null },
             onPick = { picked ->
-                paper = if (isPaper) paper.copy(paperColor = picked)
+                matching = false
+                chosen = if (isPaper) paper.copy(paperColor = picked)
                 else paper.copy(lineColor = picked)
                 picking = null
             }
         )
     }
 }
+
+/** Android's own measure: 160 dp to the inch. */
+private const val POINT_DP = 160f / 72f

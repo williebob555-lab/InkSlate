@@ -80,7 +80,7 @@ internal fun BookmarksPane(state: SheetsState, marked: List<Song>) {
     var editing by remember { mutableStateOf<Marked?>(null) }
     var creatingFor by remember { mutableStateOf<Song?>(null) }
     var choosingBook by remember { mutableStateOf(false) }
-    var addingToSetlist by remember { mutableStateOf<Song?>(null) }
+    var addingToSetlist by remember { mutableStateOf<Marked?>(null) }
     var colouring by remember { mutableStateOf<Marked?>(null) }
     val sort = state.bookmarkSort
     // Bookmarks on their way out: pressed off, not yet gone.
@@ -200,7 +200,7 @@ internal fun BookmarksPane(state: SheetsState, marked: List<Song>) {
                             (if (mark.excerptTitle == null) " · " + mark.label else ""),
                         onOpen = { if (!going) state.openBookmark(song, mark) },
                         onEdit = { editing = row },
-                        onAddToSetlist = { addingToSetlist = song },
+                        onAddToSetlist = { addingToSetlist = row },
                         onNotes = { editing = row },
                         onColour = { colouring = row },
                         colourLabel = "Colour this bookmark...",
@@ -231,10 +231,11 @@ internal fun BookmarksPane(state: SheetsState, marked: List<Song>) {
             onDismiss = { colouring = null }
         )
     }
-    addingToSetlist?.let { song ->
+    addingToSetlist?.let { (song, mark) ->
+        // The place, not only the song it is in: that is what was bookmarked.
         SetlistChooserDialog(
             state,
-            onChosen = { setlist -> state.change { addToSetlist(setlist.id, song.id) }; addingToSetlist = null },
+            onChosen = { setlist -> state.addPageToSetlist(setlist, song, mark.part, mark.page, mark.excerptTitle); addingToSetlist = null },
             onDismiss = { addingToSetlist = null }
         )
     }

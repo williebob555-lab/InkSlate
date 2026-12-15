@@ -41,7 +41,7 @@ import com.inkslate.pdf.BlankDocumentFactory.Background
 data class PaperStyle(
     val background: Background = Background.PLAIN,
     val paperColor: Int = android.graphics.Color.WHITE,
-    val lineColor: Int = android.graphics.Color.parseColor("#8FA8C8"),
+    val lineColor: Int = com.inkslate.core.PaperSpec.RULING,
     val spacing: Float = 24f
 )
 
@@ -77,14 +77,20 @@ fun com.inkslate.core.PaperSpec.toStyle() = PaperStyle(
 fun BlankPaperOptions(
     style: PaperStyle,
     onChange: (PaperStyle) -> Unit,
-    onPickColour: (target: PaperTarget, initial: Int) -> Unit
+    onPickColour: (target: PaperTarget, initial: Int) -> Unit,
+    /** Offered when there are pages to match: whether it is chosen, and choosing it. */
+    match: Pair<Boolean, () -> Unit>? = null
 ) {
     OptionLabel("Background")
     OptionWrapRow {
+        match?.let { (on, choose) -> OptionChip("Match document", on, choose) }
         Background.entries.filterNot { it == Background.NOTE_GRID }.forEach { b ->
-            OptionChip(b.label, style.background == b) { onChange(style.copy(background = b)) }
+            OptionChip(b.label, match?.first != true && style.background == b) { onChange(style.copy(background = b)) }
         }
     }
+
+    // Matching settles the rest. Picking a background starts from it and opens them up.
+    if (match?.first == true) return
 
     OptionLabel("Paper")
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -103,7 +109,7 @@ fun BlankPaperOptions(
             }
         }
 
-        OptionLabel("Spacing: ${style.spacing.toInt()} pt")
+        OptionLabel("Spacing: " + com.inkslate.editor.spacingInWords(style.toSpec()))
         Slider(
             value = style.spacing,
             onValueChange = { onChange(style.copy(spacing = it)) },
@@ -115,84 +121,10 @@ fun BlankPaperOptions(
 /** Which colour the full picker was opened for. */
 enum class PaperTarget { PAPER, RULING }
 
-/**
- * A small preview of what the paper will look like.
- *
- * The chips name the pattern, which is enough on its own - but they cannot show a colour, and
- * colour is most of what is being chosen here. Approximate on purpose: this draws the character
- * of the ruling, not the ruling itself.
- */
+/** The whole page in proportion, ruled as it will be. */
 @Composable
-fun PaperPreview(style: PaperStyle, modifier: Modifier = Modifier, aspect: Float = 0.77f) {
-    val paper = Color(style.paperColor)
-    val line = Color(style.lineColor)
-    Canvas(modifier) {
-        drawRect(paper)
-        if (style.background == Background.PLAIN) return@Canvas
-
-        // The preview is a few hundred points of page squeezed into a thumbnail, so the spacing
-        // is scaled to the box rather than taken literally; at true scale a ruled page would be
-        // a solid block of lines.
-        val step = (size.height * (style.spacing / 300f)).coerceIn(4f, size.height / 3f)
-        val thin = 1f
-
-        fun h(y: Float, from: Float = 0f, to: Float = size.width, w: Float = thin) =
-            drawLine(line, Offset(from, y), Offset(to, y), w)
-
-        fun v(x: Float, from: Float = 0f, to: Float = size.height, w: Float = thin) =
-            drawLine(line, Offset(x, from), Offset(x, to), w)
-
-        when (style.background) {
-            Background.RULED -> {
-                var y = step
-                while (y < size.height) { h(y); y += step }
-            }
-            Background.GRID, Background.GRAPH -> {
-                val s = if (style.background == Background.GRAPH) step / 2f else step
-                var y = s
-                while (y < size.height) { h(y); y += s }
-                var x = s
-                while (x < size.width) { v(x); x += s }
-            }
-            Background.DOTS -> {
-                var y = step
-                while (y < size.height) {
-                    var x = step
-                    while (x < size.width) {
-                        drawCircle(line, 0.9f, Offset(x, y))
-                        x += step
-                    }
-                    y += step
-                }
-            }
-            Background.CORNELL -> {
-                var y = step
-                while (y < size.height * 0.82f) { h(y); y += step }
-                v(size.width * 0.28f, 0f, size.height * 0.82f, 1.6f)
-                h(size.height * 0.82f, w = 1.6f)
-            }
-            Background.MUSIC -> {
-                val gap = (step / 3f).coerceAtLeast(1.6f)
-                var top = step
-                while (top + gap * 4 < size.height) {
-                    for (i in 0..4) h(top + gap * i, size.width * 0.08f, size.width * 0.92f)
-                    top += step * 2.2f
-                }
-            }
-            Background.ISOMETRIC -> {
-                var x = -size.height
-                while (x < size.width + size.height) {
-                    drawLine(line, Offset(x, 0f), Offset(x + size.height * 0.58f, size.height), thin)
-                    drawLine(line, Offset(x, size.height), Offset(x + size.height * 0.58f, 0f), thin)
-                    x += step * 1.7f
-                }
-                var y = step
-                while (y < size.height) { h(y); y += step }
-            }
-            Background.PLAIN, Background.NOTE_GRID -> Unit
-        }
-    }
-}
+fun PaperPreview(style: PaperStyle, modifier: Modifier = Modifier, pageWidth: Float = 612f, pageHeight: Float = 792f) =
+    com.inkslate.editor.PaperPage(style.toSpec(), pageWidth, pageHeight, modifier)
 
 // ---- the shared bits of chrome -----------------------------------------------
 

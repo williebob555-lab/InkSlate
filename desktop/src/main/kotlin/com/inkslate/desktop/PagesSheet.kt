@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.inkslate.core.PagePlan
 import com.inkslate.core.PaperSpec
@@ -97,6 +98,8 @@ fun PagesSheet(
     layout: PageLayout,
     onLayoutChange: (PageLayout) -> Unit,
     thumbnailFor: suspend (Int) -> ImageBitmap?,
+    /** The canvas's own paper, when the document is one. */
+    canvasPaper: PaperSpec? = null,
     onApply: (List<PlannedPage>) -> Unit,
     onGoToPage: (Int) -> Unit,
     /** Export these pages of the document as it stands on disk. */
@@ -121,7 +124,7 @@ fun PagesSheet(
 
     val thumbs = remember { mutableStateMapOf<String, ImageBitmap>() }
     LaunchedEffect(source) {
-        for (i in 0 until source.pageCount) {
+        for (i in com.inkslate.core.PageLists.outwardFrom(currentPage, source.pageCount)) {
             withContext(Dispatchers.IO) { runCatching { thumbnailFor(i) }.getOrNull() }
                 ?.let { thumbs["doc:$i"] = it }
         }
@@ -129,6 +132,9 @@ fun PagesSheet(
 
     var importing by remember { mutableStateOf<List<ImportCandidate>?>(null) }
     var confirmApply by remember { mutableStateOf(false) }
+    var insertOpen by remember { mutableStateOf(false) }
+    var lastPaper by remember { mutableStateOf(PaperStyle()) }
+    var matchPaper by remember { mutableStateOf(true) }
 
     val changed = !PagePlan.isUnchanged(plan, source.pageCount)
     val pickedAt = PagePlan.indicesOf(plan, picked)
@@ -230,6 +236,32 @@ fun PagesSheet(
         )
     }
 
+    if (insertOpen) {
+        val near = plan.getOrNull(insertAfter)
+        val dim = if (near != null && near.isNew) {
+            PageDim(near.blankWidth, near.blankHeight)
+        } else {
+            source.pageDim((near?.source ?: 0).coerceIn(0, source.pageCount - 1))
+        }
+        InsertPagesDialog(
+            documentWidth = dim.width, documentHeight = dim.height, initial = lastPaper,
+            match = com.inkslate.editor.neighbourPaper(canvasPaper, near, plan) { index ->
+                withContext(Dispatchers.IO) { runCatching { paperOn(source, index) }.getOrNull() }
+            }?.toStyle(),
+            matchFirst = matchPaper, insertAfter = insertAfter, onDismiss = { insertOpen = false },
+            onInsert = { count, w, h, paper, matched ->
+                insertOpen = false
+                matchPaper = matched
+                if (!matched) lastPaper = paper
+                val fresh = (0 until count).map {
+                    PlannedPage(source = -1, uid = nextUid++, blankWidth = w, blankHeight = h, paper = paper.toSpec())
+                }
+                plan = PagePlan.inserted(plan, insertAfter + 1, fresh)
+                pickOnly(fresh.map { it.uid }.toSet())
+            }
+        )
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
 
@@ -304,23 +336,7 @@ fun PagesSheet(
                     enabled = pickedAt.isNotEmpty()
                 ) { Icon(Icons.Default.Layers, "Copy") }
                 TextButton(
-                    onClick = {
-                        val near = plan.getOrNull(insertAfter)
-                        val dim = if (near != null && near.isNew) {
-                            PageDim(near.blankWidth, near.blankHeight)
-                        } else {
-                            source.pageDim((near?.source ?: 0).coerceIn(0, source.pageCount - 1))
-                        }
-                        val blank = PlannedPage(
-                            source = -1,
-                            uid = nextUid++,
-                            blankWidth = dim.width,
-                            blankHeight = dim.height,
-                            paper = PaperSpec()
-                        )
-                        plan = PagePlan.inserted(plan, insertAfter + 1, listOf(blank))
-                        pickOnly(setOf(blank.uid))
-                    }
+                    onClick = { insertOpen = true }
                 ) {
                     Icon(Icons.Default.Add, null, Modifier.size(18.dp))
                     Text("New page", Modifier.padding(start = 4.dp))
@@ -386,6 +402,9 @@ fun PagesSheet(
             HorizontalDivider()
 
             LazyVerticalGrid(
+                // Opens at the page being read. In a long document the beginning is a long way from it.
+                state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(initialFirstVisibleItemIndex = firstPick.toInt()),
+                modifier = Modifier.testTag("pages-grid"),
                 columns = GridCells.Adaptive(minSize = 118.dp),
                 contentPadding = PaddingValues(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -427,6 +446,15 @@ fun PagesSheet(
             }
         }
     }
+}
+
+/** The paper one of the document's pages is on, worked out from how it looks. */
+internal fun paperOn(source: DesktopSource, index: Int): PaperSpec? {
+    val wide = source.pageDim(index).width
+    val picture = source.render(index, com.inkslate.core.PaperRecognizer.widthFor(wide)) ?: return null
+    val pixels = IntArray(picture.width * picture.height)
+    picture.readPixels(pixels)
+    return com.inkslate.core.PaperRecognizer.recognize(pixels, picture.width, picture.height, wide, BlankDocumentFactory.LINE_COLORS)
 }
 
 private fun pageThumbKey(page: PlannedPage): String? = page.import?.let {

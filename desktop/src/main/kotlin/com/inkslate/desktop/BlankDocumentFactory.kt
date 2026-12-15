@@ -162,7 +162,7 @@ object BlankDocumentFactory {
     }
 
     const val WHITE: Int = 0xFFFFFFFF.toInt()
-    val DEFAULT_RULING: Int = 0xFF8FA8C8.toInt()
+    val DEFAULT_RULING: Int = com.inkslate.core.PaperSpec.RULING
 
     /**
      * Suggested paper tints. Starting points, not a limit.
@@ -176,8 +176,9 @@ object BlankDocumentFactory {
 
     /** Suggested ruling colours, from crisp to barely there. */
     val LINE_COLORS = listOf(
+        "2F3640", "4A5568",
         "8FA8C8", "6E8BB0", "A9BFDA", "C3D2E6", "DCE1E7", "B9BFC7",
         "9BC4A6", "7FB08E", "C8B79B", "D8A9A9", "B6A9D8", "9AA0A6",
-        "4A5568", "2F3640", "E0C48F", "8C8C8C"
+        "E0C48F", "8C8C8C"
     ).map { (0xFF000000L or it.toLong(16)).toInt() }
 }

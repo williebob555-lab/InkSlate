@@ -4,10 +4,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +34,7 @@ import com.inkslate.ui.OptionLabel
 import com.inkslate.ui.OptionWrapRow
 import com.inkslate.ui.PaperPreview
 import com.inkslate.ui.PaperStyle
+import com.inkslate.ui.toSpec
 import com.inkslate.ui.PaperTarget
 
 /**
@@ -62,7 +60,11 @@ fun NewDocumentDialog(
         onDismissRequest = onDismiss,
         title = { Text("New document") },
         text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+            com.inkslate.editor.PreviewAbove(preview = {
+                com.inkslate.editor.PaperScale(
+                    paper.toSpec(), if (canvas) 612f else size.width, if (canvas) 792f else size.height, pointDp = 160f / 72f, whole = !canvas
+                )
+            }) {
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -71,19 +73,6 @@ fun NewDocumentDialog(
                         label = { Text("Name") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
-                    )
-                    PaperPreview(
-                        paper,
-                        Modifier
-                            .padding(start = 12.dp)
-                            .height(58.dp)
-                            .aspectRatio(if (canvas) 1.4f else size.width / size.height)
-                            .clip(RoundedCornerShape(4.dp))
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline,
-                                RoundedCornerShape(4.dp)
-                            )
                     )
                 }
 

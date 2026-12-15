@@ -10,9 +10,19 @@ package com.inkslate.core
 data class PaperSpec(
     val background: String = "PLAIN",
     val paperColor: Int = InkCanvas.WHITE,
-    val lineColor: Int = InkCanvas.DEFAULT_RULING,
+    val lineColor: Int = RULING,
     val spacing: Float = 24f
-)
+) {
+    companion object {
+        /**
+         * What new paper is ruled in: a grey dark enough to see on any screen and in print.
+         *
+         * Not the same thing as [InkCanvas.DEFAULT_RULING], which is the colour a saved canvas
+         * means when it says nothing, and so can never change.
+         */
+        const val RULING: Int = 0xFF2F3640.toInt()
+    }
+}
 
 /**
  * A page borrowed from another file.

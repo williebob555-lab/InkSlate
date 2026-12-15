@@ -178,36 +178,44 @@ class MainActivity : ComponentActivity() {
     /**
      * Turn an incoming URI into a real file.
      *
-     * A `file://` URI can be edited where it sits. Anything else (Gmail attachments, Drive,
-     * another app's private storage) is only readable through a stream, so it is copied into a
-     * working folder first. Editing in place is not possible there, and silently doing nothing
-     * would be worse than importing a copy the user can actually find again.
+     * The document itself wherever that can be had, so marks go where the person expects and it is
+     * found again where they keep it - see [com.inkslate.data.IncomingFile]. What is only readable
+     * as a stream (a Gmail attachment, Drive, another app's private storage) has no such place, and
+     * is copied into a folder of its own. Either way it heads the recent documents on Home.
      */
     private fun resolveToFile(uri: Uri): File? {
-        if (uri.scheme == "file") return uri.path?.let(::File)?.takeIf { it.isFile }
+        com.inkslate.data.IncomingFile.inPlace(this, uri)?.takeIf { PageSources.isSupported(it) }?.let { file ->
+            FileRepo(this).noteOpened(file)
+            return file
+        }
+        if (uri.scheme == "file") return null
 
         return runCatching {
-            val name = displayNameOf(uri) ?: "imported-${System.currentTimeMillis()}.pdf"
+            val name = displayNameOf(uri)?.replace('/', '_') ?: "imported-${System.currentTimeMillis()}.pdf"
             val dir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
                 "InkSlate"
             ).apply { mkdirs() }
-
-            var target = File(dir, name)
-            var n = 1
-            while (target.exists()) {
-                target = File(dir, "${File(name).nameWithoutExtension} ($n).${File(name).extension}")
-                n++
-            }
-            contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            } ?: return null
-
-            if (PageSources.isSupported(target)) {
+            val arriving = File(dir, ".$name.arriving")
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    arriving.outputStream().use { output -> input.copyTo(output) }
+                } ?: return null
+                var target = com.inkslate.data.IncomingFile.alreadyCopied(dir, name, arriving)
+                if (target == null) {
+                    target = File(dir, name)
+                    var n = 1
+                    while (target!!.exists()) {
+                        target = File(dir, "${File(name).nameWithoutExtension} ($n).${File(name).extension}")
+                        n++
+                    }
+                    if (!PageSources.isSupported(target)) return null
+                    if (!arriving.renameTo(target)) arriving.copyTo(target)
+                }
                 FileRepo(this).noteOpened(target)
                 target
-            } else {
-                target.delete(); null
+            } finally {
+                arriving.delete()
             }
         }.getOrNull()
     }

@@ -3344,6 +3344,26 @@ class DrawingView @JvmOverloads constructor(
         return true
     }
 
+    /** Where this is looking, held to the page in view. See [com.inkslate.core.PagePlace]. */
+    fun placeOnPage(): com.inkslate.core.PagePlace? {
+        val (scale, x, y) = cameraState() ?: return null
+        val paper = slots.getOrNull(currentPage)?.rect ?: return null
+        return com.inkslate.core.PagePlace(currentPage, scale, x - paper.left, y - paper.top)
+    }
+
+    /** Look at the same place on the same page, wherever in the document the page now is. */
+    fun restorePlace(place: com.inkslate.core.PagePlace): Boolean {
+        if (slots.isEmpty()) return false
+        val page = place.page.coerceIn(0, slots.size - 1)
+        currentPage = page
+        syncCurrentDims()
+        if (layout == PageLayout.SINGLE) relayout()
+        val paper = slots[page].rect
+        val done = restoreCamera(floatArrayOf(place.scale, paper.left + place.dx, paper.top + place.dy))
+        onCurrentPageChanged?.invoke(page)
+        return done
+    }
+
     /** Back to how the document opens by default: the start of it, at a readable width. */
     fun resetView() {
         if (slots.isEmpty()) return

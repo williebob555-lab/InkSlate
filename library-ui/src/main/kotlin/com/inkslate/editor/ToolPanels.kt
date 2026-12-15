@@ -86,14 +86,19 @@ private fun BrushTile(
 private fun PanelFader(label: String, description: String, value: Float, range: ClosedFloatingPointRange<Float>,
                        shown: String, onChange: (Float) -> Unit) {
     val span = range.endInclusive - range.start
-    Column(Modifier.width(44.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).fillMaxHeight(),
+    Column(Modifier.width(48.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).fillMaxHeight(),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        PanelLabel(label)
+        FaderLabel(label)
         Fader((value - range.start) / span, MaterialTheme.colorScheme.primary, description,
             { onChange(range.start + it * span) }, {}, Modifier.fillMaxWidth().weight(1f))
-        PanelLabel(shown)
+        FaderLabel(shown)
     }
 }
+
+/** Always whole: the words here are short and few, and half of "Medium" is no help. */
+@Composable
+private fun FaderLabel(text: String) = Text(text, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false,
+    color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 /** One setting as a button: a switch that says On or Off, a choice that says which, or an action. */
 class PanelCell(val label: String, val value: String, val on: Boolean = false, val onClick: () -> Unit)
