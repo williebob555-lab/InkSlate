@@ -288,7 +288,10 @@ data class Measure(
     val keptShade: List<Int> = emptyList(),
     /** Original clef/key/time symbols, in canonical glyph names, at observed source bounds. */
     val sourceSymbols: List<SourceGlyph> = emptyList(),
-    val sourceDecorations: List<SourceDecoration> = emptyList()
+    val sourceDecorations: List<SourceDecoration> = emptyList(),
+    /** Staff context on the first bar only. Null connectivity denotes a legacy reading. */
+    val staffInstrument: String? = null,
+    val joinedAbove: Boolean? = null
 ) {
     /** Line [i] (0 the top) at [x] across the bar (page pixels), as printed. */
     fun lineAt(i: Int, x: Float): Float {

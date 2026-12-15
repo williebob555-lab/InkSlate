@@ -1207,6 +1207,14 @@ fun EditorScreen(
                 oy + (c.paperBottom - c.top)
             )
         }
+        // A single fitted page is always at the origin. Turning it shouldn't measure
+        // and lay out the entire book, especially while the next scan is decoding.
+        if (layout == com.inkslate.core.PageLayout.SINGLE && src.pageCount > 0) {
+            val index = target.coerceIn(0, src.pageCount - 1)
+            val d = src.pageDim(index)
+            val crop = ink.pageCrops[index.toString()]?.box(d.width, d.height)
+            return com.inkslate.core.Box(0f, 0f, crop?.width ?: d.width, crop?.height ?: d.height)
+        }
         val extents = (0 until src.pageCount).map {
             val d = src.pageDim(it)
             val crop = ink.pageCrops[it.toString()]?.box(d.width, d.height)
@@ -1222,11 +1230,6 @@ fun EditorScreen(
     fun goToPage(target: Int) {
         val src = source ?: return
         val clamped = target.coerceIn(0, src.pageCount - 1)
-        val extents = (0 until src.pageCount).map {
-            val d = src.pageDim(it)
-            val crop = ink.pageCrops[it.toString()]?.box(d.width, d.height)
-            com.inkslate.core.PageExtent(crop?.width ?: d.width, crop?.height ?: d.height)
-        }
         val from = page
         page = clamped
         // Music is read a whole page at a time: fitted, centred, nothing off the edge.
@@ -1244,8 +1247,7 @@ fun EditorScreen(
                 return
             }
         }
-        val origins = com.inkslate.core.PageArranger.arrange(extents, layout, clamped)
-        origins.getOrNull(clamped)?.let { (x, y) -> viewport.goTo(x, y) }
+        paperBox(clamped)?.let { viewport.goTo(it.left, it.top) }
     }
 
     // After a rearrangement: the same page at the same zoom, wherever it has gone to.

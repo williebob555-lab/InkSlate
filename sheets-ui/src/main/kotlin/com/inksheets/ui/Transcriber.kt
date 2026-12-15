@@ -889,7 +889,8 @@ internal object Transcriber {
                 catch (error: OutOfMemoryError) { throw error }
                 catch (_: Throwable) { null }
                 val reading = Recognizer().read(ink, p, number, carry, printed, grey = grey, net = if (printed == null) Net.shipped else null)
-                measures += reading.measures
+                val pageMeasures = com.inksheets.core.omr.StaffPlayback.annotate(reading, ink, printed)
+                measures += pageMeasures
                 // The width the page really came back at: a renderer may draw a small page narrower
                 // than asked (a cap on how far it magnifies), and every bar is placed by it.
                 widths[p] = ink.width
@@ -918,7 +919,7 @@ internal object Transcriber {
                 // pages read so far reach the other devices.
                 runCatching {
                     dir.mkdirs()
-                    val one = Score(reading.measures, peek.pageCount, List(peek.pageCount) { if (it == p) ink.width else 0 }, listOf(p))
+                    val one = Score(pageMeasures, peek.pageCount, List(peek.pageCount) { if (it == p) ink.width else 0 }, listOf(p))
                     atomicText(pageFile(dir, p), Scores.encode(one))
                 }
                 synchronized(known) { known.keys.removeAll { it.startsWith(dir.path) } }

@@ -1569,8 +1569,12 @@ internal object ScoreTools {
             ?.takeIf { localFrom == null || localFrom in it }?.takeIf { r -> onPageShown(s, score, r) }
         val last = score.measures.lastOrNull()?.let { it.number + it.bars - 1 } ?: 1
         val first = localFrom ?: sel?.first ?: score.measures.firstOrNull { it.page >= s.pageShown.first }?.number ?: 1
-        val range = if (sel != null) first..sel.last else first..last
-        val order = if (sel == null) com.inksheets.core.omr.PlayOrder.from(score, first) else null
+        val layout = com.inksheets.core.omr.StaffPlayback.detect(score, id)
+        val source = layout?.guide ?: score
+        fun guide(n: Int) = layout?.guideNumber(n) ?: n
+        val end = guide(sel?.last ?: last)
+        val range = minOf(guide(first), end)..maxOf(guide(first), end)
+        val order = if (sel == null) com.inksheets.core.omr.PlayOrder.from(source, range.first) else null
         bandMode = false
         s.platform.log("Play ${File(path).name}: from bar $first to ${range.last} (page ${s.pageShown.first + 1} in front; " +
             "chosen ${selection ?: "none"}${if (selection != null && sel == null) ", not on this page: let be" else ""}; asked from ${from ?: "-"})")
@@ -1578,15 +1582,26 @@ internal object ScoreTools {
         val start = if (ramp && loop) tempo * rampFrom / 100.0 else tempo
         val percussionName = listOfNotNull(s.partShown()?.label, s.partShown()?.instrument, File(path).nameWithoutExtension).joinToString(" ")
         val sounding = soundAs ?: com.inksheets.core.omr.DrumKind.pitchedInstrument(id, percussionName) ?: id
-        val source = score
+        val staves = layout?.lanes.orEmpty().map { lane ->
+            val instrument = lane.instrument
+            val info = instrument?.let { com.inksheets.core.Instruments.byId[it] }
+            val drum = if (soundAs == null) com.inksheets.core.omr.DrumKind.of(instrument, info?.name.orEmpty()) else null
+            com.inksheets.core.omr.Performance.Staff(lane, info?.transpose ?: 0,
+                SampledInstruments.patchFor(s, soundAs ?: instrument), drum)
+        }
+        if (staves.isNotEmpty()) {
+            val names = staves.map { it.lane.instrument?.let { id -> com.inksheets.core.Instruments.byId[id]?.name } }
+                .filterNotNull().distinct()
+            said = "${staves.size} staves together" + if (names.isEmpty()) "" else " · " + names.joinToString()
+        }
         // A drum part on the drums (unless asked to sound as something else).
-        val shown = s.partShown()
         val drums = if (soundAs != null) null else com.inksheets.core.omr.DrumKind.of(id, percussionName)
         // The metronome going: its click moves into the music - on the music's own beats, its
         // ritardandos and fermatas too - instead of ticking on beside it on a clock of its own.
         val click = takeClick(s)
         val p = ScorePlayer(Synth(rate).apply { clickSound=Click.sound(s) }, source, range.first, range.last, start, transpose, SampledInstruments.patchFor(s, sounding),
-            loop = loop, rampTo = if (ramp && loop) tempo else null, rampStep = rampStep.toDouble(), drums = drums, click = click, order = order)
+            loop = loop, rampTo = if (ramp && loop) tempo else null, rampStep = rampStep.toDouble(), drums = drums, click = click,
+            order = order, staves = staves)
         player = p
         playbackProgress = 0f
         playing = Triple(range.first + offset, start.toInt(), 0)

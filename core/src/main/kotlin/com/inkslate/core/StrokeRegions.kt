@@ -20,6 +20,9 @@ class StrokeRegions(
     private var overrideBoundsById: Map<String, Box> = emptyMap()
     private val cells = HashMap<Pair<Int, Int>, MutableList<Int>>()
     private val oversized = ArrayList<Int>()
+    // The unedited index already stores cell entries in paint order. Deduplicate by
+    // position, avoiding a string hash set, map lookups and a sort on each pan frame.
+    private val candidates = java.util.BitSet()
     // Pen samples normally reuse the same viewport. Retain a few recent views for quick jumps.
     private val views = object : LinkedHashMap<Box, List<Stroke>>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Box, List<Stroke>>) = size > 128
@@ -93,6 +96,23 @@ class StrokeRegions(
         val y0 = cell(region.top); val y1 = cell(region.bottom)
         val count = (x1.toLong() - x0 + 1) * (y1.toLong() - y0 + 1)
         if (!finite(region) || count !in 1..4096) return currentMarks
+        if (currentById == null && baseIndexById.size == marks.size) {
+            candidates.clear()
+            oversized.forEach { candidates.set(it) }
+            for (x in x0..x1) for (y in y0..y1) cells[x to y]?.forEach { candidates.set(it) }
+            val result = ArrayList<Stroke>()
+            var i = candidates.nextSetBit(0)
+            while (i >= 0) {
+                val b = bounds[i]
+                if (marks[i].kind == Stroke.Kind.TEXT || !finite(b) ||
+                    (b.right >= region.left && b.left <= region.right &&
+                        b.bottom >= region.top && b.top <= region.bottom)
+                ) result.add(marks[i])
+                i = candidates.nextSetBit(i + 1)
+            }
+            views[region] = result
+            return result
+        }
         val candidateIds = HashSet<String>()
         fun addBase(index: Int) {
             val stroke = marks[index]

@@ -64,7 +64,9 @@ import com.inkslate.core.InputButton
 import com.inkslate.core.InputDevice
 import com.inkslate.core.Stroke
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
@@ -111,7 +113,7 @@ class PageSlot(
     val inkLeft: Float = 0f,
     val inkTop: Float = 0f
 ) {
-    val box: InkBox get() = InkBox(originX, originY, originX + width, originY + height)
+    val box: InkBox = InkBox(originX, originY, originX + width, originY + height)
 
     /** A point in document space, in the coordinates ink on this page is stored in. */
     fun toInk(docX: Float, docY: Float) =
@@ -250,7 +252,12 @@ fun DocumentCanvas(
         }
     }
 
-    val regions = remember(byPage) { byPage.mapValues { (_, marks) -> com.inkslate.core.StrokeRegions(marks) } }
+    // Keep each page's spatial index across edits to the other pages of a book.
+    val regions = byPage.mapValues { (index, marks) ->
+        androidx.compose.runtime.key(index) {
+            remember(marks) { com.inkslate.core.StrokeRegions(marks) }
+        }
+    }
 
     // The shapes belong to this document and nothing else; holding them past it is just memory.
     DisposableEffect(source) { onDispose { InkGeometry.clear() } }
@@ -258,7 +265,8 @@ fun DocumentCanvas(
     val visibleBoxes = extents.mapIndexed { i, e ->
         pageCrops[i.toString()]?.box(e.width, e.height) ?: if (cropMargins) contentBoxes[i] else null
     }
-    val slots = remember(extents, layout, currentPage, canvas, visibleBoxes) {
+    val layoutPage = if (layout == PageLayout.SINGLE) currentPage else 0
+    val slots = remember(extents, layout, layoutPage, canvas, visibleBoxes) {
         val effective = when {
             canvas != null -> listOf(PageExtent(canvas.width, canvas.height))
             else -> extents.mapIndexed { i, e ->
@@ -276,7 +284,7 @@ fun DocumentCanvas(
             )
         }
     }
-    val bounds = remember(slots, layout, currentPage, canvas) {
+    val bounds = remember(slots, layout, layoutPage, canvas) {
         PageArranger.bounds(
             slots.map { PageExtent(it.width, it.height) },
             slots.map { it.originX to it.originY },
@@ -298,8 +306,6 @@ fun DocumentCanvas(
     // This sits underneath and is never missing, so an outrun pan goes momentarily soft instead
     // of blank. A few megabytes a page, which a graphics card keeps without complaint.
     val overviews = remember(source) { mutableStateMapOf<Int, PageTile>() }
-
-    var renderTick by remember { mutableStateOf(0) }
 
     // The clock a sharp page fades in by: ticking only while one is fading.
     var fadeNow by remember { mutableStateOf(System.nanoTime()) }
@@ -384,23 +390,54 @@ fun DocumentCanvas(
 
     // ---- rendering the pages -------------------------------------------------
 
-    // Rounded to a bucket so a pinch or a wheel spin does not queue a full-page render for every
-    // intermediate scale, and debounced so it happens once the view has settled.
-    // Both, and from inside: a pan moves the window off the piece that was rendered for it just
-    // as surely as a zoom outgrows its sharpness. Debounced, so a throw across a document asks
-    // for one page rather than for every page it passes over.
-    LaunchedEffect(source) {
-        snapshotFlow { viewport.scale to viewport.offset }
-            .debounce(90)
-            .collect { renderTick++ }
+    // Keep previews moving even during a continuous throw. snapshotFlow coalesces changes
+    // while PDFBox is busy. Finish one picture, then check the latest window before doing more.
+    LaunchedEffect(source, slots, viewport, cropMargins) {
+        if (canvas?.paperIsOurs == true) return@LaunchedEffect
+        val attempted = mutableStateMapOf<Int, Boolean>()
+        snapshotFlow {
+            val order = previewOrder(slots, viewport, layout, currentPage)
+            order to order.firstOrNull { it !in attempted }
+        }.collect { (order, index) ->
+            if (order.isEmpty()) return@collect
+            attempted.keys.filter { it !in order }.forEach { attempted.remove(it) }
+            overviews.keys.filter { old -> order.none { abs(it - old) <= 4 } }
+                .forEach { overviews.remove(it) }
+            if (index == null) return@collect
+            attempted[index] = true
+            val e = extents.getOrNull(index) ?: return@collect
+            if (e.width <= 0f || e.height <= 0f) return@collect
+            val sharp = rasters[index]
+            if (!cropMargins && sharp != null && sharp.covers(InkBox(0f, 0f, e.width, e.height))) {
+                overviews.putIfAbsent(index, sharp)
+                return@collect
+            }
+            val small = overviews[index]?.bitmap ?: withContext(Dispatchers.IO) {
+                runCatching { source.render(index, OVERVIEW_PX) }.getOrNull()
+            } ?: return@collect
+            if (index !in overviews) {
+                overviews[index] = PageTile(InkBox(0f, 0f, e.width, e.height), small)
+            }
+            if (cropMargins && index !in contentBoxes) {
+                withContext(Dispatchers.Default) {
+                    val pixels = small.toPixelMap()
+                    com.inkslate.core.MarginCrop.detect(
+                        small.width, small.height, e.width, e.height
+                    ) { x, y -> pixels[x, y].toArgb() }
+                }?.let { contentBoxes[index] = it }
+            }
+        }
     }
-    LaunchedEffect(source, renderTick, viewport.viewSize) {
+
+    // A fitted page turn can leave both scale and offset identical. Include the layout
+    // itself so a jump beyond the preloaded pages always schedules a new sharp picture.
+    suspend fun sharpen() {
         val scale = viewport.scale
-        if (scale <= 0f || viewport.viewSize == Size.Zero) return@LaunchedEffect
-        for (slot in slots) {
-            // Only what is on screen, plus a screen of margin so scrolling is not a slide show.
-            val onScreen = visible(slot, viewport)
-            if (!onScreen) continue
+        if (scale <= 0f || viewport.viewSize == Size.Zero) return
+        val window = viewport.pageWindow()
+        for (i in PageArranger.drawRange(slots.size, layout, currentPage)) {
+            val slot = slots[i]
+            if (!slot.box.intersects(window)) continue
             // The page itself, in the coordinates ink is stored in. On a canvas the page is a
             // rectangle somewhere inside it; everywhere else the page is the whole of it.
             val printed = extents.getOrNull(slot.index)
@@ -418,21 +455,6 @@ fun DocumentCanvas(
             if (canvas?.paperIsOurs == true) continue
 
             val wholePage = InkBox(0f, 0f, pageWidth, pageHeight)
-            if (slot.index !in overviews) {
-                val small = withContext(Dispatchers.IO) {
-                    runCatching { source.render(slot.index, OVERVIEW_PX) }.getOrNull()
-                }
-                if (small != null) {
-                    overviews[slot.index] = PageTile(wholePage, small)
-                    if (slot.index !in contentBoxes) {
-                        val pixels = small.toPixelMap()
-                        com.inkslate.core.MarginCrop.detect(
-                            small.width, small.height, pageWidth, pageHeight
-                        ) { x, y -> pixels[x, y].toArgb() }?.let { contentBoxes[slot.index] = it }
-                    }
-                }
-            }
-
             // What of the page is inside the window, in the page's own points.
             val corner = slot.toInk(viewport.offset.x, viewport.offset.y)
             val far = slot.toInk(
@@ -472,21 +494,21 @@ fun DocumentCanvas(
             // The width a whole page of music is drawn at here, for drawing the next songs' pages
             // at the same width before they are turned to.
             if (want.left <= 0.5f && want.top <= 0.5f && want.right >= pageWidth - 0.5f && want.bottom >= pageHeight - 0.5f) PageWarm.across = across
-            val bmp = withContext(Dispatchers.IO) {
-                runCatching {
-                    source.renderRegion(slot.index, want, across)
-                        ?: source.render(slot.index, across)
-                }.getOrNull()
+            // A source without region support returns a whole page. Keep its true bounds
+            // so a zoomed image or rotated PDF cannot shift underneath its annotations.
+            val (bmp, region) = withContext(Dispatchers.IO) {
+                val piece = runCatching { source.renderRegion(slot.index, want, across) }.getOrNull()
+                if (piece != null) {
+                    piece to want
+                } else {
+                    val width = (pageWidth * scale).roundToInt().coerceIn(1, MAX_TILE_PX)
+                    runCatching { source.render(slot.index, width) }.getOrNull() to wholePage
+                }
             }
-            // A piece has to look like the page it came from.
-            //
-            // Rendering part of a page is one call into a library, and the way it failed was to
-            // return a perfectly valid black rectangle - which is not an error, so nothing threw
-            // and nothing fell back, and every page went black. Checked against the small picture
-            // of the whole page, which is rendered a different way: if the two disagree about how
-            // light that part of the page is, the piece is wrong and the whole page is used.
-            val trustworthy = bmp != null &&
-                looksLike(bmp, overviews[slot.index], want, pageWidth, pageHeight)
+            val soft = overviews[slot.index]
+            val trustworthy = bmp != null && (soft == null || withContext(Dispatchers.Default) {
+                looksLike(bmp, soft, region, pageWidth, pageHeight)
+            })
             if (bmp != null && !trustworthy) {
                 EventLog.warn(
                     "render",
@@ -497,22 +519,19 @@ fun DocumentCanvas(
             if (trustworthy) {
                 // The first sharp picture of a page whose soft one has been showing a while fades
                 // in over it; one that came at once (kept from before) just appears.
-                val soft = overviews[slot.index]
                 val late = held == null && soft != null && System.nanoTime() - soft.arrived > TILE_SNAP_NS
-                rasters[slot.index] = PageTile(want, bmp!!, fadeFrom = if (late) System.nanoTime() else 0L)
+                rasters[slot.index] = PageTile(region, bmp!!, fadeFrom = if (late) System.nanoTime() else 0L)
             }
         }
 
         // Pictures of pages nowhere near the window are memory and nothing else. A document read
         // end to end would otherwise hold a picture of every page it had passed through.
-        val near = slots.filter { visible(it, viewport) }.map { it.index }
+        val near = previewOrder(slots, viewport, layout, currentPage)
         if (near.isNotEmpty()) {
             val first = near.min()
             val last = near.max()
             rasters.keys.filter { it < first - 1 || it > last + AHEAD }
                 .forEach { rasters.remove(it) }
-            overviews.keys.filter { it < first - 4 || it > last + 4 }
-                .forEach { overviews.remove(it) }
         }
 
         // A page at a time, the next pages are drawn before they are asked for - whole, at the
@@ -530,6 +549,14 @@ fun DocumentCanvas(
                 rasters[i] = PageTile(InkBox(0f, 0f, e.width, e.height), bmp)
             }
         }
+    }
+
+    LaunchedEffect(source, slots, viewport, cropMargins) {
+        snapshotFlow { Triple(viewport.scale, viewport.offset, viewport.viewSize) }
+            .collectLatest {
+                kotlinx.coroutines.delay(90)
+                sharpen()
+            }
     }
 
     // The page in view is the one the toolbar and the page counter mean.
@@ -571,15 +598,16 @@ fun DocumentCanvas(
         onDispose { PenInput.onGesture = null }
     }
 
-    // A throw keeps moving after the fingers or the wheel have stopped.
+    // Request frames only for an active throw. Idle tabs otherwise keep the render loop awake.
     LaunchedEffect(viewport) {
-        var last = 0L
         while (true) {
-            androidx.compose.runtime.withFrameNanos { now ->
-                val dt =
-                    if (last == 0L) 0f else ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            snapshotFlow { viewport.velocity }.first { it != Offset.Zero }
+            var last = androidx.compose.runtime.withFrameNanos { it }
+            while (viewport.velocity != Offset.Zero) {
+                val now = androidx.compose.runtime.withFrameNanos { it }
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 last = now
-                viewport.advanceMomentum(dt)
+                if (!viewport.advanceMomentum(dt)) break
             }
         }
     }
@@ -839,8 +867,10 @@ fun DocumentCanvas(
             var pagesVisible = 0
             translate(-vp.offset.x * vp.scale, -vp.offset.y * vp.scale) {
                 scale(vp.scale, vp.scale, pivot = Offset.Zero) {
-                    for (slot in slots) {
-                        if (!visible(slot, vp)) continue
+                    val window = vp.pageWindow()
+                    for (i in PageArranger.drawRange(slots.size, layout, currentPage)) {
+                        val slot = slots[i]
+                        if (!slot.box.intersects(window)) continue
                         pagesVisible++
                         // What of this page is on screen, in the coordinates its marks are
                         // stored in - so a mark can be skipped by comparing two rectangles
@@ -852,14 +882,18 @@ fun DocumentCanvas(
                         )
                         val onScreen =
                             InkBox(topLeft.x, topLeft.y, bottomRight.x, bottomRight.y)
+                        val tile = rasters[slot.index]
+                        val alpha = tile?.shown(fadeNow) ?: 1f
                         translate(slot.originX, slot.originY) {
                             drawnStrokes += drawPage(
                                 canvas = canvas,
                                 slot = slot,
                                 visibleInPage = onScreen,
-                                tile = rasters[slot.index],
-                                tileAlpha = rasters[slot.index]?.shown(fadeNow) ?: 1f,
-                                overview = overviews[slot.index],
+                                tile = tile,
+                                tileAlpha = alpha,
+                                overview = overviews[slot.index]?.takeUnless {
+                                    alpha >= 1f && tile != null && tile.covers(it.region)
+                                },
                                 strokes = byPage[slot.index].orEmpty(),
                                 visibleStrokes = regions[slot.index]?.query(onScreen).orEmpty()
                                     .let { all -> if (hiddenId == null) all else all.filter { it.id != hiddenId } },
@@ -1095,17 +1129,24 @@ private fun brightnessOf(
     return if (seen == 0) -1f else total / seen
 }
 
-/** Whether a page is near enough the window to be worth drawing or rendering. */
-private fun visible(slot: PageSlot, vp: Viewport): Boolean {
-    if (slot.originX >= PageArranger.FAR_AWAY) return false
-    if (vp.viewSize == Size.Zero) return true
-    val marginX = vp.viewSize.width / vp.scale
-    val marginY = vp.viewSize.height / vp.scale
-    val left = vp.offset.x - marginX
-    val top = vp.offset.y - marginY
-    val right = vp.offset.x + vp.viewSize.width / vp.scale + marginX
-    val bottom = vp.offset.y + vp.viewSize.height / vp.scale + marginY
-    return slot.box.intersects(InkBox(left, top, right, bottom))
+internal fun Viewport.pageWindow(): InkBox {
+    val p = offset
+    return InkBox(p.x, p.y, p.x + viewSize.width / scale, p.y + viewSize.height / scale)
+}
+
+/** Pages in the window first, then a screen of insurance on either side. */
+internal fun previewOrder(
+    slots: List<PageSlot>, viewport: Viewport, layout: PageLayout, currentPage: Int
+): List<Int> {
+    if (viewport.viewSize == Size.Zero || viewport.scale <= 0f) return emptyList()
+    val window = viewport.pageWindow()
+    val near = InkBox(window.left - window.width, window.top - window.height,
+        window.right + window.width, window.bottom + window.height)
+    val x = (window.left + window.right) / 2
+    val y = (window.top + window.bottom) / 2
+    return PageArranger.drawRange(slots.size, layout, currentPage)
+        .filter { slots[it].box.intersects(near) }
+        .sortedWith(compareBy({ !slots[it].box.intersects(window) }, { slots[it].distanceSq(x, y) }))
 }
 
 /**
@@ -1264,7 +1305,7 @@ private fun DrawScope.drawPage(
             )
         }
 
-        val selected = strokes.filter { it.id in selection }
+        val selected = if (selection.isEmpty()) emptyList() else strokes.filter { it.id in selection }
         val line = com.inkslate.core.Stamps.endsOf(selected)
         if (line != null) {
             // A lone line gets a handle on each end, not a frame.
@@ -1628,7 +1669,7 @@ private fun DrawScope.drawPageMarks(marks: List<com.inkslate.core.PageMark>) {
                     CanvasDrawScope().draw(this,layoutDirection,Canvas(image),Size(w.toFloat(),h.toFloat())) {
                         scale(resolution,resolution,pivot=Offset.Zero) {drawPageMarksPrimitive(group)}
                     }
-                }
+                }.frozen()
             }
             clipPath(path) {
                 if(raster==null)drawPageMarksPrimitive(group)

@@ -82,7 +82,10 @@ class PdfSource(
     private val lock = Any()
 
     override val kind = "pdf"
-    override val pageCount: Int get() = doc.numberOfPages
+    override val pageCount = doc.numberOfPages
+    // The open document is a snapshot. Navigation must not queue behind an in-flight
+    // scan decode just to ask again how large an already measured page is.
+    private val dimensions = java.util.concurrent.atomic.AtomicReferenceArray<PageDim>(pageCount)
 
     private val linkCache = HashMap<Int, List<com.inkslate.core.PageLink>>()
 
@@ -109,8 +112,15 @@ class PdfSource(
         }
     }
 
-    override fun pageDim(index: Int): PageDim = synchronized(lock) {
-        if (index !in 0 until doc.numberOfPages) return PageDim(612f, 792f)
+    override fun pageDim(index: Int): PageDim {
+        if (index !in 0 until pageCount) return PageDim(612f, 792f)
+        dimensions.get(index)?.let { return it }
+        return synchronized(lock) {
+            dimensions.get(index) ?: measurePage(index).also { dimensions.set(index, it) }
+        }
+    }
+
+    private fun measurePage(index: Int): PageDim {
         val page = doc.getPage(index)
         val box = page.cropBox ?: page.mediaBox
         val rotated = ((page.rotation % 360) + 360) % 360 == 90 ||
@@ -193,19 +203,23 @@ class PdfSource(
         // Drawn before at this width: shown again, not drawn again. See PageCache.
         val key = PageCache.key(file, index, targetWidthPx)
         PageCache.get(key)?.let { return it }
-        val drawn = synchronized(lock) {
+        val (drawn, bitmap) = synchronized(lock) {
+            PageCache.inMemory(key)?.let { return it }
             if (index !in 0 until doc.numberOfPages) return null
             runCatching {
                 val dim = pageDim(index)
                 val scale = targetWidthPx / dim.width
                 // renderImage takes a scale factor relative to 72dpi, which is exactly page points
-                val image: BufferedImage = renderer.renderImage(index, scale.coerceIn(0.2f, 6f))
-                image to image.toComposeImageBitmap().frozen()
+                // Subsample previews only. Preserve fine lines in sharp views and OCR inputs.
+                renderer.isSubsamplingAllowed = targetWidthPx <= OVERVIEW_PX && !com.inkslate.core.RenderGate.isReading()
+                val image = renderer.renderImage(index, scale.coerceIn(0.2f, 6f))
+                val bitmap = image.toComposeImageBitmap().frozen()
+                PageCache.remember(key, bitmap)
+                image to bitmap
             }.getOrNull()
         } ?: return null
-        // Kept outside the lock: writing it down must not hold up the next page being drawn.
-        PageCache.put(key, drawn.first, drawn.second)
-        return drawn.second
+        PageCache.persist(key, drawn)
+        return bitmap
     }
 
     /** The underlying document, for export. */

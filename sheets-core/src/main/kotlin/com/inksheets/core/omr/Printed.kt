@@ -23,7 +23,8 @@ class Printed(val width: Float, val height: Float, val symbols: List<Symbol>, va
                * accidentals only, each with how sure it is - the rest (clefs, keys, time, barlines,
                * marks) still read from the picture.
                */
-              val learned: Boolean = false) {
+              val learned: Boolean = false,
+              val marginText: List<Symbol> = emptyList()) {
     enum class Kind {
         HEAD_BLACK, HEAD_HALF, HEAD_WHOLE,
         REST_1, REST_2, REST_4, REST_8, REST_16, REST_32,
@@ -85,7 +86,8 @@ class Printed(val width: Float, val height: Float, val symbols: List<Symbol>, va
             stems.map { Stem(it.x * k, it.y0 * k, it.y1 * k) },
             beams.map { Beam(it.x0 * k, it.y0 * k, it.x1 * k, it.y1 * k, it.thick * k) },
             arcs.map { Arc(it.x0 * k, it.y0 * k, it.x1 * k, it.y1 * k, it.bulge * k) },
-            lines.map { Line(it.x0 * k, it.y0 * k, it.x1 * k, it.y1 * k) }, learned)
+            lines.map { Line(it.x0 * k, it.y0 * k, it.x1 * k, it.y1 * k) }, learned,
+            marginText.map { it.copy(x = it.x * k, y = it.y * k, width = it.width * k, size = it.size * k) })
     }
 
     val heads get() = symbols.filter { it.kind == Kind.HEAD_BLACK || it.kind == Kind.HEAD_HALF || it.kind == Kind.HEAD_WHOLE }
@@ -221,6 +223,7 @@ class Printed(val width: Float, val height: Float, val symbols: List<Symbol>, va
         private val beams = ArrayList<Beam>()
         private val arcs = ArrayList<Arc>()
         private val letters = ArrayList<Symbol>()
+        private val marginText = ArrayList<Symbol>()
         private val lines = ArrayList<Line>()
         private val codesToText = HashMap<String, HashMap<Int, String>>()
 
@@ -233,6 +236,7 @@ class Printed(val width: Float, val height: Float, val symbols: List<Symbol>, va
             if (text == null || text.codePointCount(0, text.length) != 1) return !isMusicFont(font)
             val cp = text.codePointAt(0)
             if (!isMusicFont(font)) {
+                if (x < width * .4f) marginText += Symbol(Kind.OTHER, x, y, advance, size, name = text)
                 // Digits in words: a tuplet's number is one of them.
                 if (cp in '0'.code..'9'.code) symbols += Symbol(Kind.TEXT_DIGIT, x, y, advance, size, cp - '0'.code)
                 // Italic letters: dynamics set as words (ff, mf, sfp), told from other words once all are in.
@@ -369,7 +373,7 @@ class Printed(val width: Float, val height: Float, val symbols: List<Symbol>, va
             // A curve drawn twice (filled, then its outline stroked) is one curve.
             val once = ArrayList<Arc>()
             for (a in arcs) if (once.none { o -> abs(o.x0 - a.x0) < 1f && abs(o.x1 - a.x1) < 1f && abs(o.y0 - a.y0) < 1f && abs(o.y1 - a.y1) < 1f }) once += a
-            val p = Printed(width, height, symbols, stems, beams, once, lines)
+            val p = Printed(width, height, symbols, stems, beams, once, lines, marginText = marginText)
             return if (p.heads.size < ENOUGH_HEADS) null else p
         }
     }

@@ -28,6 +28,21 @@ class StrokeRegionsTest {
         assertEquals(listOf(marks[0], marks[1]), index.query(Box(-310f, 0f, -280f, 100f)))
     }
 
+    @Test fun `scrolling dense ink matches the refreshed index in paint order`() {
+        val marks = List(2000) { i ->
+            val x = ((i * 83) % 600).toFloat()
+            mark("$i", x, x + 120f)
+        }
+        val base = StrokeRegions(marks)
+        val refreshed = StrokeRegions(marks).apply { refresh(marks) }
+        val windows = List(180) { Box(it * 2f, 0f, it * 2f + 300f, 100f) }
+        windows.forEach { assertEquals(refreshed.query(it), base.query(it)) }
+        fun elapsed(index: StrokeRegions) = kotlin.system.measureNanoTime {
+            windows.forEach { index.query(it) }
+        } / 1e6
+        println("180 ink queries in ms, refreshed ${elapsed(refreshed)}, base ${elapsed(base)}")
+    }
+
     @Test fun `rebuilding after a move or deletion cannot return a cached old view`() {
         val original = mark("moving", 0f)
         val view = Box(-10f, 0f, 100f, 100f)

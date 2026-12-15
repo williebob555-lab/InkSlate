@@ -1098,7 +1098,8 @@ class ScorePlayer(
     /** The metronome's click with the music, on its beats. */
     private val click: Boolean = false,
     /** The bars to play, in order, where given (from a bar on, repeats and all: [PlayOrder.from]) - else those numbered [from] to [to]. */
-    order: List<Measure>? = null
+    order: List<Measure>? = null,
+    private val staves: List<Performance.Staff> = emptyList()
 ) {
     /** Position within the sounding bar, for a quiet progress rail rather than a note-covering tint. */
     val barProgress: Float get() {
@@ -1135,7 +1136,8 @@ class ScorePlayer(
     /** One pass through the bars, from sample [at]: played as a player would ([Performance]). */
     private fun schedule(at: Long) {
         passStart = at
-        val played = Performance.play(bars, bpm, synth.sampleRate, transpose, patch, at, drums, true)
+        val played = if (staves.isEmpty()) Performance.play(bars, bpm, synth.sampleRate, transpose, patch, at, drums, true)
+            else Performance.playStaves(bars, staves, bpm, synth.sampleRate, at)
         starts = played.barStarts; numbers = played.barNumbers
         passLength = played.length
         synth.add(played.tones)

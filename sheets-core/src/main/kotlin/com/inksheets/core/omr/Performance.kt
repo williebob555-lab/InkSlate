@@ -16,6 +16,26 @@ object Performance {
     /** The tones, where each bar starts (samples from [at]), its number, and the whole length. */
     class Played(val tones: List<Synth.Tone>, val barStarts: LongArray, val barNumbers: IntArray, val length: Long)
 
+    /** One printed system has one clock. Each lane keeps its own clef, dynamics and ties. */
+    class Staff(val lane: StaffPlayback.Lane, val transpose: Int, val patch: Synth.Patch, val drums: DrumKind?)
+
+    internal fun playStaves(bars: List<Measure>, staves: List<Staff>, bpm: Double, rate: Int, at: Long): Played {
+        val lengths = barLengths(bars)
+        val plans = staves.map { staff ->
+            Interpretation.analyse(bars.map { staff.lane.bars[it.number] }, lengths, staff.drums)
+        }
+        val map = Interpretation.tempoMap(plans, bpm)
+        val gain = 1f / kotlin.math.sqrt(staves.size.toFloat())
+        val tones = ArrayList<Synth.Tone>()
+        for ((i, staff) in staves.withIndex()) {
+            tones += Interpretation.tones(plans[i], map, rate, staff.transpose, staff.patch, at, gain, staff.drums)
+        }
+        val timeline = plans.first()
+        tones += clicks(bars, timeline.barQ, map, rate, at)
+        return Played(tones, LongArray(bars.size) { Math.round(map.seconds(timeline.barQ[it]) * rate) },
+            IntArray(bars.size) { bars[it].number }, Math.round(map.seconds(timeline.totalQ) * rate))
+    }
+
     /** How loud each dynamic is played, 0-1 (mf 0.68). */
     val LEVELS = mapOf("ppp" to 0.2f, "pp" to 0.28f, "p" to 0.38f, "mp" to 0.54f, "mf" to 0.68f, "f" to 0.87f, "ff" to 0.98f, "fff" to 1.06f)
 

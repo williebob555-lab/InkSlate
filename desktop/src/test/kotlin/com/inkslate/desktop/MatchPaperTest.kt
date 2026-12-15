@@ -48,4 +48,28 @@ class MatchPaperTest {
         val got = DesktopSources.open(file)!!.let { s -> try { paperOn(s, 0)!! } finally { s.close() } }
         assertEquals("PLAIN", got.background); assertEquals(BlankDocumentFactory.WHITE, got.paperColor)
     }
+
+    @Test fun `the preview shows the real number of lines, and says how big they are`() {
+        val papers = listOf(
+            PaperSpec("RULED", spacing = 20f), PaperSpec("GRID", spacing = 14f), PaperSpec("DOTS", spacing = 18f),
+            PaperSpec("CORNELL", spacing = 24f), PaperSpec("MUSIC", spacing = 32f),
+            PaperSpec("RULED", paperColor = 0xFF14171B.toInt(), lineColor = 0xFF8C8C8C.toInt(), spacing = 40f)
+        )
+        val scene = androidx.compose.ui.ImageComposeScene(900, 480, androidx.compose.ui.unit.Density(1f)) {
+            InkSlateTheme(false) {
+                androidx.compose.foundation.layout.Column {
+                    papers.chunked(2).forEach { pair ->
+                        androidx.compose.foundation.layout.Row {
+                            pair.forEach { com.inkslate.editor.PaperScale(it, 612f, 792f, 96f / 72f, androidx.compose.ui.Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            java.io.File("build/paper-preview.png").writeBytes(scene.render().encodeToData()!!.bytes)
+        } finally { scene.close() }
+        assertEquals("20 pt \u00B7 7.1 mm, like college ruled", com.inkslate.editor.spacingInWords(papers[0]))
+        assertTrue(com.inkslate.editor.spacingInWords(papers[5]).endsWith("wider than wide ruled"))
+    }
 }

@@ -43,16 +43,19 @@ object PageCache {
         return digest.take(12).joinToString("") { "%02x".format(it) }
     }
 
+    internal fun inMemory(key: String) = synchronized(memory) { memory[key] }
+
     /** The kept picture for [key], from memory or disk; null when there is none. */
     fun get(key: String): ImageBitmap? {
-        synchronized(memory) { memory[key] }?.let { return it }
+        inMemory(key)?.let { return it }
         val f = File(dir, "$key.px")
         if (!f.isFile) return null
         val image = runCatching {
             DataInputStream(InflaterInputStream(f.inputStream().buffered(1 shl 16), java.util.zip.Inflater(), 1 shl 16)).use { input ->
                 val w = input.readInt()
                 val h = input.readInt()
-                val pixels = IntArray(w * h)
+                val output = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+                val pixels = (output.raster.dataBuffer as java.awt.image.DataBufferInt).data
                 val bytes = ByteArray(w * 4)
                 val buf = java.nio.ByteBuffer.wrap(bytes).asIntBuffer()
                 for (y in 0 until h) {
@@ -60,7 +63,7 @@ object PageCache {
                     buf.rewind()
                     buf.get(pixels, y * w, w)
                 }
-                BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, w, h, pixels, 0, w) }
+                output
             }
         }.getOrNull() ?: return null
         runCatching { f.setLastModified(System.currentTimeMillis()) }   // recently used: kept longest
@@ -69,9 +72,29 @@ object PageCache {
         return bitmap
     }
 
-    /** Keep [image] as the picture for [key]; written to disk on this thread. */
-    fun put(key: String, image: BufferedImage, bitmap: ImageBitmap) {
+    // Never stall a page turn on compression or a directory trim. Bound the pending
+    // work to one ordinary page and drop optional disk writes under load.
+    private val writer = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 30L, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.ArrayBlockingQueue(1),
+        java.util.concurrent.ThreadFactory { task -> Thread(task, "Page cache").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()
+    ).apply { allowCoreThreadTimeOut(true) }
+
+    internal fun remember(key: String, bitmap: ImageBitmap) {
         synchronized(memory) { memory[key] = bitmap }
+    }
+
+    /** The caller hands over a finished, immutable picture. */
+    internal fun persist(key: String, image: BufferedImage) {
+        if (image.width.toLong() * image.height <= 8_000_000L) {
+            writer.execute { write(key, image) }
+        } else {
+            write(key, image)
+        }
+    }
+
+    private fun write(key: String, image: BufferedImage) {
         runCatching {
             val w = image.width
             val h = image.height
@@ -97,7 +120,13 @@ object PageCache {
     }
 
     /** Forget what is held in memory, keeping the disk: for measuring a read back from disk. */
-    internal fun forgetMemory() = synchronized(memory) { memory.clear() }
+    internal fun forgetMemory() {
+        val done = java.util.concurrent.CountDownLatch(1)
+        writer.queue.put(Runnable { done.countDown() })
+        writer.prestartCoreThread()
+        check(done.await(30, java.util.concurrent.TimeUnit.SECONDS))
+        synchronized(memory) { memory.clear() }
+    }
 
     /** Oldest-used pictures off the disk until the store is inside its limit. */
     private fun trim() {
