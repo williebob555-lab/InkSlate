@@ -117,6 +117,7 @@ import com.inkslate.pdf.PageSources
 import com.inkslate.pdf.PdfOutline
 import com.inkslate.pdf.PdfText
 import com.inkslate.pdf.SearchHit
+import com.inkslate.editor.withLook
 import com.inkslate.ui.ColorPickerDialog
 import com.inkslate.ui.rememberImmersive
 import kotlinx.coroutines.Dispatchers
@@ -388,6 +389,16 @@ fun EditorScreen(
         }
         textSurface = view
         view.editingTextId = wanted.existing?.id
+    }
+
+    /** Another look for the selected text, which stays selected. One undo step. */
+    fun restyleSelectedText(look: com.inkslate.editor.TextLook) {
+        val view = drawingView.value ?: return
+        val was = view.selectedText() ?: return
+        com.inkslate.editor.TextLook.next = look
+        view.replaceStroke(was, was.withLook(look, System.currentTimeMillis()))
+        selectedText = view.selectedText()
+        dirty = true; undoTick++
     }
 
     /** Done with text altogether: the pen tools come back, with whatever was in hand before. */
@@ -2174,12 +2185,19 @@ fun EditorScreen(
                         onPickColour = { pickingTextColour = it }
                     )
                 } else if (!panelOpen || LocalConfiguration.current.screenWidthDp >= 840) {
+                // Asked for afresh after every change: undo alters it without selecting anything.
+                val chosenText = remember(selectedText, selectionCount, undoTick) { drawingView.value?.selectedText() }
                 ToolBar(
                     state = tools,
                     selectionCount = selectionCount,
                     canCrop = canCrop,
                     cropping = cropping,
                     shapesOpen = trayOpen,
+                    textOptions = chosenText?.let { text -> {
+                        com.inkslate.editor.TextOptions(
+                            com.inkslate.editor.TextLook.of(text), tools.customColors, ::restyleSelectedText, { pickingTextColour = it }
+                        )
+                    } },
                     actions = ToolBarActions(
                         onChanged = {
                             val before = drawingView.value?.tool
@@ -2519,7 +2537,6 @@ fun EditorScreen(
                                             if (config.tool == Tool.ERASER) config.tool = Tool.DRAW
                                             config.color = picked
                                         }
-                                        tools.rememberColor(picked)
                                     }
                                     QuickWheelAction.SIZE -> {
                                         val picked = gesture.previewSize ?: gesture.initialSize
@@ -2925,7 +2942,8 @@ fun EditorScreen(
     // ---- dialogs -------------------------------------------------------------
 
     pickingTextColour?.let { background ->
-        val look = textBox?.look ?: com.inkslate.editor.TextLook.next
+        val look = textBox?.look ?: drawingView.value?.selectedText()?.let(com.inkslate.editor.TextLook::of)
+            ?: com.inkslate.editor.TextLook.next
         com.inkslate.ui.ColorPickerDialog(
             initial = if (background) look.fill.takeIf { it != 0 } ?: android.graphics.Color.WHITE else look.color,
             title = if (background) "Box background" else "Text colour",
@@ -2936,6 +2954,7 @@ fun EditorScreen(
             onPick = { picked ->
                 val next = if (background) look.copy(fill = picked) else look.copy(color = picked)
                 com.inkslate.editor.TextLook.next = next
+                if (textBox == null) restyleSelectedText(next)
                 textBox?.let { it.restyle(next); it.refocus++ }
                 tools.rememberColor(picked)
                 pickingTextColour = null

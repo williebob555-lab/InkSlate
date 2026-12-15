@@ -68,7 +68,7 @@ class ToolCarouselTest {
             assertTrue("the saved pens clear the colors in $w x $h: $pens and $colors",
                 pens.top >= colors.bottom + 4f || colors.top >= pens.bottom + 4f)
             assertTrue("colors stay inside $w x $h: $colors", colors.right <= w + 1)
-            if (h >= 480) onNodeWithContentDescription("More colors", substring = true).assertDoesNotExist()
+            if (h >= 480) onNodeWithContentDescription("More everyday colors", substring = true).assertDoesNotExist()
         }
     }
 
@@ -107,31 +107,76 @@ class ToolCarouselTest {
             assertTrue("never shown: $left", left.isEmpty())
         }
         onNodeWithContentDescription("Colors").performClick(); waitForIdle()
-        seen("palettes", DesignConfig.current.colors.palettes.map { it.name }) { hasTestTag("palette-$it") }
+        seen("color pages", DesignConfig.current.colors.palettes.map { it.name }) { hasTestTag("palette-$it") }
         onNodeWithContentDescription("Input").performClick(); waitForIdle()
         seen("input settings", listOf("Recenter", "Select by", "Pressure curve", "Snap shapes")) { hasText(it) }
         onNodeWithContentDescription("Brush").performClick(); waitForIdle()
         seen("brushes", com.inkslate.core.BrushType.entries.map { it.label }) { hasText(it) }
     }
 
-    @Test fun `a palette color sets the pen without touching the main row until it is kept`() = runDesktopComposeUiTest(width = 1280, height = 800) {
+    @Test fun `the color bar never changes and custom colors are added and deleted on their own pages`() = runDesktopComposeUiTest(width = 1280, height = 800) {
         val state = ToolState()
-        val row = state.swatches()
-        setContent { InkSlateTheme { ToolBar(state, 0, actions = ToolBarActions()) } }
-        onNodeWithContentDescription("Colors").performClick()
-        val palette = DesignConfig.current.colors.palettes.first()
-        val hex = palette.colors[1]
-        onNodeWithContentDescription("${palette.name} $hex").performClick()
-        waitForIdle()
-        val color = DesignConfig.argb(hex)
+        state.customColors.forEach(state::removeCustomColor)
+        var asked = 0
+        setContent { InkSlateTheme { ToolBar(state, 0, actions = ToolBarActions(onPickCustomColour = { asked++ })) } }
+        fun bar() = onNodeWithTag("main-colors").captureToImage().toAwtImage().let { i -> i.getRGB(0, 0, i.width, i.height, null, 0, i.width).toList() }
+        onNodeWithContentDescription("Colors").performClick(); waitForIdle()
+        val palette = DesignConfig.current.colors.palettes[0]
+        fun next() { onNodeWithContentDescription("More color pages", substring = true).performClick(); waitForIdle() }
+        // First page: recent beside the palette in use; then Custom; then the palettes.
+        onNodeWithTag("palette-Recent").assertIsDisplayed()
+        next(); onNodeWithTag("custom-colors").assertIsDisplayed()
+        onNodeWithContentDescription("Delete custom colors").assertDoesNotExist()
+        onNodeWithContentDescription("Add a custom color").performClick()
+        assertEquals(1, asked)
+        next()
+        val hex = palette.colors[1]; val color = DesignConfig.argb(hex)
+        onNodeWithContentDescription("${palette.name} $hex").performClick(); waitForIdle()
         assertEquals(color, state.active.color)
-        assertEquals("the everyday colors stay put", row, state.swatches())
-        assertTrue(color in state.paletteColors)
-        onNodeWithContentDescription("Keep this color in the main row").performClick()
-        waitForIdle()
-        assertTrue(color in state.swatches())
-        onNodeWithContentDescription("Keep this color in the main row").assertDoesNotExist()
-        assertEquals("kept across a restart", listOf(color), ToolState().paletteColors.take(1))
+        val before = bar()
+        assertTrue("trying a color does not keep it", state.customColors.isEmpty())
+        onNodeWithContentDescription("Add this color to Custom").performClick(); waitForIdle()
+        assertEquals(listOf(color), state.customColors)
+        onNodeWithContentDescription("Remove this color from Custom").performClick(); waitForIdle()
+        assertTrue("unpinning only takes it out of Custom", state.customColors.isEmpty())
+        assertEquals("the bar is exactly as it was", before, bar())
+
+        // Any number of them, over as many pages as it takes, without moving the bar.
+        val many = (1..150).map { 0xFF000000.toInt() or (it * 70001) }
+        many.forEach(state::rememberColor); waitForIdle()
+        assertEquals(150, state.customColors.size)
+        assertEquals("kept across a restart", state.customColors, ToolState().customColors)
+        assertEquals(before, bar())
+        onNodeWithContentDescription("Brush").performClick(); waitForIdle()
+        onNodeWithContentDescription("Colors").performClick(); waitForIdle()
+        val found = HashSet<String>()
+        repeat(12) {
+            onAllNodes(hasContentDescription("Custom #", substring = true)).fetchSemanticsNodes()
+                .forEach { n -> found += n.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].first() }
+            next()
+        }
+        assertEquals("every custom color is on some page", 150, found.size)
+
+        // Deleting is a mode of its own, so an ordinary tap can never do it.
+        while (onAllNodes(hasTestTag("custom-colors")).fetchSemanticsNodes().isEmpty()) next()
+        val first = onAllNodes(hasContentDescription("Custom #", substring = true)).onFirst()
+        first.performClick(); waitForIdle()
+        assertEquals(150, state.customColors.size)
+        onNodeWithContentDescription("Delete custom colors").performClick(); waitForIdle()
+        onAllNodes(hasContentDescription("Delete custom #", substring = true)).onFirst().performClick(); waitForIdle()
+        assertEquals(149, state.customColors.size)
+        shot("custom-deleting")
+        onNodeWithContentDescription("Finish deleting").performClick(); waitForIdle()
+        shot("custom")
+        state.customColors.forEach(state::removeCustomColor)
+    }
+
+    @Test fun `the first page shows the palette the current color came from`() {
+        val all = DesignConfig().colors.palettes
+        val vivid = all.first { it.name == "Vivid" }
+        assertEquals(vivid, paletteFor(DesignConfig.argb(vivid.colors[3]), null, all))
+        assertEquals("a color from the bar leaves it alone", vivid, paletteFor(0xFF123456.toInt(), "Vivid", all))
+        assertEquals("a palette that is gone is no trouble", all.first(), paletteFor(0xFF123456.toInt(), "Gone", all))
     }
 
     @Test fun `the open panel is remembered and tools do not change it`() = runDesktopComposeUiTest(width = 1280, height = 800) {
@@ -150,20 +195,20 @@ class ToolCarouselTest {
     @Test fun `only a tab changes the panel, and sliders and faders keep their drags`() = runDesktopComposeUiTest(width = 480, height = 130) {
         var panel by mutableStateOf(ToolPanel.BRUSH)
         val levels = mutableStateListOf(1f, 1f, 1f)
-        var smooth by mutableStateOf(.2f)
+        val state = ToolState().apply { edit { it.smoothing = .2f } }
         val panels = listOf(ToolPanel.BRUSH, ToolPanel.LAYERS, ToolPanel.INPUT)
         setContent { InkSlateTheme { ToolCarousel(panels, panel, { panel = it }, Modifier.fillMaxSize()) {
             when (it) {
-                ToolPanel.BRUSH -> PanelBody { PanelSlider("Smoothing", smooth, 0f..1f, "") { v -> smooth = v } }
+                ToolPanel.BRUSH -> BrushPanel(androidx.compose.runtime.remember(state.revision) { state.snapshot() }, { _, b -> state.edit(b) }) { _, _ -> }
                 ToolPanel.LAYERS -> LayerMixerPanel(7, 1, levels, 0, DesignConfig.Mixer(), {}, {},
                     { l, v -> levels[Integer.numberOfTrailingZeros(l)] = v }, {}, {}, Modifier.fillMaxSize())
                 else -> Text("Input here")
             }
         } } }
-        onNodeWithContentDescription("Smoothing").performTouchInput { swipe(center.copy(x = width * .2f), center.copy(x = width * .95f), 200) }
+        onNodeWithContentDescription("Smoothing").performTouchInput { swipe(center.copy(y = height * .8f), center.copy(y = 0f), 200) }
         waitForIdle()
         assertEquals(ToolPanel.BRUSH, panel)
-        assertTrue("the slider moved to $smooth", smooth > .8f)
+        assertTrue("the slider moved to ${state.active.smoothing}", state.active.smoothing > .8f)
         onNodeWithTag("tool-panel-brush").performTouchInput { swipe(bottomRight.copy(x = right * .9f, y = bottom - 8), bottomLeft.copy(x = right * .1f, y = bottom - 8), 150) }
         waitForIdle()
         assertEquals("a swipe leaves the tab alone", ToolPanel.BRUSH, panel)
@@ -183,7 +228,7 @@ class ToolCarouselTest {
         onNodeWithContentDescription("Colors").performClick()
         waitForIdle()
         val before = state.active.color
-        fun at(page: Int) = onNodeWithContentDescription("More palettes, $page of", substring = true).assertExists()
+        fun at(page: Int) = onNodeWithContentDescription("More color pages, $page of", substring = true).assertExists()
         // Across the swatches themselves: a swipe that starts on one must not choose it.
         fun swipe(left: Boolean) {
             onNodeWithTag("tool-panel-colors").performTouchInput {

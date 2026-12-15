@@ -54,8 +54,8 @@ off and taking the next stable release puts you back on the ordinary channel.
   or a mouse
 - Use the colored tabs on the right to switch between Brush, Colors, Input and
   Layers (Android) or View (desktop). Brush includes smoothing and ink opacity.
-- Try a palette in Colors, then tap the pin to keep the selected color in the main row.
-  The arrow turns to the next page of palettes or shapes.
+- Try a palette in Colors, or swipe there for your own Custom colors. The pin saves the
+  current color to Custom; the main color bar always stays the same.
 - Palm rejection on the tablet: once a stylus is on the glass, skin contacts are ignored
 - Separate pen and finger settings, and two more for a stylus barrel button held down
 - Two-finger pan and zoom that never leaves a mark, with momentum scrolling

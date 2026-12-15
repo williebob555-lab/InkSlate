@@ -64,6 +64,20 @@ import com.inkslate.core.TextFont
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * This text with another look, exactly where it is.
+ *
+ * Text that has never been given a width or height takes the one it has on the page, for a look
+ * that needs one.
+ */
+fun Stroke.withLook(look: TextLook, now: Long): Stroke = TextBox.of(this).let {
+    val frame = frameBox()
+    it.shownWidth = frame.width
+    it.shownHeight = frame.height
+    it.restyle(look)
+    it.toStroke(now)
+}
+
 /** How text looks, apart from what it says and where it is. */
 data class TextLook(
     val size: Float = 14f,
@@ -411,7 +425,6 @@ fun TextBar(
     onPickColour: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var more by remember { mutableStateOf(false) }
     val look = box?.look ?: TextLook.next
     fun change(next: TextLook) {
         TextLook.next = next
@@ -440,50 +453,66 @@ fun TextBar(
                     Text("Done", Modifier.padding(start = 6.dp), maxLines = 1)
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                FlowRow(
-                    Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    BarIcon("Smaller text", Icons.Default.Remove) { change(look.smaller()) }
-                    Text("${look.size.roundToInt()} pt", style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                        modifier = Modifier.widthIn(min = 40.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    BarIcon("Larger text", Icons.Default.Add) { change(look.larger()) }
-                    BarGap()
-                    BarIcon("Bold", Icons.Default.FormatBold, on = look.bold) { change(look.copy(bold = !look.bold)) }
-                    BarIcon("Italic", Icons.Default.FormatItalic, on = look.italic) { change(look.copy(italic = !look.italic)) }
-                    BarGap()
-                    BarIcon("Align left", Icons.Default.FormatAlignLeft, on = look.align == TextAlign.LEFT) { change(look.copy(align = TextAlign.LEFT)) }
-                    BarIcon("Align centre", Icons.Default.FormatAlignCenter, on = look.align == TextAlign.CENTER) { change(look.copy(align = TextAlign.CENTER)) }
-                    BarIcon("Align right", Icons.Default.FormatAlignRight, on = look.align == TextAlign.RIGHT) { change(look.copy(align = TextAlign.RIGHT)) }
-                    BarGap()
-                    // Beside the alignment, because it decides which side "sideways" is.
-                    TextFit.entries.forEach { f -> BarChip(f.label(look.align), look.fit == f) { change(look.copy(fit = f)) } }
-                    BarGap()
-                    BarDots(swatches, look.color, "Text colour", { onPickColour(false) }) { change(look.copy(color = it)) }
-                }
-                BarChip(if (more) "Less" else "More", more) { more = !more }
-            }
-            if (more) FlowRow(
-                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically
+            TextOptions(look, swatches, ::change, onPickColour, box?.let { b -> b.link to { it: String -> b.link = it } })
+        }
+    }
+}
+
+/**
+ * How text looks, shown and changed: for the box being typed in, and for text that is only selected.
+ *
+ * [link] is its web address and the way to change it, offered while typing.
+ */
+@Composable
+fun TextOptions(
+    look: TextLook, swatches: List<Int>, change: (TextLook) -> Unit, onPickColour: (Boolean) -> Unit,
+    link: Pair<String, (String) -> Unit>? = null
+) {
+    var more by remember { mutableStateOf(false) }
+    Column(Modifier.testTag("text-options")) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                TextFont.entries.forEach { f -> BarChip(f.label, look.font == f, f.family()) { change(look.copy(font = f)) } }
+                BarIcon("Smaller text", Icons.Default.Remove) { change(look.smaller()) }
+                Text("${look.size.roundToInt()} pt", style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                    modifier = Modifier.widthIn(min = 40.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                BarIcon("Larger text", Icons.Default.Add) { change(look.larger()) }
                 BarGap()
-                BarChip("Border", look.border) { change(look.copy(border = !look.border)) }
+                BarIcon("Bold", Icons.Default.FormatBold, on = look.bold) { change(look.copy(bold = !look.bold)) }
+                BarIcon("Italic", Icons.Default.FormatItalic, on = look.italic) { change(look.copy(italic = !look.italic)) }
                 BarGap()
-                Text("Background", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                BarChip("None", look.fill == 0) { change(look.copy(fill = 0)) }
-                BarDots(swatches, look.fill, "Background colour", { onPickColour(true) }) { change(look.copy(fill = it)) }
-                if (box != null) {
-                    BarGap()
-                    // A web address makes the text a link: underlined, opened with a tap, and a
-                    // real link in the saved PDF.
-                    OutlinedTextField(
-                        value = box.link, onValueChange = { box.link = it }, singleLine = true,
-                        placeholder = { Text("Link (web address)") }, modifier = Modifier.width(260.dp)
-                    )
-                }
+                BarIcon("Align left", Icons.Default.FormatAlignLeft, on = look.align == TextAlign.LEFT) { change(look.copy(align = TextAlign.LEFT)) }
+                BarIcon("Align centre", Icons.Default.FormatAlignCenter, on = look.align == TextAlign.CENTER) { change(look.copy(align = TextAlign.CENTER)) }
+                BarIcon("Align right", Icons.Default.FormatAlignRight, on = look.align == TextAlign.RIGHT) { change(look.copy(align = TextAlign.RIGHT)) }
+                BarGap()
+                // Beside the alignment, because it decides which side "sideways" is.
+                TextFit.entries.forEach { f -> BarChip(f.label(look.align), look.fit == f) { change(look.copy(fit = f)) } }
+                BarGap()
+                BarDots(swatches, look.color, "Text colour", { onPickColour(false) }) { change(look.copy(color = it)) }
+            }
+            BarChip(if (more) "Less" else "More", more) { more = !more }
+        }
+        if (more) FlowRow(
+            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            TextFont.entries.forEach { f -> BarChip(f.label, look.font == f, f.family()) { change(look.copy(font = f)) } }
+            BarGap()
+            BarChip("Border", look.border) { change(look.copy(border = !look.border)) }
+            BarGap()
+            Text("Background", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            BarChip("None", look.fill == 0) { change(look.copy(fill = 0)) }
+            BarDots(swatches, look.fill, "Background colour", { onPickColour(true) }) { change(look.copy(fill = it)) }
+            if (link != null) {
+                BarGap()
+                // A web address makes the text a link: underlined, opened with a tap, and a
+                // real link in the saved PDF.
+                OutlinedTextField(
+                    value = link.first, onValueChange = link.second, singleLine = true,
+                    placeholder = { Text("Link (web address)") }, modifier = Modifier.width(260.dp)
+                )
             }
         }
     }

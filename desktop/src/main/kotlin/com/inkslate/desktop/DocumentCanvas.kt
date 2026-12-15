@@ -1215,7 +1215,7 @@ private fun DrawScope.drawPage(
                     color = cfg.color,
                     baseWidth = cfg.strokeWidth,
                     points = live,
-                    brush = cfg.brush,
+                    brush = cfg.brush.stored,
                     dash = cfg.dash,
                     opacity = cfg.opacity,
                     pageIndex = slot.index

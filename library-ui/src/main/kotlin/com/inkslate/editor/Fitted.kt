@@ -70,20 +70,18 @@ fun PagedStrip(
 
 /**
  * Cells that fill the space they are given, in as many columns and rows as stay usable, with the
- * rest a tap away. [foot] shares the narrow side column with the page arrow.
+ * rest a tap away.
  */
 @Composable
 fun PagedCells(
     count: Int, minWidthDp: Float, minHeightDp: Float, label: String, modifier: Modifier = Modifier,
-    gapDp: Float = 5f, maxColumns: Int = Int.MAX_VALUE, foot: (@Composable () -> Unit)? = null,
-    /** A sideways swipe turns the page too, for cells with no sideways drag of their own. */
-    swipe: Boolean = false,
+    gapDp: Float = 5f,
     cell: @Composable (Int, Modifier) -> Unit
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val rows = fitting(maxHeight.value, minHeightDp, gapDp)
-        fun across(width: Float) = fitting(width, minWidthDp, gapDp).coerceAtMost(maxColumns)
-        val side = foot != null || count > across(maxWidth.value) * rows
+        fun across(width: Float) = fitting(width, minWidthDp, gapDp)
+        val side = count > across(maxWidth.value) * rows
         val most = across(if (side) maxWidth.value - TURN_DP - gapDp else maxWidth.value)
         val pages = ((count + most * rows - 1) / (most * rows)).coerceAtLeast(1)
         // With room to spare, the fewest columns that still show everything: wider cells, no gaps.
@@ -91,18 +89,7 @@ fun PagedCells(
         val perPage = columns * rows
         var page by rememberSaveable { mutableStateOf(0) }
         val shown = page.coerceAtMost(pages - 1)
-        val turn by rememberUpdatedState { by: Int -> page = (shown + by).coerceIn(0, pages - 1) }
-        val swiping = if (!swipe || pages == 1) Modifier else Modifier.pointerInput(Unit) {
-            var travelled = 0f
-            var turned = false
-            detectHorizontalDragGestures(onDragStart = { travelled = 0f; turned = false }) { change, amount ->
-                change.consume()
-                travelled += amount
-                // Once per swipe, as soon as it is clearly meant, rather than when the hand lifts.
-                if (!turned && abs(travelled) > SWIPE_DP.dp.toPx()) { turned = true; turn(if (travelled < 0) 1 else -1) }
-            }
-        }
-        Row(Modifier.fillMaxSize().then(swiping), horizontalArrangement = Arrangement.spacedBy(gapDp.dp)) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gapDp.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gapDp.dp)) {
                 val lines = (shown * perPage until minOf(count, (shown + 1) * perPage)).chunked(columns)
                 lines.forEach { line ->
@@ -114,10 +101,31 @@ fun PagedCells(
                 // The last page keeps the size of the others.
                 if (pages > 1) repeat(rows - lines.size) { Spacer(Modifier.weight(1f)) }
             }
-            if (side) Column(Modifier.width(TURN_DP.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                foot?.invoke()
-                if (pages > 1) TurnButton(label, shown, pages, Modifier.fillMaxWidth().weight(1f)) { page = (shown + 1) % pages }
-            }
+            if (side) TurnButton(label, shown, pages, Modifier.width(TURN_DP.dp).fillMaxHeight()) { page = (shown + 1) % pages }
+        }
+    }
+}
+
+/** One page of several, turned by the arrow or a sideways swipe. [foot] sits above the arrow. */
+@Composable
+internal fun PagedFrame(
+    page: Int, pages: Int, label: String, onPage: (Int) -> Unit, foot: @Composable () -> Unit, content: @Composable () -> Unit
+) {
+    val turn by rememberUpdatedState { by: Int -> onPage((page + by).coerceIn(0, pages - 1)) }
+    Row(Modifier.fillMaxSize().pointerInput(Unit) {
+        var travelled = 0f
+        var turned = false
+        detectHorizontalDragGestures(onDragStart = { travelled = 0f; turned = false }) { change, amount ->
+            change.consume()
+            travelled += amount
+            // Once per swipe, as soon as it is clearly meant, rather than when the hand lifts.
+            if (!turned && abs(travelled) > SWIPE_DP.dp.toPx()) { turned = true; turn(if (travelled < 0) 1 else -1) }
+        }
+    }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f).fillMaxHeight()) { content() }
+        Column(Modifier.width(TURN_DP.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            foot()
+            TurnButton(label, page, pages, Modifier.fillMaxWidth().weight(1f)) { onPage((page + 1) % pages) }
         }
     }
 }

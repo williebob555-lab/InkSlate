@@ -863,7 +863,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                     color = cfg.color,
                     baseWidth = nominal,
                     points = collected,
-                    brush = brush,
+                    brush = brush.stored,
                     dash = cfg.dash,
                     opacity = cfg.opacity,
                     pageIndex = index,

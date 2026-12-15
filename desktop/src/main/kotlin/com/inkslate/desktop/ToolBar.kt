@@ -143,6 +143,8 @@ fun ToolBar(
     selectionCount: Int,
     /** The shapes tray is showing, which lights its button. */
     shapesOpen: Boolean = false,
+    /** One text selected: how it looks takes the place of the pen's own settings. */
+    textOptions: (@Composable () -> Unit)? = null,
     actions: ToolBarActions
 ) {
     // A snapshot keyed on the revision counter. Reading the counter as a bare statement is not
@@ -166,14 +168,17 @@ fun ToolBar(
     val stackPanel = layout.stacked
     val panelWidth = layout.widthDp.dp
     val panelMinimum = toolCarouselMinimumHeightDp(density.fontScale).dp
-    val swatches = remember(state.customColors) { state.swatches() }
+    // Always these, in this order: they are reached for without looking. Everything else is in Colors.
+    val swatches = Palette.COLORS
     val carousel: @Composable (Modifier) -> Unit = { modifier ->
         ToolCarousel(PANELS, state.toolPanel, { state.toolPanel = it }, modifier) { panel ->
             when (panel) {
                 ToolPanel.COLORS -> ColorsPanel(
-                    selected = cfg.color, mainColors = swatches, recent = state.paletteColors,
-                    onPick = { c -> change { state.usePaletteColor(c) } },
-                    onKeep = { c -> state.rememberColor(c) }
+                    selected = cfg.color, recent = state.paletteColors, custom = state.customColors,
+                    lastPalette = state.lastPalette,
+                    onPick = { c, palette -> change { state.usePaletteColor(c, palette) } },
+                    onAddCustom = state::rememberColor, onDeleteCustom = state::removeCustomColor,
+                    onNewCustom = actions.onPickCustomColour
                 )
                 ToolPanel.INPUT -> InputPanel(
                     lasso = state.lassoSelect, onLasso = { change { state.lassoSelect = it } },
@@ -229,7 +234,7 @@ fun ToolBar(
     }
     val colours: @Composable (Modifier, Int) -> Unit = { modifier, rows ->
         PagedStrip(
-            swatches.size, 26f, "colors", modifier.testTag("main-colors"), rows = rows,
+            swatches.size, 26f, "everyday colors", modifier.testTag("main-colors"), rows = rows,
             reveal = swatches.indexOf(cfg.color)
         ) { i ->
             val c = swatches[i]
@@ -294,7 +299,8 @@ fun ToolBar(
                 val properties = actions.selectionProperties ?: com.inkslate.core.SelectionProperties(
                     "$selectionCount selected", selectionCount, null, null, false, false, null)
                 com.inkslate.editor.ContextActionBar(
-                    properties = properties,
+                    // Its color is among the text options, with everything else about it.
+                    properties = if (textOptions == null) properties else properties.copy(canColor = false, canWidth = false),
                     editing = actions.selectionEditing,
                     actions = com.inkslate.editor.ContextActions(
                         restyle = actions.onRestyleSelection,
@@ -312,6 +318,10 @@ fun ToolBar(
                 )
             }
 
+            if (textOptions != null && selectionCount > 0) {
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { textOptions() }
+                ToolButtons(tools, Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+            } else {
             Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier.fillMaxWidth()
@@ -436,6 +446,7 @@ fun ToolBar(
             }
             if (layout.stacked) carousel(Modifier.fillMaxWidth().height(panelMinimum + 8.dp)
                 .padding(horizontal = 6.dp, vertical = 4.dp))
+            }
         }
     }
 }

@@ -84,7 +84,7 @@ fun LayerMixerPanel(
                                 if (filtered) color else MaterialTheme.colorScheme.onSurfaceVariant,
                                 heights.actions) { onFilter(layer) }
                         }
-                        LayerFader(opacities.getOrElse(index) { 1f }, color, label,
+                        Fader(opacities.getOrElse(index) { 1f }, color, "Layer $label opacity",
                             { onOpacity(layer, it) }, onOpacityFinished,
                             Modifier.weight(1f).fillMaxHeight().testTag("layer-$label-fader"))
                     }
@@ -106,14 +106,14 @@ private fun MixerAction(icon: ImageVector, label: String, description: String, c
 }
 
 @Composable
-private fun LayerFader(value: Float, color: Color, label: String, onValue: (Float) -> Unit,
+internal fun Fader(value: Float, color: Color, description: String, onValue: (Float) -> Unit,
                        onFinished: () -> Unit, modifier: Modifier) {
     val choose by rememberUpdatedState(onValue)
     val finish by rememberUpdatedState(onFinished)
     val track = MaterialTheme.colorScheme.outline.copy(alpha = .5f)
     val surface = MaterialTheme.colorScheme.surface
     Canvas(modifier.semantics {
-        contentDescription = "Layer $label opacity"
+        contentDescription = description
         stateDescription = "${(value * 100).toInt()} percent"
         progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
         setProgress { choose(it.coerceIn(0f, 1f)); finish(); true }

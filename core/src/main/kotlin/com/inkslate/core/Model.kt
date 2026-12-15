@@ -1,6 +1,11 @@
 package com.inkslate.core
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -50,6 +55,14 @@ data class Box(
         fun of(x0: Float, y0: Float, x1: Float, y1: Float) =
             Box(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
     }
+}
+
+/** Brushes by name, where one from a newer build is a ballpoint rather than an unreadable document. */
+object BrushNames : KSerializer<BrushType> {
+    override val descriptor = PrimitiveSerialDescriptor("com.inkslate.core.BrushType", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: BrushType) = encoder.encodeString(value.stored.name)
+    override fun deserialize(decoder: Decoder): BrushType =
+        decoder.decodeString().let { name -> BrushType.entries.firstOrNull { it.name == name } ?: BrushType.BALLPOINT }
 }
 
 /**
@@ -141,7 +154,19 @@ enum class BrushType(
         "Calligraphy", 0.45f, 1.70f, 0.85f, 0.30f, 1f, false, 6.0f,
         nibAngleDeg = 40f, flatTip = true, nibCore = 0.09f,
         taperIn = 0.03f, taperOut = 0.08f
-    );
+    ),
+    /** Thin and perfectly even, however it is pressed or hurried: for diagrams, graphs and ruling. */
+    FINELINER("Fineliner", 1f, 1f, 1f, 0f, 1f, false, 1.2f);
+
+    /**
+     * The brush a finished stroke is kept as.
+     *
+     * A build that predates a brush cannot read its name, and one name it cannot read costs it
+     * every mark in the document. A fineliner's evenness is all in the widths of its points, so as
+     * a ballpoint it is the same line and opens anywhere. A later brush has to do likewise, until
+     * every build in use reads names through [BrushNames].
+     */
+    val stored: BrushType get() = if (this == FINELINER) BALLPOINT else this
 
     val isHighlighter: Boolean get() = this == HIGHLIGHTER
     val isChisel: Boolean get() = nibAngleDeg >= 0f
@@ -349,7 +374,7 @@ data class Stroke(
     val color: Int,
     val baseWidth: Float,
     val points: List<InkPoint>,
-    val brush: BrushType = BrushType.BALLPOINT,
+    @Serializable(with = BrushNames::class) val brush: BrushType = BrushType.BALLPOINT,
     val dash: DashStyle = DashStyle.SOLID,
     val fill: FillStyle = FillStyle.NONE,
     val fillColor: Int = 0,

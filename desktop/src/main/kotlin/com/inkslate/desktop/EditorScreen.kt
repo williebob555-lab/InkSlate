@@ -90,6 +90,8 @@ import com.inkslate.editor.TextBar
 import com.inkslate.editor.TextBox
 import com.inkslate.editor.TextBoxOverlay
 import com.inkslate.editor.TextLook
+import com.inkslate.editor.TextOptions
+import com.inkslate.editor.withLook
 import com.inkslate.core.Tool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1108,6 +1110,17 @@ fun EditorScreen(
         textView = view
     }
 
+    fun selectedText(): Stroke? = selected().singleOrNull()?.takeIf { it.kind == Stroke.Kind.TEXT }
+
+    /** Another look for the selected text, which stays selected. One undo step. */
+    fun restyleSelectedText(look: TextLook) {
+        val was = selectedText() ?: return
+        TextLook.next = look
+        val next = was.withLook(look, System.currentTimeMillis())
+        strokes.applyEdit(listOf(was), listOf(next))
+        pushOp(Op(listOf(was), listOf(next)))
+    }
+
     /** Done with text altogether: the pen tools come back, with whatever was in hand before. */
     fun leaveText() {
         finishTextBox()
@@ -1932,6 +1945,9 @@ fun EditorScreen(
                 state = tools,
                 selectionCount = selection.size,
                 shapesOpen = trayOpen,
+                textOptions = selectedText()?.takeIf { placedSettings == null }?.let { text -> {
+                    TextOptions(TextLook.of(text), tools.customColors, ::restyleSelectedText, { pickingTextColour = it })
+                } },
                 actions = ToolBarActions(
                     onChanged = {
                         // Leaving the select tool is also leaving the selection; a frame
@@ -2290,7 +2306,7 @@ fun EditorScreen(
     }
 
     pickingTextColour?.let { background ->
-        val look = textBox?.look ?: TextLook.next
+        val look = textBox?.look ?: selectedText()?.let(TextLook::of) ?: TextLook.next
         ColorPickerDialog(
             initial = if (background) look.fill.takeIf { it != 0 } ?: Palette.COLORS[10] else look.color,
             title = if (background) "Box background" else "Text colour",
@@ -2301,6 +2317,7 @@ fun EditorScreen(
             onPick = { picked ->
                 val next = if (background) look.copy(fill = picked) else look.copy(color = picked)
                 TextLook.next = next
+                if (textBox == null) restyleSelectedText(next)
                 textBox?.let { it.restyle(next); it.refocus++ }
                 tools.rememberColor(picked)
                 pickingTextColour = null

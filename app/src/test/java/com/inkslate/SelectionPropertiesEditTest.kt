@@ -1,6 +1,8 @@
 package com.inkslate
 
 import com.inkslate.core.*
+import com.inkslate.editor.TextLook
+import com.inkslate.editor.withLook
 import com.inkslate.ink.DrawingView
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,6 +41,16 @@ class SelectionPropertiesEditTest {
         assertEquals(0xFFDC2626.toInt(), v.strokesSnapshot().single().color)
         v.undo()
         assertEquals(listOf(mark()), v.strokesSnapshot())
+    }
+
+    @Test fun `selected text takes another look and stays selected`() {
+        val text = Stroke("text", Stroke.Kind.TEXT, 0xFF000000.toInt(), 1f, listOf(InkPoint(100f, 100f, 1f)), text = "Velocity", textSize = 14f)
+        val v = view(text)
+        val was = v.selectedText()!!
+        v.replaceStroke(was, was.withLook(TextLook.of(was).copy(size = 24f), 9L))
+        assertEquals(24f, v.selectedText()!!.textSize)
+        v.undo()
+        assertEquals(14f, v.strokesSnapshot().single().textSize)
     }
 
     @Test fun `restyling legacy shared ink leaves the other layer unchanged`() {

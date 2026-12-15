@@ -2833,7 +2833,7 @@ class DrawingView @JvmOverloads constructor(
                 dash = newDash ?: it.dash,
                 fill = newFill ?: it.fill,
                 fillColor = newFillColor ?: it.fillColor,
-                brush = if (it.isFreehand) (newBrush ?: it.brush) else it.brush,
+                brush = if (it.isFreehand) (newBrush?.stored ?: it.brush) else it.brush,
                 updatedUtc = now()
             )
         }
@@ -3929,7 +3929,7 @@ class DrawingView @JvmOverloads constructor(
 
     private fun liveStroke(pts: MutableList<InkPoint>) = Stroke(
         id = LIVE_ID, kind = liveKind, color = color,
-        baseWidth = liveWidth, points = pts, brush = brush, dash = dash,
+        baseWidth = liveWidth, points = pts, brush = brush.stored, dash = dash,
         fill = fillStyle, fillColor = fillColor, opacity = opacity,
         rows = newTableRows, cols = newTableCols, pageIndex = livePage,
         layerMask = liveLayerMask
@@ -5312,7 +5312,7 @@ class DrawingView @JvmOverloads constructor(
             id = ids.next(), kind = liveKind, color = color,
             baseWidth = if (isTable) max(0.8f, liveWidth * 0.6f) else liveWidth,
             pageIndex = livePage,
-            points = l, brush = brush, dash = dash,
+            points = l, brush = brush.stored, dash = dash,
             fill = fillStyle, fillColor = fillColor, opacity = opacity,
             textSize = textSize,
             rows = if (isTable) newTableRows else 0,

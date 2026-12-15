@@ -20,6 +20,8 @@ existing 55% screen budget.
   background. Delete uses the error color, without turning the whole bar into a warning.
 - Edit settings / Edit text and Crop appear only when applicable, as does Save as PNG for a
   picture. Paste is a toolbar button, beside Undo. Picture selections have no ink color or line-weight controls.
+- One selected text shows the text options from the text bar in place of the pen's rows and tabs,
+  filled in from that text. Each change applies at once, is one undo step, and keeps it selected.
 - The shapes chooser steps aside while a selection exists. Choosing a stamp replaces the chooser
   with its appearance controls and an explicit repeated-placement state. Shapes reopens the
   chooser; they do not stack into several contextual bars.

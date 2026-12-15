@@ -6,11 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,14 +14,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.inkslate.core.*
+import kotlin.math.roundToInt
 
-/** Brush shape, smoothing and opacity. */
+/**
+ * Brushes two high on the left, with smoothing and opacity as faders on the right.
+ *
+ * Standing the sliders up, like the layer mixer's, gives the brushes the whole height: a sample has
+ * to be big enough to judge and its name big enough to read.
+ */
 @Composable
 fun BrushPanel(
     cfg: ToolSnapshot,
@@ -36,103 +37,63 @@ fun BrushPanel(
     sample: @Composable (BrushType, Modifier) -> Unit
 ) = PanelBody {
     val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    Box(Modifier.fillMaxWidth().weight(1f)) {
-        if (instead != null) instead(Modifier.fillMaxSize())
-        else PagedCells(BrushType.entries.size, 47f * font, 25f * font, "brushes", gapDp = 3f) { i, m ->
-            val brush = BrushType.entries[i]
-            val on = cfg.brush == brush
-            Column(
-                m.clip(RoundedCornerShape(8.dp))
-                    .background(if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onEdit(true) { it.selectBrush(brush) } }.semantics { selected = on }.padding(2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
-            ) {
-                // Clipped: the widest brushes would otherwise paint over their own names.
-                sample(brush, Modifier.fillMaxWidth(.85f).weight(1f, fill = false).height(24.dp)
-                    // On paper, as it will be: black ink on a dark theme's own tile cannot be seen.
-                    .clip(RoundedCornerShape(5.dp)).background(Color(0xFFFDFDFB)))
-                Text(brush.label, fontSize = 8.5.sp, lineHeight = 11.sp, maxLines = 1, softWrap = false,
-                    color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            // Two high in the ordinary toolbar. One tall enough for a third row shows them all at
+            // once instead of over several pages.
+            val rows = if (maxHeight.value >= 150f * font) 3 else 2
+            if (instead != null) instead(Modifier.fillMaxSize())
+            else PagedCells(
+                BrushType.entries.size, 52f * font, (maxHeight.value - 4f * (rows - 1)) / rows, "brushes", gapDp = 4f
+            ) { i, m -> BrushTile(BrushType.entries[i], cfg.brush, m, sample) { b -> onEdit(true) { it.selectBrush(b) } } }
         }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        PanelSlider("Smoothing", cfg.smoothing, 0f..1f, when {
+        PanelFader("Smooth", "Smoothing", cfg.smoothing, 0f..1f, when {
             cfg.smoothing < .05f -> "Off"; cfg.smoothing < .35f -> "Light"
             cfg.smoothing < .7f -> "Medium"; else -> "Heavy"
-        }, Modifier.weight(1f)) { v -> onEdit(false) { it.smoothing = v } }
-        PanelSlider("Opacity", cfg.opacity, .1f..1f, "${(cfg.opacity * 100).toInt()}%", Modifier.weight(1f)) { v ->
+        }) { v -> onEdit(false) { it.smoothing = v } }
+        PanelFader("Opacity", "Opacity", cfg.opacity, .1f..1f, "${(cfg.opacity * 100).roundToInt()}%") { v ->
             onEdit(true) { it.opacity = v }
         }
     }
 }
 
-/**
- * Curated palettes, with the last few colors taken from them.
- *
- * Nothing here touches the row of colors that is always on screen: trying a palette would
- * otherwise shuffle the colors someone reaches for without looking. A color worth having there is
- * added on purpose, with the pin. The full picker is that row's own + button.
- */
 @Composable
-fun ColorsPanel(
-    selected: Int,
-    /** The colors already in the always-visible row. */
-    mainColors: List<Int>,
-    recent: List<Int>,
-    onPick: (Int) -> Unit,
-    onKeep: (Int) -> Unit,
-    config: DesignConfig = DesignConfig.current
-) = PanelBody {
-    val sets = (if (recent.isEmpty()) emptyList() else listOf("Recent" to recent)) +
-        config.colors.palettes.map { p -> p.name to p.colors.map(DesignConfig::argb) }
-    val longest = sets.maxOf { it.second.size }
-    val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val keep = selected !in mainColors
-    BoxWithConstraints {
-        fun rowWidth(n: Int) = n * (SMALLEST_SWATCH_DP + SWATCH_GAP_DP) - SWATCH_GAP_DP
-        val labelHeight = 13f * font + 3f
-        // Fold long palettes in half when two full strips would crowd the page controls.
-        val lines = if (maxHeight.value >= labelHeight + rowWidth(2) &&
-            maxWidth.value < 2 * rowWidth(longest) + TURN_DP + 16f) 2 else 1
-        val across = (longest + lines - 1) / lines
-        PagedCells(
-            sets.size, rowWidth(across), labelHeight + rowWidth(lines),
-            "palettes", gapDp = 8f, maxColumns = 3, swipe = true, foot = {
-                Box(
-                    Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(8.dp))
-                        .background(if (keep) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                        .clickable(enabled = keep) { onKeep(selected) }
-                        .semantics { contentDescription = if (keep) "Keep this color in the main row" else "This color is in the main row" },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.PushPin, null, Modifier.size(16.dp), tint = if (keep) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .35f))
-                }
-            }
-        ) { i, m ->
-            val (name, colors) = sets[i]
-            Column(m.testTag("palette-$name"), verticalArrangement = Arrangement.Center) {
-                PanelLabel(name)
-                BoxWithConstraints {
-                    val size = minOf(config.carousel.swatchSizeDp,
-                        (maxWidth.value + SWATCH_GAP_DP) / across - SWATCH_GAP_DP,
-                        (maxHeight.value + SWATCH_GAP_DP) / lines - SWATCH_GAP_DP).coerceAtLeast(0f)
-                    Column(verticalArrangement = Arrangement.spacedBy(SWATCH_GAP_DP.dp)) {
-                        colors.chunked(across).forEach { line ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(SWATCH_GAP_DP.dp)) {
-                                line.forEach { c -> PanelSwatch(c, c == selected, size, "$name #%06X".format(c and 0xFFFFFF)) { onPick(c) } }
-                            }
-                        }
-                    }
-                }
-            }
+private fun BrushTile(
+    brush: BrushType, current: BrushType, modifier: Modifier,
+    sample: @Composable (BrushType, Modifier) -> Unit, onClick: (BrushType) -> Unit
+) {
+    val on = current == brush
+    BoxWithConstraints(
+        modifier.clip(RoundedCornerShape(8.dp))
+            .background(if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable { onClick(brush) }.semantics { selected = on }
+    ) {
+        // As large as the longest name allows, and the same on every tile.
+        val longest = BrushType.entries.maxOf { it.label.length }
+        val size = (maxWidth.value / (longest * .56f) / LocalDensity.current.fontScale).coerceIn(8.5f, 11.5f)
+        Column(Modifier.fillMaxSize().padding(3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // On paper, as it will be: black ink on a dark theme's own tile cannot be seen. Clipped,
+            // because the widest brushes would otherwise paint over their own names.
+            sample(brush, Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(Color(0xFFFDFDFB)))
+            Text(brush.label, fontSize = size.sp, lineHeight = (size + 2.5f).sp, maxLines = 1, softWrap = false,
+                color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
-private const val SMALLEST_SWATCH_DP = 22f
-private const val SWATCH_GAP_DP = 3f
+/** A setting as a fader: its name above, where it stands below. */
+@Composable
+private fun PanelFader(label: String, description: String, value: Float, range: ClosedFloatingPointRange<Float>,
+                       shown: String, onChange: (Float) -> Unit) {
+    val span = range.endInclusive - range.start
+    Column(Modifier.width(44.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).fillMaxHeight(),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        PanelLabel(label)
+        Fader((value - range.start) / span, MaterialTheme.colorScheme.primary, description,
+            { onChange(range.start + it * span) }, {}, Modifier.fillMaxWidth().weight(1f))
+        PanelLabel(shown)
+    }
+}
 
 /** One setting as a button: a switch that says On or Off, a choice that says which, or an action. */
 class PanelCell(val label: String, val value: String, val on: Boolean = false, val onClick: () -> Unit)
@@ -197,16 +158,4 @@ fun PanelSwatch(color: Int, selected: Boolean, sizeDp: Float, description: Strin
         .padding(if (selected) 4.5.dp else 1.dp)
         .clip(CircleShape).background(Color(color))
         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .6f), CircleShape))
-}
-
-@Composable
-fun PanelSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String,
-                modifier: Modifier = Modifier, onChange: (Float) -> Unit) {
-    Column(modifier) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            PanelLabel(label); PanelLabel(shown)
-        }
-        Slider(value.coerceIn(range.start, range.endInclusive), onChange, valueRange = range,
-            modifier = Modifier.fillMaxWidth().height(24.dp).semantics { contentDescription = label })
-    }
 }

@@ -197,6 +197,8 @@ fun ToolBar(
     cropping: Boolean,
     /** The shapes tray is showing, which lights its button. */
     shapesOpen: Boolean = false,
+    /** One text selected: how it looks takes the place of the pen's own settings. */
+    textOptions: (@Composable () -> Unit)? = null,
     actions: ToolBarActions
 ) {
     // A snapshot keyed on the revision counter. Reading the counter as a bare statement was not
@@ -223,8 +225,8 @@ fun ToolBar(
     val panelWidth = layout.widthDp.dp
     val panelMinimum = toolCarouselMinimumHeightDp(density.fontScale, design.carousel, design.mixer).dp
     val windowHeightDp = screenHeight.value
-    // The standard colours keep their places; added ones follow them.
-    val swatches = remember(state.customColors) { (ToolState.PALETTE + state.customColors).distinct() }
+    // Always these, in this order: they are reached for without looking. Everything else is in Colors.
+    val swatches = ToolState.PALETTE
     val carousel: @Composable (Modifier) -> Unit = { modifier ->
         ToolCarousel(
             panels = PANELS, selected = state.toolPanel, onSelect = { state.toolPanel = it },
@@ -240,9 +242,11 @@ fun ToolBar(
                     sample = { brush, m -> BrushSample(brush, cfg.color, m) }
                 )
                 ToolPanel.COLORS -> ColorsPanel(
-                    selected = cfg.color, mainColors = swatches, recent = state.paletteColors,
-                    onPick = { c -> change { state.usePaletteColor(c) } },
-                    onKeep = { c -> state.rememberColor(c) },
+                    selected = cfg.color, recent = state.paletteColors, custom = state.customColors,
+                    lastPalette = state.lastPalette,
+                    onPick = { c, palette -> change { state.usePaletteColor(c, palette) } },
+                    onAddCustom = state::rememberColor, onDeleteCustom = state::removeCustomColor,
+                    onNewCustom = actions.onPickCustomColour,
                     config = design
                 )
                 ToolPanel.LAYERS -> LayerMixerBlock(
@@ -293,16 +297,12 @@ fun ToolBar(
     }
     val colours: @Composable (Modifier, Int) -> Unit = { modifier, rows ->
         PagedStrip(
-            swatches.size, 26f, "colors", modifier.testTag("main-colors"), rows = rows,
+            swatches.size, 26f, "everyday colors", modifier.testTag("main-colors"), rows = rows,
             reveal = swatches.indexOf(cfg.color)
         ) { i ->
             val c = swatches[i]
             val pick = { change { state.edit { it.color = c }; state.activePreset = -1 } }
-            ColorDot(
-                color = Color(c), selected = cfg.color == c,
-                deletable = c in state.customColors && c !in ToolState.PALETTE,
-                onDelete = { state.removeCustomColor(c) }, onClick = pick
-            )
+            ColorDot(Color(c), cfg.color == c, pick)
         }
     }
     val presets: @Composable (Modifier) -> Unit = { modifier ->
@@ -366,7 +366,8 @@ fun ToolBar(
                 val properties = actions.selectionProperties ?: com.inkslate.core.SelectionProperties(
                     "$selectionCount selected", selectionCount, null, null, false, false, null)
                 com.inkslate.editor.ContextActionBar(
-                    properties = properties,
+                    // Its color is among the text options, with everything else about it.
+                    properties = if (textOptions == null) properties else properties.copy(canColor = false, canWidth = false),
                     editing = actions.selectionEditing,
                     actions = com.inkslate.editor.ContextActions(
                         restyle = actions.onRestyleSelection,
@@ -385,6 +386,10 @@ fun ToolBar(
             }
 
 
+            if (textOptions != null && selectionCount > 0) {
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { textOptions() }
+                ToolButtons(tools, Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+            } else {
         Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier
@@ -539,6 +544,7 @@ fun ToolBar(
         }
             if (stackPanel) carousel(Modifier.fillMaxWidth().height(panelMinimum + 8.dp)
                 .padding(horizontal = 6.dp, vertical = 4.dp))
+            }
         }
     }
 }
@@ -814,16 +820,8 @@ private fun PresetDot(
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ColorDot(
-    color: Color,
-    selected: Boolean,
-    deletable: Boolean = false,
-    onDelete: () -> Unit = {},
-    onClick: () -> Unit
-) {
-    var menuOpen by remember { mutableStateOf(false) }
+private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .size(if (selected) 30.dp else 26.dp)
@@ -831,20 +829,11 @@ private fun ColorDot(
             .background(color)
             .border(
                 if (selected) 3.dp else 1.dp,
-                if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outline,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 CircleShape
             )
-            .combinedClickable(onClick = onClick, onLongClick = { if (deletable) menuOpen = true })
-    ) {
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(
-                text = { Text("Delete custom colour") },
-                onClick = { menuOpen = false; onDelete() },
-                leadingIcon = { Icon(Icons.Default.Delete, null) }
-            )
-        }
-    }
+            .clickable(onClick = onClick)
+    )
 }
 
 @Composable

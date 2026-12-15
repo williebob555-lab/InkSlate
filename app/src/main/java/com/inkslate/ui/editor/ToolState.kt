@@ -252,7 +252,12 @@ class ToolState(private val context: Context) {
             activePresetState = value
             presetByMode[activeMode] = value
         }
-    var customColors by mutableStateOf(loadColors(K_COLORS))
+    // The bar's own colours were once remembered here as well; they are not custom.
+    var customColors by mutableStateOf(loadColors(K_COLORS) - PALETTE.toSet())
+        private set
+
+    /** The palette a colour was last taken from, for showing beside the recent ones. */
+    var lastPalette by mutableStateOf(sp.getString(K_LAST_PALETTE, null))
         private set
 
     /** Which carousel panel is open. Changed only by hand, never by picking a tool. */
@@ -265,13 +270,14 @@ class ToolState(private val context: Context) {
         }
     private var toolPanelState by mutableStateOf(com.inkslate.editor.ToolPanel.named(sp.getString(K_TOOL_PANEL, null)))
 
-    /** Lately used from the curated palettes. Apart from [customColors], which the main row shows. */
+    /** Lately used from the curated palettes. Apart from [customColors], which are kept until deleted. */
     var paletteColors by mutableStateOf(loadColors(K_PALETTE_COLORS))
         private set
 
-    fun usePaletteColor(c: Int) {
+    fun usePaletteColor(c: Int, palette: String? = null) {
         edit { it.color = c }
         activePreset = -1
+        if (palette != null && palette != lastPalette) { lastPalette = palette; sp.edit().putString(K_LAST_PALETTE, palette).apply() }
         // One already there keeps its place, so swatches do not shuffle under the pen.
         if (c in paletteColors) return
         paletteColors = (listOf(c) + paletteColors).take(8)
@@ -585,7 +591,7 @@ class ToolState(private val context: Context) {
 
     fun rememberColor(c: Int) {
         if (c in customColors) return
-        customColors = (listOf(c) + customColors).take(18)
+        customColors = listOf(c) + customColors
         sp.edit().putString(K_COLORS, customColors.joinToString(",")).apply()
     }
 
@@ -843,6 +849,7 @@ class ToolState(private val context: Context) {
         private const val K_PRESETS = "presets"
         private const val K_COLORS = "custom_colors"
         private const val K_PALETTE_COLORS = "palette_colors"
+        private const val K_LAST_PALETTE = "last_palette"
         private const val K_TOOL_PANEL = "tool_panel"
 
         /**

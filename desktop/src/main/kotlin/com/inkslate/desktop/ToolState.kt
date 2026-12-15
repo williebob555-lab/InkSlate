@@ -202,7 +202,12 @@ class ToolState {
 
     var activePreset by mutableStateOf(-1)
 
-    var customColors by mutableStateOf(loadColors(K_COLORS))
+    // The bar's own colours were once remembered here as well; they are not custom.
+    var customColors by mutableStateOf(loadColors(K_COLORS) - Palette.COLORS.toSet())
+        private set
+
+    /** The palette a colour was last taken from, for showing beside the recent ones. */
+    var lastPalette by mutableStateOf(DesktopPrefs.get(K_LAST_PALETTE))
         private set
 
     /** Which carousel panel is open. Changed only by hand, never by picking a tool. */
@@ -215,13 +220,14 @@ class ToolState {
         }
     private val toolPanelState = mutableStateOf(com.inkslate.editor.ToolPanel.named(DesktopPrefs.get(K_TOOL_PANEL)))
 
-    /** Lately used from the curated palettes. Apart from [customColors], which the main row shows. */
+    /** Lately used from the curated palettes. Apart from [customColors], which are kept until deleted. */
     var paletteColors by mutableStateOf(loadColors(K_PALETTE_COLORS))
         private set
 
-    fun usePaletteColor(c: Int) {
+    fun usePaletteColor(c: Int, palette: String? = null) {
         edit { it.color = c }
         activePreset = -1
+        if (palette != null && palette != lastPalette) { lastPalette = palette; DesktopPrefs.put(K_LAST_PALETTE, palette) }
         // One already there keeps its place, so swatches do not shuffle under the pointer.
         if (c in paletteColors) return
         paletteColors = (listOf(c) + paletteColors).take(8)
@@ -468,7 +474,13 @@ class ToolState {
 
     fun rememberColor(c: Int) {
         if (c in customColors) return
-        customColors = (listOf(c) + customColors).take(18)
+        customColors = listOf(c) + customColors
+        DesktopPrefs.put(K_COLORS, customColors.joinToString(","))
+    }
+
+    fun removeCustomColor(c: Int) {
+        if (c !in customColors) return
+        customColors = customColors - c
         DesktopPrefs.put(K_COLORS, customColors.joinToString(","))
     }
 
@@ -569,6 +581,7 @@ class ToolState {
         const val K_PRESETS = "tool_presets"
         const val K_COLORS = "tool_colors"
         const val K_PALETTE_COLORS = "tool_palette_colors"
+        const val K_LAST_PALETTE = "tool_last_palette"
         const val K_TOOL_PANEL = "tool_panel"
         const val K_BTN1_SEEN = "tool_button1_seen"
         const val K_BTN2_SEEN = "tool_button2_seen"
@@ -597,8 +610,5 @@ val LocalToolState = androidx.compose.runtime.staticCompositionLocalOf<ToolState
 @androidx.compose.runtime.Composable
 fun rememberToolState(): ToolState =
     LocalToolState.current ?: androidx.compose.runtime.remember { ToolState() }
-
-/** The palette the toolbar shows: your own colours first, then the shared set. */
-fun ToolState.swatches(): List<Int> = (Palette.COLORS + customColors).distinct()
 
 private const val STAMP_SHELF_KEY = "stamp_shelf"

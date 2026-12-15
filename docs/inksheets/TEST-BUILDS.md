@@ -4,12 +4,16 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **The color bar never changes.** It is always the same 16 colors. Colors opens on your recent ones beside the palette the current color came from, then your custom colors on as many pages as they need, then the curated palettes. Custom has Add and Delete buttons, and the pin adds or removes the current color there. Colors that had been added to the bar are now in Custom.
+- **Tapping text with Select shows how it looks.** Its size, style, alignment, color and the rest appear ready to change while it stays selected. Edit text, or a double tap, still opens it for typing.
+- **Brush tab has room to read.** Brushes are two high with bigger samples and names, and Smoothing and Opacity are faders on the right.
+- **Fineliner** is a tenth brush: a thin, even line that ignores pressure and speed. Documents using it open normally in older versions.
 - **Copy and Cut sit beside Duplicate.** The selection bar no longer hides them in a submenu; Save as PNG is a button too. Paste stays beside Undo.
 - **Choose light or dark.** Settings > Appearance has System, Light and Dark, on Android and desktop. Android starts on System; desktop stays Dark until changed. Pages keep their own colors.
 - **Swiping stays inside Colors.** Toolbar tabs change only when tapped. A sideways swipe in Colors turns its palette pages, alongside the arrow, and the page is still there after visiting another tab.
 - **Saved pens clear the colors above them.** The bordered group had no gap and ran into the color row; it now has space on every layout. The wide brush samples no longer paint over their names.
 - **Notebook tabs** replace More on the main toolbar. Use Brush for opacity, Colors for palettes, and Input for pen settings. Android has Layers and desktop has View.
-- **Ten palettes** let you try colors without rearranging your everyday row. Tap the pin to keep a color. Tablet layouts can show two palettes side by side.
+- **Ten palettes** let you try colors without rearranging your everyday row. Tap the pin to save a color in Custom. Tablet layouts can show two palettes side by side.
 - **Tools stay in view.** Controls wrap or page with arrows. On narrow screens Shapes keeps the tiles and page arrow beside the fixed buttons. The text bar keeps its own More menu.
 - **Leader and Remote** briefly retry when a quick restart finds the previous port still in use.
 
