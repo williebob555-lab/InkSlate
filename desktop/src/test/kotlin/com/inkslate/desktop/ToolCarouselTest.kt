@@ -64,6 +64,9 @@ class ToolCarouselTest {
             }
             onAllNodes(hasScrollAction() and !hasTestTag("tool-pager"), useUnmergedTree = true).assertCountEquals(0)
             val colors = onNodeWithTag("main-colors").fetchSemanticsNode().boundsInRoot
+            val pens = onNodeWithTag("saved-pens").fetchSemanticsNode().boundsInRoot
+            assertTrue("the saved pens clear the colors in $w x $h: $pens and $colors",
+                pens.top >= colors.bottom + 4f || colors.top >= pens.bottom + 4f)
             assertTrue("colors stay inside $w x $h: $colors", colors.right <= w + 1)
             if (h >= 480) onNodeWithContentDescription("More colors", substring = true).assertDoesNotExist()
         }

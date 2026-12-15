@@ -239,7 +239,7 @@ fun ToolBar(
     }
     val presets: @Composable (Modifier) -> Unit = { modifier ->
         Surface(
-            modifier, color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f),
+            modifier.testTag("saved-pens"), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f),
             shape = RoundedCornerShape(14.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .35f))
         ) {
@@ -333,10 +333,11 @@ fun ToolBar(
                     Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) { modeToggle(); presets(Modifier.weight(1f, fill = false)); picker() }
-                colours(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 3.dp), if (shortWindow) 1 else 2)
+                colours(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp), if (shortWindow) 1 else 2)
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                // The saved pens sit in a bordered island, which needs clear space under the colours.
+                Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = if (roomy) 6.dp else 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (roomy) { presets(Modifier.widthIn(max = (leftWidth * .42f).dp)); Spacer(Modifier.width(8.dp)) }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -47,7 +48,8 @@ fun BrushPanel(
                     .clickable { onEdit(true) { it.selectBrush(brush) } }.semantics { selected = on }.padding(2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
             ) {
-                sample(brush, Modifier.fillMaxWidth(.85f).weight(1f, fill = false).height(24.dp))
+                // Clipped: the widest brushes would otherwise paint over their own names.
+                sample(brush, Modifier.fillMaxWidth(.85f).weight(1f, fill = false).height(24.dp).clipToBounds())
                 Text(brush.label, fontSize = 8.5.sp, lineHeight = 11.sp, maxLines = 1, softWrap = false,
                     color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
             }

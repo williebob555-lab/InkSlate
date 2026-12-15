@@ -4,6 +4,7 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **Saved pens clear the colors above them.** The bordered group had no gap and ran into the color row; it now has space on every layout. The wide brush samples no longer paint over their names.
 - **Notebook tabs** replace More on the main toolbar. Use Brush for opacity, Colors for palettes, and Input for pen settings. Android has Layers and desktop has View.
 - **Ten palettes** let you try colors without rearranging your everyday row. Tap the pin to keep a color. Tablet layouts can show two palettes side by side.
 - **Tools stay in view.** Controls wrap or page with arrows. On narrow screens Shapes keeps the tiles and page arrow beside the fixed buttons. The text bar keeps its own More menu.
