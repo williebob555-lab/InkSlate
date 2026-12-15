@@ -4,6 +4,13 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **Notebook tabs** replace More on the main toolbar. Use Brush for opacity, Colors for palettes, and Input for pen settings. Android has Layers and desktop has View.
+- **Ten palettes** let you try colors without rearranging your everyday row. Tap the pin to keep a color. Tablet layouts can show two palettes side by side.
+- **Tools stay in view.** Controls wrap or page with arrows. On narrow screens Shapes keeps the tiles and page arrow beside the fixed buttons. The text bar keeps its own More menu.
+- **Leader and Remote** briefly retry when a quick restart finds the previous port still in use.
+
+## Android test build 358
+
 - **Moving something to another page keeps it.** It stays visible while it is dragged across the gap, belongs to the page it is let go over, and undo returns it. Held near an edge, the pages scroll underneath; carried past the edge, it waits just inside the view. This covers Android, Windows, and Fedora.
 - **Paste has a button.** It appears beside Undo once something has been copied or cut, and is also in the selection's More menu. Pasted marks land on the page in view.
 - **Text is written on the page, in a box.** Choosing Text replaces the bottom toolbar with text options until Done. Tap to start a box or drag one out; handles on the sides and bottom resize it, and the grip above moves it. Tapping existing text edits it; dragging existing text moves it. Nothing covers the spot being written on.

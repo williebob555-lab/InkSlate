@@ -202,8 +202,31 @@ class ToolState {
 
     var activePreset by mutableStateOf(-1)
 
-    var customColors by mutableStateOf(loadColors())
+    var customColors by mutableStateOf(loadColors(K_COLORS))
         private set
+
+    /** Which carousel panel is open. Changed only by hand, never by picking a tool. */
+    var toolPanel: com.inkslate.editor.ToolPanel
+        get() = toolPanelState.value
+        set(value) {
+            if (value == toolPanelState.value) return
+            toolPanelState.value = value
+            DesktopPrefs.put(K_TOOL_PANEL, value.name)
+        }
+    private val toolPanelState = mutableStateOf(com.inkslate.editor.ToolPanel.named(DesktopPrefs.get(K_TOOL_PANEL)))
+
+    /** Lately used from the curated palettes. Apart from [customColors], which the main row shows. */
+    var paletteColors by mutableStateOf(loadColors(K_PALETTE_COLORS))
+        private set
+
+    fun usePaletteColor(c: Int) {
+        edit { it.color = c }
+        activePreset = -1
+        // One already there keeps its place, so swatches do not shuffle under the pointer.
+        if (c in paletteColors) return
+        paletteColors = (listOf(c) + paletteColors).take(8)
+        DesktopPrefs.put(K_PALETTE_COLORS, paletteColors.joinToString(","))
+    }
 
     /** True while the ruler is on the page and ink is snapping to it. */
     var rulerVisible by mutableStateOf(false)
@@ -481,8 +504,8 @@ class ToolState {
         }.ifEmpty { PenPreset.defaults }
     }
 
-    private fun loadColors(): List<Int> =
-        DesktopPrefs.get(K_COLORS).orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }
+    private fun loadColors(key: String): List<Int> =
+        DesktopPrefs.get(key).orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }
 
     private fun persist() {
         DesktopPrefs.put(K_AUTO_SWITCH, autoSwitchInput.toString())
@@ -545,6 +568,8 @@ class ToolState {
     private companion object {
         const val K_PRESETS = "tool_presets"
         const val K_COLORS = "tool_colors"
+        const val K_PALETTE_COLORS = "tool_palette_colors"
+        const val K_TOOL_PANEL = "tool_panel"
         const val K_BTN1_SEEN = "tool_button1_seen"
         const val K_BTN2_SEEN = "tool_button2_seen"
         const val K_AUTO_SWITCH = "tool_auto_switch"
@@ -574,6 +599,6 @@ fun rememberToolState(): ToolState =
     LocalToolState.current ?: androidx.compose.runtime.remember { ToolState() }
 
 /** The palette the toolbar shows: your own colours first, then the shared set. */
-fun ToolState.swatches(): List<Int> = (customColors + Palette.COLORS).distinct()
+fun ToolState.swatches(): List<Int> = (Palette.COLORS + customColors).distinct()
 
 private const val STAMP_SHELF_KEY = "stamp_shelf"

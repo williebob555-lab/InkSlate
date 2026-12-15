@@ -11,6 +11,8 @@ data class DesignConfig(
     val summary: String = "Built-in design",
     val chrome: Chrome = Chrome(),
     val mixer: Mixer = Mixer(),
+    val carousel: Carousel = Carousel(),
+    val colors: Colors = Colors(),
     val wheel: Wheel = Wheel(),
     val scribble: Scribble = Scribble(),
     val noteGrid: NoteGridControls = NoteGridControls(),
@@ -32,8 +34,22 @@ data class DesignConfig(
         val controlWidthDp: Float = 34f,
         val minimumChannelWidthDp: Float = 62f,
         val channelGapDp: Float = 6f,
-        val minimumPenWidthDp: Float = 220f
+        val minimumPenWidthDp: Float = 380f
     )
+    /** The tabbed panels beside the pen controls: brush, colors, layers and input. */
+    @Serializable data class Carousel(
+        val widthFraction: Float = .37f,
+        val minimumWidthDp: Float = 296f,
+        val maximumWidthDp: Float = 560f,
+        val tabWidthDp: Float = 24f,
+        val contentHeightDp: Float = 98f,
+        val swatchSizeDp: Float = 26f,
+        /** Divider tabs, in order: Brush, Colors, Layers, Input, View. */
+        val tabColors: List<String> = listOf("#F7C325", "#F4714A", "#B57BEA", "#5AA9F2", "#63C56B")
+    )
+    @Serializable data class NamedPalette(val name: String, val colors: List<String>)
+    /** Curated sets offered in the Colors panel. The always-visible colors are not among these. */
+    @Serializable data class Colors(val palettes: List<NamedPalette> = CURATED_PALETTES)
     @Serializable data class Wheel(
         val actionSizeDp: Float = 40f,
         val mainRadiusDp: Float = 54f,
@@ -86,7 +102,22 @@ data class DesignConfig(
             range(controlWidthDp, 28f, 40f)
             range(minimumChannelWidthDp, controlWidthDp + 28f, 70f)
             range(channelGapDp, 2f, 8f)
-            range(minimumPenWidthDp, 180f, 280f)
+            range(minimumPenWidthDp, 180f, 480f)
+        }
+        with(carousel) {
+            range(widthFraction, .2f, .5f)
+            range(minimumWidthDp, 240f, 400f); range(maximumWidthDp, minimumWidthDp, 800f)
+            range(tabWidthDp, 18f, 40f); range(contentHeightDp, 60f, 180f); range(swatchSizeDp, 20f, 40f)
+            require(tabColors.size == 5) { "Expected five tab colors." }; tabColors.forEach(::argb)
+        }
+        with(colors) {
+            require(palettes.size in 1..24) { "Expected 1 to 24 palettes." }
+            require(palettes.map { it.name }.distinct().size == palettes.size) { "Palette names must differ." }
+            palettes.forEach {
+                require(it.name.isNotBlank() && it.name.length <= 24) { "Palette names must be 1 to 24 characters." }
+                require(it.colors.size in 2..12) { "Palettes hold 2 to 12 colors." }
+                require(it.colors.map(::argb).distinct().size == it.colors.size) { "A palette repeats a color." }
+            }
         }
         with(wheel) {
             range(actionSizeDp, 28f, 64f); range(mainRadiusDp, 40f, 100f); range(activationRadiusDp, 20f, mainRadiusDp)
@@ -111,6 +142,23 @@ data class DesignConfig(
     }
 
     companion object {
+        /**
+         * Eight colors each, ordered so neighbors are easy to tell apart or, in the single-hue
+         * sets, run dark to light. All but the last two are dark enough to read on white paper;
+         * Okabe-Ito is the published set that stays distinct under common color blindness.
+         */
+        private val CURATED_PALETTES = listOf(
+            NamedPalette("Fountain ink", listOf("#1F2937", "#1E3A8A", "#0F766E", "#166534", "#92400E", "#9F1239", "#6B21A8", "#475569")),
+            NamedPalette("Vivid", listOf("#E6194B", "#F58231", "#D99A00", "#2E9E44", "#00A0A0", "#4363D8", "#911EB4", "#E0249A")),
+            NamedPalette("Color-blind safe", listOf("#000000", "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7")),
+            NamedPalette("Muted", listOf("#5B6C8F", "#5F8575", "#A8763E", "#A65D57", "#8A6FA0", "#4F8A8B", "#85854F", "#6E7075")),
+            NamedPalette("Ocean", listOf("#03045E", "#023E8A", "#0077B6", "#0096C7", "#264653", "#0B7285", "#2A9D8F", "#5FA8D3")),
+            NamedPalette("Forest", listOf("#081C15", "#1B4332", "#2D6A4F", "#40916C", "#606C38", "#8A9A3B", "#7F5539", "#B08968")),
+            NamedPalette("Sunset", listOf("#5F0F40", "#9A031E", "#D00000", "#E85D04", "#F48C06", "#C9184A", "#B5179E", "#7B2CBF")),
+            NamedPalette("Earth", listOf("#3E2723", "#6D4C41", "#9C6644", "#BC6C25", "#9B2226", "#6B705C", "#4A5240", "#A0785A")),
+            NamedPalette("Highlighters", listOf("#FFF176", "#FFD54F", "#FFAB91", "#F48FB1", "#CE93D8", "#90CAF9", "#80DEEA", "#A5D6A7")),
+            NamedPalette("Dark paper", listOf("#FFFFFF", "#FDE68A", "#FCA5A5", "#F9A8D4", "#C4B5FD", "#93C5FD", "#67E8F9", "#86EFAC"))
+        )
         val json = Json { ignoreUnknownKeys = false; encodeDefaults = true; prettyPrint = true }
         @Volatile var current = DesignConfig()
             private set

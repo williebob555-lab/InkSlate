@@ -52,7 +52,10 @@ off and taking the next stable release puts you back on the ordinary channel.
   marker, brush, highlighter, and calligraphy with a chisel nib whose width follows direction
 - Stylus pressure with a curve you can tune, and velocity tapering as the fallback for a finger
   or a mouse
-- Adjustable smoothing
+- Use the colored tabs on the right to switch between Brush, Colors, Input and
+  Layers (Android) or View (desktop). Brush includes smoothing and ink opacity.
+- Try a palette in Colors, then tap the pin to keep the selected color in the main row.
+  The arrow turns to the next page of palettes or shapes.
 - Palm rejection on the tablet: once a stylus is on the glass, skin contacts are ignored
 - Separate pen and finger settings, and two more for a stylus barrel button held down
 - Two-finger pan and zoom that never leaves a mark, with momentum scrolling

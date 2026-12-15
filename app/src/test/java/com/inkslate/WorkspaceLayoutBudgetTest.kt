@@ -2,7 +2,8 @@ package com.inkslate
 
 import com.inkslate.ui.tabIslandMaxWidthDp
 import com.inkslate.ui.compactActionIslandWidthDp
-import com.inkslate.ui.editor.layerMixerWidthDp
+import com.inkslate.core.DesignConfig
+import com.inkslate.editor.toolCarouselLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,16 +28,16 @@ class WorkspaceLayoutBudgetTest {
         assertTrue(occupied <= width)
     }
 
-    @Test fun `tablet mixer leaves the colour strip most of the toolbar`() {
-        val mixer = layerMixerWidthDp(1460f)
-        assertEquals(280f, mixer, .001f)
-        assertTrue(1460f - mixer >= 1100f)
+    @Test fun `tablet carousel takes about a third and leaves the colour strip most of the toolbar`() {
+        val layout = toolCarouselLayout(1460f, 900f, 1f, DesignConfig.Carousel(), DesignConfig.Mixer())
+        assertTrue(!layout.stacked)
+        assertTrue(layout.widthDp in 1460f * .35f..1460f * .40f)
     }
 
-    @Test fun `portrait mixer retains fingertip sized channels without taking half the bar`() {
-        val mixer = layerMixerWidthDp(800f)
-        assertEquals(220f, mixer, .001f)
-        assertTrue(mixer / 3f >= 70f)
-        assertTrue(mixer < 800f * .30f)
+    @Test fun `portrait carousel stays beside the pens with fingertip sized channels`() {
+        val layout = toolCarouselLayout(800f, 1280f, 1f, DesignConfig.Carousel(), DesignConfig.Mixer())
+        assertTrue(!layout.stacked)
+        assertTrue(layout.widthDp / 3f >= 70f)
+        assertTrue(layout.widthDp < 800f * .40f)
     }
 }

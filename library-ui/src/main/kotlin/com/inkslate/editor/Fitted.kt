@@ -1,0 +1,162 @@
+package com.inkslate.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/*
+ * The toolbar never scrolls. Everything in it either fits, shares the width it is given, or turns
+ * a page with one tap - so a control is always whole, and always where it was last time.
+ */
+
+/** How many fit along [spaceDp], at least one. */
+fun fitting(spaceDp: Float, itemDp: Float, gapDp: Float): Int =
+    ((spaceDp + gapDp + .01f) / (itemDp + gapDp)).toInt().coerceAtLeast(1)
+
+internal const val TURN_DP = 26f
+
+/**
+ * Items of one size in up to [rows] lines. When they do not all fit, the last place is an arrow
+ * that turns to the next lot and comes back round to the first. [reveal] is brought into view.
+ */
+@Composable
+fun PagedStrip(
+    count: Int, itemDp: Float, label: String, modifier: Modifier = Modifier,
+    gapDp: Float = 3f, rows: Int = 1, reveal: Int = -1, item: @Composable (Int) -> Unit
+) {
+    BoxWithConstraints(modifier) {
+        val all = fitting(maxWidth.value, itemDp, gapDp)
+        val lines = if (count <= all) 1 else rows
+        val perRow = if (count <= all * lines) all else fitting(maxWidth.value - TURN_DP - gapDp, itemDp, gapDp)
+        val perPage = perRow * lines
+        val pages = ((count + perPage - 1) / perPage).coerceAtLeast(1)
+        var page by remember { mutableStateOf(0) }
+        LaunchedEffect(reveal, perPage) { if (reveal in 0 until count) page = reveal / perPage }
+        val shown = page.coerceAtMost(pages - 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gapDp.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(gapDp.dp)) {
+                (shown * perPage until minOf(count, (shown + 1) * perPage)).chunked(perRow).forEach { line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(gapDp.dp), verticalAlignment = Alignment.CenterVertically) {
+                        line.forEach { i -> key(i) { Box(Modifier.size(itemDp.dp), contentAlignment = Alignment.Center) { item(i) } } }
+                    }
+                }
+            }
+            if (pages > 1) TurnButton(label, shown, pages, Modifier.size(TURN_DP.dp, itemDp.dp)) { page = (shown + 1) % pages }
+        }
+    }
+}
+
+/**
+ * Cells that fill the space they are given, in as many columns and rows as stay usable, with the
+ * rest a tap away. [foot] shares the narrow side column with the page arrow.
+ */
+@Composable
+fun PagedCells(
+    count: Int, minWidthDp: Float, minHeightDp: Float, label: String, modifier: Modifier = Modifier,
+    gapDp: Float = 5f, maxColumns: Int = Int.MAX_VALUE, foot: (@Composable () -> Unit)? = null,
+    cell: @Composable (Int, Modifier) -> Unit
+) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val rows = fitting(maxHeight.value, minHeightDp, gapDp)
+        fun across(width: Float) = fitting(width, minWidthDp, gapDp).coerceAtMost(maxColumns)
+        val side = foot != null || count > across(maxWidth.value) * rows
+        val most = across(if (side) maxWidth.value - TURN_DP - gapDp else maxWidth.value)
+        val pages = ((count + most * rows - 1) / (most * rows)).coerceAtLeast(1)
+        // With room to spare, the fewest columns that still show everything: wider cells, no gaps.
+        val columns = if (pages > 1) most else (1..most).first { it * rows >= count }
+        val perPage = columns * rows
+        var page by remember { mutableStateOf(0) }
+        val shown = page.coerceAtMost(pages - 1)
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gapDp.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gapDp.dp)) {
+                val lines = (shown * perPage until minOf(count, (shown + 1) * perPage)).chunked(columns)
+                lines.forEach { line ->
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gapDp.dp)) {
+                        line.forEach { i -> key(i) { cell(i, Modifier.weight(1f).fillMaxHeight()) } }
+                        repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                // The last page keeps the size of the others.
+                if (pages > 1) repeat(rows - lines.size) { Spacer(Modifier.weight(1f)) }
+            }
+            if (side) Column(Modifier.width(TURN_DP.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                foot?.invoke()
+                if (pages > 1) TurnButton(label, shown, pages, Modifier.fillMaxWidth().weight(1f)) { page = (shown + 1) % pages }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TurnButton(label: String, page: Int, pages: Int, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick)
+            .semantics { contentDescription = "More $label, ${page + 1} of $pages" },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${page + 1}/$pages", fontSize = 8.sp, lineHeight = 9.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+class ToolItem(
+    val icon: ImageVector, val label: String, val selected: Boolean = false,
+    val enabled: Boolean = true, val onClick: () -> Unit
+)
+
+private const val TOOL_DP = 46f
+
+/** Every tool, always on screen: the buttons share the width, over two lines where one is not enough. */
+@Composable
+fun ToolButtons(tools: List<ToolItem>, modifier: Modifier = Modifier) {
+    val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val most = fitting(maxWidth.value, TOOL_DP * font, 0f)
+        val rows = (tools.size + most - 1) / most
+        val perRow = (tools.size + rows - 1) / rows
+        Column {
+            tools.chunked(perRow).forEach { line ->
+                Row(Modifier.fillMaxWidth()) {
+                    line.forEach { ToolButton(it, Modifier.weight(1f)) }
+                    repeat(perRow - line.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolButton(tool: ToolItem, modifier: Modifier) {
+    val ink = when {
+        !tool.enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .35f)
+        tool.selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Column(
+        modifier.padding(horizontal = 1.dp, vertical = 2.dp).clip(RoundedCornerShape(10.dp))
+            .background(if (tool.selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .clickable(enabled = tool.enabled, onClick = tool.onClick).padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(tool.icon, tool.label, Modifier.size(20.dp), tint = ink)
+        // Labels, because an unlabelled glyph in a drawing app is a guessing game.
+        Text(tool.label, fontSize = 9.5.sp, lineHeight = 13.sp, color = ink, maxLines = 1, softWrap = false)
+    }
+}

@@ -252,8 +252,31 @@ class ToolState(private val context: Context) {
             activePresetState = value
             presetByMode[activeMode] = value
         }
-    var customColors by mutableStateOf(loadCustomColors())
+    var customColors by mutableStateOf(loadColors(K_COLORS))
         private set
+
+    /** Which carousel panel is open. Changed only by hand, never by picking a tool. */
+    var toolPanel: com.inkslate.editor.ToolPanel
+        get() = toolPanelState
+        set(value) {
+            if (value == toolPanelState) return
+            toolPanelState = value
+            sp.edit().putString(K_TOOL_PANEL, value.name).apply()
+        }
+    private var toolPanelState by mutableStateOf(com.inkslate.editor.ToolPanel.named(sp.getString(K_TOOL_PANEL, null)))
+
+    /** Lately used from the curated palettes. Apart from [customColors], which the main row shows. */
+    var paletteColors by mutableStateOf(loadColors(K_PALETTE_COLORS))
+        private set
+
+    fun usePaletteColor(c: Int) {
+        edit { it.color = c }
+        activePreset = -1
+        // One already there keeps its place, so swatches do not shuffle under the pen.
+        if (c in paletteColors) return
+        paletteColors = (listOf(c) + paletteColors).take(8)
+        sp.edit().putString(K_PALETTE_COLORS, paletteColors.joinToString(",")).apply()
+    }
 
     fun configFor(mode: InputMode): ToolConfig = when (mode) {
         InputMode.PEN -> pen
@@ -774,8 +797,8 @@ class ToolState(private val context: Context) {
         sp.edit().putString(K_PRESETS, arr.toString()).apply()
     }
 
-    private fun loadCustomColors(): List<Int> =
-        (sp.getString(K_COLORS, null) ?: "")
+    private fun loadColors(key: String): List<Int> =
+        (sp.getString(key, null) ?: "")
             .split(',').mapNotNull { it.trim().toIntOrNull() }
 
     companion object {
@@ -819,6 +842,8 @@ class ToolState(private val context: Context) {
         private const val K_COLS = "cols"
         private const val K_PRESETS = "presets"
         private const val K_COLORS = "custom_colors"
+        private const val K_PALETTE_COLORS = "palette_colors"
+        private const val K_TOOL_PANEL = "tool_panel"
 
         /**
          * Selectable pen widths.

@@ -37,6 +37,8 @@ for all subscribers, publish its previous values under a **new, higher** revisio
 | --- | --- |
 | `chrome` | Tab minimum/maximum width, content inset, top gap, height, fullscreen shoulder proportion, selected tint |
 | `mixer` | Visibility-button height, action-button height, minimum desired fader height, control width, minimum channel width, separator spacing and reserved pen width |
+| `carousel` | Toolbar panel width fraction and limits, tab width and colors, content height and swatch size |
+| `colors` | Named palettes with 2 to 12 distinct colors each |
 | `wheel` | Action size, main/activation/palette radii, palette-dot size, size-track start/length, color/submenu angles, palette colors, layer-lane start/length/angle/half-angle |
 | `scribble` | Drifting-loop recognizer enable, corridor ratio, traversal count, minimum span, travel ratio, default minimum pen speed |
 | `noteGrid` | Section-control size, touch-target size, edge offset |
@@ -103,6 +105,14 @@ Scribbling on an empty page stays ink. Erasing requires crossing editable ink on
 visible, nonzero-opacity annotation layer. Marks baked into the original PDF are not
 editable ink. Long narrow loops and narrow hatch shading can be geometrically identical;
 Undo restores an unintended erase.
+
+## Revision 6 - notebook tabs
+
+Install the matching build for the new panel controls. Earlier versions reject the
+new keys and keep their current design. The mixer now lives in Layers. Its minimum
+pen width helps decide when the panel moves below the tools. Colors can fold a
+palette into two lines to fit neighboring palettes without reducing swatch size.
+Trying a color adds it to Recent. Pinning it changes the main row.
 
 ## Validation and failure behavior
 

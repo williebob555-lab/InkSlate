@@ -4,10 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -443,9 +441,9 @@ fun TextBar(
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).heightIn(min = 44.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     BarIcon("Smaller text", Icons.Default.Remove) { change(look.smaller()) }
                     Text("${look.size.roundToInt()} pt", style = MaterialTheme.typography.labelLarge, maxLines = 1,
@@ -466,9 +464,9 @@ fun TextBar(
                 }
                 BarChip(if (more) "Less" else "More", more) { more = !more }
             }
-            if (more) Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).heightIn(min = 48.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically
+            if (more) FlowRow(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 TextFont.entries.forEach { f -> BarChip(f.label, look.font == f, f.family()) { change(look.copy(font = f)) } }
                 BarGap()
@@ -532,7 +530,10 @@ private fun BarChip(label: String, on: Boolean, font: FontFamily? = null, onClic
 private fun BarDots(swatches: List<Int>, current: Int, label: String, onAny: () -> Unit, onPick: (Int) -> Unit) {
     val palette = remember(swatches) { (Palette.COLORS + swatches).distinct() }
     val shown = if (current == 0 || current in palette) palette else listOf(current) + palette
-    shown.forEach { c ->
+    // As many as fit on the line, and the rest a tap further on.
+    PagedStrip(shown.size, 34f, label.lowercase() + "s", Modifier.widthIn(max = minOf(shown.size * 34 + 2, 304).dp),
+        gapDp = 0f, reveal = shown.indexOf(current)) { i ->
+        val c = shown[i]
         val on = c == current
         Box(
             Modifier.size(34.dp).clip(CircleShape).clickable { onPick(c) }

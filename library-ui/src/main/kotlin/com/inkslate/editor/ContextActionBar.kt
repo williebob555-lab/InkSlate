@@ -3,9 +3,7 @@ package com.inkslate.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,7 +28,6 @@ import com.inkslate.core.Palette
 import com.inkslate.core.SelectionProperties
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 /** One visual and interaction contract for tablet, desktop and both app flavors. */
 class ContextActions(
@@ -61,7 +58,7 @@ fun ContextActionBar(
         color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 2.dp) {
         BoxWithConstraints {
             // Below this budget, properties get a separate lane; fixed actions never compete with them.
-            val compact = maxWidth < 760.dp
+            val compact = maxWidth < 1060.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(3.dp).height(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
@@ -102,13 +99,12 @@ fun ContextActionBar(
     }
 }
 
+/** Wraps onto another line where it must; a property is never off the end of a scroller. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PropertyLane(p: SelectionProperties, a: ContextActions, modifier: Modifier) {
-    val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    Row(modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-    Row(Modifier.weight(1f).horizontalScroll(scroll).heightIn(min = 44.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(modifier.heightIn(min = 44.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         a.edit?.let { Action(a.editLabel, Icons.Default.Tune, it, filled = true) }
         a.crop?.let { Action("Crop", Icons.Default.Crop, it, filled = true) }
         if (p.canColor) ColorProperty(p.color) { a.restyle(it, null) }
@@ -119,13 +115,6 @@ private fun PropertyLane(p: SelectionProperties, a: ContextActions, modifier: Mo
             Text("Move or resize on the page", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
         }
-    }
-    if (scroll.maxValue > 0) IconButton(onClick = {
-        scope.launch { scroll.animateScrollTo(if (scroll.canScrollForward) (scroll.value + 220).coerceAtMost(scroll.maxValue) else 0) }
-    }, modifier = Modifier.size(36.dp)) {
-        Icon(if (scroll.canScrollForward) Icons.Default.ChevronRight else Icons.Default.ChevronLeft,
-            if (scroll.canScrollForward) "More object properties" else "First object properties", Modifier.size(20.dp))
-    }
     }
 }
 

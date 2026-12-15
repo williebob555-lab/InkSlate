@@ -6,16 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import com.inkslate.editor.PagedStrip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -32,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,114 +83,98 @@ fun ShapeTray(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 2.dp
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(60.dp)
-                // Dragged down, like every other panel, rather than only closed by its cross.
-                .pointerInput(Unit) {
-                    var travelled = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { travelled = 0f },
-                        onDragCancel = { travelled = 0f },
-                        onDragEnd = {
-                            if (travelled > 60f) onClose()
-                            travelled = 0f
-                        }
-                    ) { change, amount ->
-                        travelled += amount
-                        change.consume()
-                    }
-                }
-                .padding(start = 4.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (symbols) {
-                IconButton(onClick = { onShowSymbols(false) }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to shapes")
-                }
-                if (armedText != null) {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .padding(start = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            armedText,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1
-                        )
-                        IconButton(onClick = onBackspace, Modifier.size(40.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.Backspace, "Remove the last symbol", Modifier.size(18.dp))
+        BoxWithConstraints {
+            val compact = maxWidth < 480.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val previewWidth = maxWidth * .28f
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    // Dragged down, like every other panel, rather than only closed by its cross.
+                    .pointerInput(Unit) {
+                        var travelled = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { travelled = 0f },
+                            onDragCancel = { travelled = 0f },
+                            onDragEnd = {
+                                if (travelled > 60f) onClose()
+                                travelled = 0f
+                            }
+                        ) { change, amount ->
+                            travelled += amount
+                            change.consume()
                         }
                     }
-                }
-                LazyRow(
-                    Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MathSymbols.groups.forEachIndexed { g, group ->
-                        if (g > 0) item(key = "gap$g") { Box(Modifier.width(10.dp)) }
-                        itemsIndexed(group.symbols, key = { i, _ -> "$g:$i" }) { _, sym ->
-                            Box(
-                                Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { onSymbol(sym) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(sym, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp))
+                    .padding(start = 4.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (symbols) {
+                    IconButton(onClick = { onShowSymbols(false) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to shapes")
+                    }
+                    if (armedText != null) {
+                        Row(
+                            Modifier
+                                .widthIn(max = previewWidth)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(start = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                armedText, Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1
+                            )
+                            IconButton(onClick = onBackspace, Modifier.size(40.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.Backspace, "Remove the last symbol", Modifier.size(18.dp))
                             }
                         }
                     }
-                }
-            } else {
-                LazyRow(
-                    Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(SHAPES, key = { it.name }) { k ->
+                    val all = remember { MathSymbols.groups.flatMap { it.symbols } }
+                    PagedStrip(all.size, 42f, "symbols", Modifier.weight(1f).padding(horizontal = 6.dp), gapDp = 4f) { i ->
+                        Box(
+                            Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { onSymbol(all[i]) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(all[i], style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp))
+                        }
+                    }
+                } else {
+                    // Music needs lines, boxes and ovals; the graphs and symbols are for homework.
+                    val homework = !com.inkslate.AppFlavor.musicView
+                    val kinds = if (homework) SHAPES + shelf.trayKinds() else SHAPES
+                    PagedStrip(
+                        kinds.size, 48f, "shapes", Modifier.weight(1f).padding(horizontal = 6.dp), gapDp = 6f,
+                        reveal = kinds.indexOf(armed)
+                    ) { i ->
+                        val k = kinds[i]
                         TrayTile(k, shelf.optionsFor(k), armed == k, { onSettingsFor(k) }) {
                             if (armed == k) onDisarm() else onArm(k)
                         }
                     }
-                    // Music needs lines, boxes and ovals; the graphs and symbols are for homework.
-                    if (!com.inkslate.AppFlavor.musicView) {
-                        item(key = "divider") {
-                            Box(Modifier.width(1.dp).height(36.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                        }
-                        items(shelf.trayKinds(), key = { it.name }) { k ->
-                            TrayTile(k, shelf.optionsFor(k), armed == k, { onSettingsFor(k) }) {
-                                if (armed == k) onDisarm() else onArm(k)
-                            }
-                        }
-                        item(key = "all") {
-                            IconButton(onClick = onOpenLibrary) { Icon(Icons.Default.Apps, "All shapes and stamps") }
-                        }
-                        item(key = "symbols") {
-                            IconButton(onClick = { onShowSymbols(true) }) { Icon(Icons.Default.Functions, "Symbols") }
-                        }
-                        item(key = "table") {
-                            IconButton(onClick = onTable) { Icon(Icons.Default.GridOn, "Table") }
-                        }
+                    // Kept out of the strip, so the way to everything else never moves.
+                    if (homework) {
+                        IconButton(onClick = onOpenLibrary, Modifier.size(40.dp)) { Icon(Icons.Default.Apps, "All shapes and stamps") }
+                        IconButton(onClick = { onShowSymbols(true) }, Modifier.size(40.dp)) { Icon(Icons.Default.Functions, "Symbols") }
+                        IconButton(onClick = onTable, Modifier.size(40.dp)) { Icon(Icons.Default.GridOn, "Table") }
                     }
                 }
+                if (compact) {
+                    IconButton(onClick = onOpenSettings, Modifier.size(40.dp), enabled = armed != null) {
+                        Icon(Icons.Default.Tune, "Settings")
+                    }
+                } else TextButton(onClick = onOpenSettings, enabled = armed != null) {
+                    Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
+                    Text("  Settings")
+                }
+                IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close the tray") }
             }
-            // A labelled button, not a lone icon: this is the way into everything a stamp
-            // can be set to, and an unlabelled slider glyph is a guess.
-            TextButton(onClick = onOpenSettings, enabled = armed != null) {
-                Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
-                Text("  Settings")
-            }
-            IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close the tray") }
         }
     }
 }
@@ -209,7 +195,7 @@ private fun TrayTile(
 ) {
     Box(
         Modifier
-            .size(48.dp)
+            .size(48.dp).testTag("shape-${kind.name}")
             .clip(RoundedCornerShape(10.dp))
             .background(if (lit) MaterialTheme.colorScheme.primaryContainer else PAPER)
             .border(

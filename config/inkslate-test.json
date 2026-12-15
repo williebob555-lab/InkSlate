@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "revision": 5,
-  "summary": "Full-height layer faders, unbounded whiteboard filters and clearer document controls.",
+  "revision": 6,
+  "summary": "Notebook tabs for Brush, Colors, Layers and Input, ten curated palettes, and a toolbar that never scrolls.",
   "noteGrid": {
     "controlSizeDp": 28,
     "touchTargetSizeDp": 40,
@@ -23,7 +23,30 @@
     "controlWidthDp": 34,
     "minimumChannelWidthDp": 62,
     "channelGapDp": 6,
-    "minimumPenWidthDp": 220
+    "minimumPenWidthDp": 380
+  },
+  "carousel": {
+    "widthFraction": 0.37,
+    "minimumWidthDp": 296,
+    "maximumWidthDp": 560,
+    "tabWidthDp": 24,
+    "contentHeightDp": 98,
+    "swatchSizeDp": 26,
+    "tabColors": ["#F7C325", "#F4714A", "#B57BEA", "#5AA9F2", "#63C56B"]
+  },
+  "colors": {
+    "palettes": [
+      { "name": "Fountain ink", "colors": ["#1F2937", "#1E3A8A", "#0F766E", "#166534", "#92400E", "#9F1239", "#6B21A8", "#475569"] },
+      { "name": "Vivid", "colors": ["#E6194B", "#F58231", "#D99A00", "#2E9E44", "#00A0A0", "#4363D8", "#911EB4", "#E0249A"] },
+      { "name": "Color-blind safe", "colors": ["#000000", "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7"] },
+      { "name": "Muted", "colors": ["#5B6C8F", "#5F8575", "#A8763E", "#A65D57", "#8A6FA0", "#4F8A8B", "#85854F", "#6E7075"] },
+      { "name": "Ocean", "colors": ["#03045E", "#023E8A", "#0077B6", "#0096C7", "#264653", "#0B7285", "#2A9D8F", "#5FA8D3"] },
+      { "name": "Forest", "colors": ["#081C15", "#1B4332", "#2D6A4F", "#40916C", "#606C38", "#8A9A3B", "#7F5539", "#B08968"] },
+      { "name": "Sunset", "colors": ["#5F0F40", "#9A031E", "#D00000", "#E85D04", "#F48C06", "#C9184A", "#B5179E", "#7B2CBF"] },
+      { "name": "Earth", "colors": ["#3E2723", "#6D4C41", "#9C6644", "#BC6C25", "#9B2226", "#6B705C", "#4A5240", "#A0785A"] },
+      { "name": "Highlighters", "colors": ["#FFF176", "#FFD54F", "#FFAB91", "#F48FB1", "#CE93D8", "#90CAF9", "#80DEEA", "#A5D6A7"] },
+      { "name": "Dark paper", "colors": ["#FFFFFF", "#FDE68A", "#FCA5A5", "#F9A8D4", "#C4B5FD", "#93C5FD", "#67E8F9", "#86EFAC"] }
+    ]
   },
   "wheel": {
     "actionSizeDp": 40,

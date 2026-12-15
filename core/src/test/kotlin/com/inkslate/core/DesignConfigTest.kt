@@ -92,6 +92,42 @@ class DesignConfigTest {
         assertEquals(0x80112233.toInt(), DesignConfig.argb("#80112233"))
     }
 
+    @Test fun `curated palettes are distinct, named once and legible where they are meant to be`() {
+        val palettes = DesignConfig().colors.palettes
+        assertTrue(palettes.size >= 8)
+        fun luminance(color: Int): Double = listOf(16 to .2126, 8 to .7152, 0 to .0722).sumOf { (shift, weight) ->
+            val c = (color shr shift and 0xff) / 255.0
+            weight * if (c <= .03928) c / 12.92 else Math.pow((c + .055) / 1.055, 2.4)
+        }
+        // Highlighters and Dark paper are meant to be light, and Okabe-Ito is a published set.
+        palettes.filterNot { it.name in setOf("Highlighters", "Dark paper", "Color-blind safe") }.forEach { palette ->
+            palette.colors.forEach { hex ->
+                val contrast = 1.05 / (luminance(DesignConfig.argb(hex)) + .05)
+                assertTrue("${palette.name} $hex is too pale for white paper: $contrast", contrast >= 2.3)
+            }
+        }
+        val defaults = DesignConfig()
+        fun rejects(vararg set: DesignConfig.NamedPalette) = assertThrows(IllegalArgumentException::class.java) {
+            defaults.copy(colors = DesignConfig.Colors(set.toList())).validated()
+        }
+        rejects()
+        rejects(DesignConfig.NamedPalette(" ", listOf("#112233", "#FFFFFF")))
+        rejects(DesignConfig.NamedPalette("One", listOf("#112233")))
+        rejects(DesignConfig.NamedPalette("Repeat", listOf("#112233", "#112233")))
+        rejects(DesignConfig.NamedPalette("Bad", listOf("red", "#FFFFFF")))
+        rejects(DesignConfig.NamedPalette("Same", listOf("#112233", "#FFFFFF")),
+            DesignConfig.NamedPalette("Same", listOf("#112233", "#000000")))
+    }
+
+    @Test fun `carousel geometry rejects widths that would crowd out the pen controls`() {
+        val defaults = DesignConfig()
+        listOf(defaults.carousel.copy(widthFraction = .8f), defaults.carousel.copy(widthFraction = Float.NaN),
+            defaults.carousel.copy(minimumWidthDp = 400f, maximumWidthDp = 300f),
+            defaults.carousel.copy(tabWidthDp = 8f), defaults.carousel.copy(tabColors = listOf("#112233")), defaults.carousel.copy(swatchSizeDp = 4f)).forEach {
+            assertThrows(IllegalArgumentException::class.java) { defaults.copy(carousel = it).validated() }
+        }
+    }
+
     @Test fun `invalid metadata and oversized downloads are rejected`() {
         assertThrows(IllegalArgumentException::class.java) { DesignConfig.parse("""{"revision":-1}""") }
         assertThrows(IllegalArgumentException::class.java) { DesignConfig(summary = "x".repeat(401)).validated() }

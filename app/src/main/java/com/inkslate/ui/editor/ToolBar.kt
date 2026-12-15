@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,15 +17,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,8 +40,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
@@ -99,6 +94,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
@@ -119,17 +115,11 @@ import kotlin.math.roundToInt
 import com.inkslate.core.InputMode
 import com.inkslate.core.StylusButtonAction
 import com.inkslate.core.AnnotationLayers
-import com.inkslate.core.DesignConfig
+import com.inkslate.editor.*
 import com.inkslate.data.LocalDesignConfig
 
-/** Width budget for the three touch channels; kept pure so narrow layouts stay regression-tested. */
-internal fun layerMixerWidthDp(screenWidthDp: Float, config: DesignConfig.Mixer = DesignConfig.current.mixer, fontScale: Float = 1f): Float {
-    val desired = if (screenWidthDp < 600f) (screenWidthDp * .42f).coerceIn(168f, 210f)
-        else (screenWidthDp * .24f).coerceIn(220f, 280f)
-    val extraControlWidth = config.controlWidthDp * (fontScale.coerceAtLeast(1f) - 1f)
-    val minimum = 3 * (config.minimumChannelWidthDp + extraControlWidth) + 2 * (config.channelGapDp + 1f) + 8f
-    return maxOf(desired, minimum)
-}
+private val PANELS = listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.LAYERS, ToolPanel.INPUT)
+
 /** Everything the toolbar needs to drive, gathered so the signature stays readable. */
 class ToolBarActions(
     val onChanged: () -> Unit,
@@ -213,7 +203,6 @@ fun ToolBar(
     // enough to register a Compose state read, which is why brush changes only appeared after
     // some other event forced a recomposition.
     val cfg = remember(state.revision, state.activeMode) { state.active.snapshot() }
-    var expanded by remember { mutableStateOf(false) }
 
     fun change(block: () -> Unit) {
         block()
@@ -226,26 +215,152 @@ fun ToolBar(
     val screenHeight = configuration.screenHeightDp.dp
     val density = LocalDensity.current
     val windowWidthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp().value }
-    // Height, not width, is what makes the three channels easy to operate with the other hand.
-    // Keep enough room for a fingertip per channel without pushing colours into a horizontal
-    // scroller on ordinary tablets.
-    val mixerConfig = LocalDesignConfig.current.mixer
-    val mixerWidth = layerMixerWidthDp(windowWidthDp, mixerConfig, density.fontScale).dp
-    val mixerMinimum = (maxOf((mixerConfig.visibilityHeightDp + 2 * mixerConfig.actionHeightDp) * density.fontScale.coerceAtLeast(1f),
-        mixerConfig.minimumFaderHeightDp) + 8f).dp.coerceAtMost(screenHeight * .55f)
-    val stackMixer = windowWidthDp - mixerWidth.value - 8f < mixerConfig.minimumPenWidthDp
-    val mixerPanel: @Composable (Modifier) -> Unit = { modifier ->
-        LayerMixerBlock(
-            state = state, filterMask = actions.layerFiltersMask,
-            onVisibility = { layer -> change { state.toggleLayerVisibility(layer) } },
-            onRecord = { layer -> change { state.toggleLayerRecord(layer) } },
-            onOpacity = { layer, value -> change { state.setLayerOpacity(layer, value, save = false) } },
-            onOpacityFinished = state::persistNow, onFilter = actions.onToggleLayerFilter,
-            modifier = modifier
-        )
+    // One place for everything that is not a tool: brush, colours, layers and input, beside the pen
+    // controls where there is room and under them where there is not.
+    val design = LocalDesignConfig.current
+    val layout = toolCarouselLayout(windowWidthDp, screenHeight.value, density.fontScale, design.carousel, design.mixer)
+    val stackPanel = layout.stacked
+    val panelWidth = layout.widthDp.dp
+    val panelMinimum = toolCarouselMinimumHeightDp(density.fontScale, design.carousel, design.mixer).dp
+    val windowHeightDp = screenHeight.value
+    // The standard colours keep their places; added ones follow them.
+    val swatches = remember(state.customColors) { (ToolState.PALETTE + state.customColors).distinct() }
+    val carousel: @Composable (Modifier) -> Unit = { modifier ->
+        ToolCarousel(
+            panels = PANELS, selected = state.toolPanel, onSelect = { state.toolPanel = it },
+            layers = layerBadge(state.visibleLayerMask, state.recordLayerMask, state.layerOpacities),
+            config = design.carousel, modifier = modifier
+        ) { panel ->
+            when (panel) {
+                ToolPanel.BRUSH -> BrushPanel(
+                    cfg = cfg,
+                    onEdit = { forgetPreset, block ->
+                        change { state.edit(block); if (forgetPreset) state.activePreset = -1 }
+                    },
+                    sample = { brush, m -> BrushSample(brush, cfg.color, m) }
+                )
+                ToolPanel.COLORS -> ColorsPanel(
+                    selected = cfg.color, mainColors = swatches, recent = state.paletteColors,
+                    onPick = { c -> change { state.usePaletteColor(c) } },
+                    onKeep = { c -> state.rememberColor(c) },
+                    config = design
+                )
+                ToolPanel.LAYERS -> LayerMixerBlock(
+                    state = state, filterMask = actions.layerFiltersMask,
+                    onVisibility = { layer -> change { state.toggleLayerVisibility(layer) } },
+                    onRecord = { layer -> change { state.toggleLayerRecord(layer) } },
+                    onOpacity = { layer, value -> change { state.setLayerOpacity(layer, value, save = false) } },
+                    onOpacityFinished = state::persistNow, onFilter = actions.onToggleLayerFilter,
+                    modifier = Modifier.fillMaxSize()
+                )
+                else -> InputPanel(
+                    lasso = state.lassoSelect,
+                    onLasso = { change { state.lassoSelect = it; state.persistNow() } },
+                    autoSwitch = state.autoSwitchInput,
+                    onAutoSwitch = { change { state.autoSwitchInput = !state.autoSwitchInput; state.persistNow() } },
+                    pressure = state.pressureEnabled,
+                    onPressure = { change { state.pressureEnabled = !state.pressureEnabled; state.persistNow() } },
+                    onPressureCurve = actions.onEditPressureCurve,
+                    snapText = state.snapHighlighterToText,
+                    onSnapText = { change { state.snapHighlighterToText = !state.snapHighlighterToText; state.persistNow() } },
+                    snapShapes = state.snapShapes,
+                    onSnapShapes = { change { state.snapShapes = !state.snapShapes; state.persistNow() } },
+                    rulerVisible = state.rulerVisible && !com.inkslate.AppFlavor.musicView,
+                    onSnapRuler = actions.onSnapRuler, onRotateRuler = actions.onRotateRuler,
+                    onResetRuler = actions.onResetRuler
+                )
+            }
+        }
     }
+
+    // ---- the pieces of the pen's own rows, arranged below to suit the width ----
+    // Nothing here scrolls. See Fitted.kt.
+    val leftWidth = windowWidthDp - if (stackPanel) 0f else panelWidth.value + 8f
+    val shortWindow = windowHeightDp < SHORT_WINDOW_DP
+    val modeToggle: @Composable () -> Unit = {
+        InputModeToggle(state.activeMode) { held -> actions.onCycleMode(held) }
+    }
+    val picker: @Composable () -> Unit = {
+        // The fixed palette covers the common cases; this exists because there is no good reason
+        // to be limited to them.
+        Box(
+            Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                .clickable { actions.onPickCustomColour() }
+                .semantics { contentDescription = "Any color" },
+            contentAlignment = Alignment.Center
+        ) { Text("+", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
+    }
+    val colours: @Composable (Modifier, Int) -> Unit = { modifier, rows ->
+        PagedStrip(
+            swatches.size, 26f, "colors", modifier.testTag("main-colors"), rows = rows,
+            reveal = swatches.indexOf(cfg.color)
+        ) { i ->
+            val c = swatches[i]
+            val pick = { change { state.edit { it.color = c }; state.activePreset = -1 } }
+            ColorDot(
+                color = Color(c), selected = cfg.color == c,
+                deletable = c in state.customColors && c !in ToolState.PALETTE,
+                onDelete = { state.removeCustomColor(c) }, onClick = pick
+            )
+        }
+    }
+    val presets: @Composable (Modifier) -> Unit = { modifier ->
+        Surface(
+            modifier, color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f),
+            shape = RoundedCornerShape(14.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .35f))
+        ) {
+            Row(Modifier.padding(horizontal = 4.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                PagedStrip(
+                    state.presets.size, 30f, "saved pens", Modifier.weight(1f, fill = false), reveal = state.activePreset
+                ) { i ->
+                    val p = state.presets[i]
+                    PresetDot(
+                        color = Color(p.color), width = p.width, highlighter = p.brush.isHighlighter,
+                        selected = state.activePreset == i, onClick = { change { state.selectPreset(i) } },
+                        onUpdate = { change { state.savePresetFromCurrent(i) } },
+                        onDelete = if (state.presets.size > 1) ({ change { state.removePreset(i) } }) else null
+                    )
+                }
+                IconButton(onClick = { change { state.addPreset() } }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Add, "Save this pen as a preset", Modifier.size(17.dp))
+                }
+            }
+        }
+    }
+    val tools = buildList {
+        add(ToolItem(Icons.Default.Gesture, "Draw", cfg.tool == Tool.DRAW && !cfg.brush.isHighlighter) {
+            change { state.edit { it.tool = Tool.DRAW; if (it.brush.isHighlighter) it.toggleHighlighter() } }
+        })
+        // toggles, so leaving the highlighter is one tap and restores your pen
+        add(ToolItem(Icons.Default.BorderColor, "Marker", cfg.brush.isHighlighter && cfg.tool == Tool.DRAW) {
+            change { state.edit { it.toggleHighlighter() } }
+        })
+        add(ToolItem(Icons.Default.Remove, "Erase", cfg.tool == Tool.ERASER) { change { state.edit { it.tool = Tool.ERASER } } })
+        add(ToolItem(Icons.Default.SelectAll, "Select", cfg.tool == Tool.SELECT) { change { state.edit { it.tool = Tool.SELECT } } })
+        add(ToolItem(Icons.Default.OpenWith, "Pan", cfg.tool == Tool.PAN) { change { state.edit { it.tool = Tool.PAN } } })
+        add(ToolItem(Icons.Default.TextFields, "Text", cfg.tool == Tool.TEXT) { change { state.edit { it.tool = Tool.TEXT } } })
+        add(ToolItem(Icons.Default.Interests, "Shapes", shapesOpen) { actions.onToggleShapes() })
+        // Captures, rulers and pictures are for homework; music is marked in pen and text.
+        if (!com.inkslate.AppFlavor.musicView) {
+            add(ToolItem(Icons.Default.CropFree, "Capture", cfg.tool == Tool.REGION) {
+                change { state.edit { it.tool = Tool.REGION } }
+            })
+            add(ToolItem(Icons.Default.Straighten, "Ruler", state.rulerVisible) {
+                change { state.rulerVisible = !state.rulerVisible; state.persistNow() }
+            })
+            add(ToolItem(Icons.Default.Image, "Picture") { actions.onInsertPicture() })
+            add(ToolItem(Icons.Default.PhotoCamera, "Photo") { actions.onTakePhoto() })
+        }
+        // Always there and dimmed when empty, so copying something never shifts the other buttons.
+        add(ToolItem(Icons.Default.ContentPaste, "Paste", enabled = actions.canPaste) { actions.onPaste() })
+        add(ToolItem(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = actions.canUndo) { actions.onUndo() })
+        add(ToolItem(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = actions.canRedo) { actions.onRedo() })
+    }
+
     Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
-        Column(Modifier.fillMaxWidth().heightIn(max = screenHeight * .55f)) {
+        Column(Modifier.fillMaxWidth()) {
             // ---- selection actions, shown only while something is selected ----
             AnimatedVisibility(visible = selectionCount > 0 && !cropping) {
                 val properties = actions.selectionProperties ?: com.inkslate.core.SelectionProperties(
@@ -271,15 +386,14 @@ fun ToolBar(
             }
 
 
-        Box(Modifier.fillMaxWidth().then(if (stackMixer) Modifier.weight(1f, fill = false) else Modifier)) {
+        Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    // The mixer is a full-height sibling, not another row. Reserving its exact
+                    // The carousel is a full-height sibling, not another row. Reserving its exact
                     // column here guarantees that neither side can overlap the other at any size.
-                    .padding(end = if (stackMixer) 0.dp else mixerWidth + 8.dp)
-                    .heightIn(min = if (stackMixer) 0.dp else mixerMinimum, max = screenHeight * 0.55f)
-                    .verticalScroll(rememberScrollState())
+                    .padding(end = if (stackPanel) 0.dp else panelWidth + 8.dp)
+                    .heightIn(min = if (stackPanel) 0.dp else panelMinimum)
             ) {
 
             // ---- cropping, which takes over the toolbar while it is on ----
@@ -310,108 +424,27 @@ fun ToolBar(
                 }
             }
 
-            // ---- colour + size, always visible ----
-            Row(
+            // On a phone held sideways a selection's own bar takes the place of the pen's rows, which
+            // have nothing to say about it.
+            if (!(shortWindow && selectionCount > 0)) {
+            // ---- colour, saved pens and size, always visible ----
+            val roomy = leftWidth >= 640f
+            if (roomy) Row(
                 Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                InputModeToggle(state.activeMode) { held -> actions.onCycleMode(held) }
-                Spacer(Modifier.width(6.dp))
-                // Deduplicated. A colour picked from the palette is also remembered as a recent
-                // one, so without this the same swatch appeared twice and both copies drew
-                // themselves as selected - which is what "several colours are selected at once"
-                // actually was.
-                val swatches = remember(state.customColors) {
-                    (state.customColors + ToolState.PALETTE).distinct()
-                }
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    item {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .72f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = .42f)
-                            )
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                state.presets.forEachIndexed { i, p ->
-                                    PresetDot(
-                                        color = Color(p.color),
-                                        width = p.width,
-                                        highlighter = p.brush.isHighlighter,
-                                        selected = state.activePreset == i,
-                                        onClick = { change { state.selectPreset(i) } },
-                                        onUpdate = { change { state.savePresetFromCurrent(i) } },
-                                        onDelete = if (state.presets.size > 1) {
-                                            { change { state.removePreset(i) } }
-                                        } else null
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { change { state.addPreset() } },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Add,
-                                        "Save this pen as a preset",
-                                        Modifier.size(17.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        // Opens the full picker. The fixed palette covers the common cases; this
-                        // exists because there is no good reason to be limited to them.
-                        Box(
-                            Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                .clickable { actions.onPickCustomColour() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "+",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    items(swatches) { c ->
-                        ColorDot(
-                            color = Color(c),
-                            selected = cfg.color == c,
-                            deletable = c in state.customColors,
-                            onDelete = { state.removeCustomColor(c) },
-                            onClick = {
-                                change {
-                                    state.edit { it.color = c }
-                                    state.rememberColor(c)
-                                    state.activePreset = -1
-                                }
-                            }
-                        )
-                    }
-                }
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) { modeToggle(); picker(); colours(Modifier.weight(1f), 1) }
+            else {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) { modeToggle(); presets(Modifier.weight(1f, fill = false)); picker() }
+                colours(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 3.dp), if (shortWindow) 1 else 2)
             }
-
-            // ---- compact size + other-layer visibility, always visible ----
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (roomy) { presets(Modifier.widthIn(max = (leftWidth * .42f).dp)); Spacer(Modifier.width(8.dp)) }
                 val isEraser = cfg.tool == Tool.ERASER
                 // A ladder of fixed stops, not a continuous range. The slider addresses an index,
                 // so every position is a width you can land on again, and the fine end goes far
@@ -428,7 +461,7 @@ fun ToolBar(
                     value = current,
                     ladder = ladder,
                     eraser = isEraser,
-                    modifier = Modifier.weight(if (isEraser) 1f else .66f).height(32.dp),
+                    modifier = Modifier.weight(1f).height(32.dp),
                     onValue = { w ->
                         change {
                             state.edit { if (isEraser) it.eraserRadius = w else it.strokeWidth = w }
@@ -437,24 +470,6 @@ fun ToolBar(
                     }
                 )
                 RelativeSizePreview(current, ladder, isEraser)
-                if (!isEraser) {
-                    Text(
-                        "Ink",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 3.dp)
-                    )
-                    Slider(
-                        value = cfg.opacity,
-                        onValueChange = { opacity ->
-                            change {
-                                state.edit { it.opacity = opacity }
-                                state.activePreset = -1
-                            }
-                        },
-                        modifier = Modifier.weight(.34f).height(32.dp)
-                    )
-                }
                 // Reads the slider as a thickness on the glass rather than on the page. It lives
                 // here rather than in a settings screen because it changes what the control
                 // beside it means, and that is not something to find out about later.
@@ -512,244 +527,17 @@ fun ToolBar(
                 }
             }
 
+            }
+
             // ---- tools ----
-            // One physical row. Secondary insert tools may scroll, but the tools used to recover
-            // from an edit (Undo, Redo and More) are fixed at the end. A FlowRow made the toolbar
-            // two rows tall whenever a narrow device could not fit every uncommon insert action,
-            // wasting exactly the page space the compact toolbar is meant to preserve.
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LazyRow(Modifier.weight(1f)) {
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ToolButton(Icons.Default.Gesture, "Draw", cfg.tool == Tool.DRAW && !cfg.brush.isHighlighter) {
-                                change {
-                                    state.edit {
-                                        it.tool = Tool.DRAW
-                                        if (it.brush.isHighlighter) it.toggleHighlighter()
-                                    }
-                                }
-                            }
-                            ToolButton(Icons.Default.BorderColor, "Marker", cfg.brush.isHighlighter && cfg.tool == Tool.DRAW) {
-                                // toggles, so leaving the highlighter is one tap and restores your pen
-                                change { state.edit { it.toggleHighlighter() } }
-                            }
-                            ToolButton(Icons.Default.Remove, "Erase", cfg.tool == Tool.ERASER) {
-                                change { state.edit { it.tool = Tool.ERASER } }
-                            }
-                            ToolButton(Icons.Default.SelectAll, "Select", cfg.tool == Tool.SELECT) {
-                                change { state.edit { it.tool = Tool.SELECT } }
-                            }
-                            ToolButton(Icons.Default.OpenWith, "Pan", cfg.tool == Tool.PAN) {
-                                change { state.edit { it.tool = Tool.PAN } }
-                            }
-                            ToolDivider()
-                            // Line, arrow, box and oval have moved into the stamp picker. They are shapes you
-                            // drag out, like everything else in there, and having them here cost four
-                            // permanent slots in front of the tools used constantly.
-                            ToolButton(Icons.Default.TextFields, "Text", cfg.tool == Tool.TEXT) {
-                                change { state.edit { it.tool = Tool.TEXT } }
-                            }
-                            // Captures, rulers, stamps and pictures are for homework; music is
-                            // marked in pen and text.
-                            ToolButton(Icons.Default.Interests, "Shapes", shapesOpen) { actions.onToggleShapes() }
-                            if (!com.inkslate.AppFlavor.musicView) {
-                                ToolButton(Icons.Default.CropFree, "Capture", cfg.tool == Tool.REGION) {
-                                    change { state.edit { it.tool = Tool.REGION } }
-                                }
-                                ToolButton(Icons.Default.Straighten, "Ruler", state.rulerVisible) {
-                                    change { state.rulerVisible = !state.rulerVisible; state.persistNow() }
-                                }
-                                // Symbols are in the tray as well, so one button covers everything you put on
-                                // the page rather than draw on it.
-                                ToolButton(Icons.Default.Image, "Picture", false) { actions.onInsertPicture() }
-                                ToolButton(Icons.Default.PhotoCamera, "Photo", false) { actions.onTakePhoto() }
-                            }
-                        }
-                    }
-                }
-                ToolDivider()
-                // These never disappear into the scroller. Paste is one of them while there is
-                // something to paste: at the far end of the scrolling row it could not be found.
-                if (actions.canPaste) {
-                    ToolButton(Icons.Default.ContentPaste, "Paste", false) { actions.onPaste() }
-                }
-                ToolButton(Icons.AutoMirrored.Filled.Undo, "Undo", false, enabled = actions.canUndo) {
-                    actions.onUndo()
-                }
-                ToolButton(Icons.AutoMirrored.Filled.Redo, "Redo", false, enabled = actions.canRedo) {
-                    actions.onRedo()
-                }
-                ToolButton(
-                    if (expanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                    if (expanded) "Less" else "More", false
-                ) { expanded = !expanded }
+            ToolButtons(tools, Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
             }
 
-            // ---- everything else ----
-            AnimatedVisibility(visible = expanded) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                Column(
-                    Modifier.weight(1f)
-                        .background(
-                            MaterialTheme.colorScheme.surfaceContainerLow,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                ) {
-
-                    Label("Brush")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(BrushType.entries) { b ->
-                            BrushOption(
-                                brush = b,
-                                color = cfg.color,
-                                selected = cfg.brush == b,
-                                onClick = {
-                                    change { state.edit { it.selectBrush(b) }; state.activePreset = -1 }
-                                }
-                            )
-                        }
-                    }
-
-                    SliderRow(
-                        label = "Smoothing",
-                        value = cfg.smoothing,
-                        range = 0f..1f,
-                        display = {
-                            when {
-                                it < 0.05f -> "Off"
-                                it < 0.35f -> "Light"
-                                it < 0.7f -> "Medium"
-                                else -> "Heavy"
-                            }
-                        }
-                    ) { v -> change { state.edit { it.smoothing = v } } }
-
-                    SliderRow(
-                        label = "Opacity",
-                        value = cfg.opacity,
-                        range = 0.1f..1f,
-                        display = { "${(it * 100).toInt()}%" }
-                    ) { v -> change { state.edit { it.opacity = v } } }
-
-                    if (cfg.tool == Tool.SELECT) {
-                        // The same drag, doing the same job, in whichever shape suits what is
-                        // being picked up - so it belongs here rather than in a second tool.
-                        Label("Select by")
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            item {
-                                Chip("Box", !state.lassoSelect) {
-                                    change { state.lassoSelect = false; state.persistNow() }
-                                }
-                            }
-                            item {
-                                Chip("Lasso", state.lassoSelect) {
-                                    change { state.lassoSelect = true; state.persistNow() }
-                                }
-                            }
-                        }
-                    }
-
-                    if (cfg.tool.isShape) {
-                        Label("Line style")
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(DashStyle.entries) { d ->
-                                Chip(d.label, cfg.dash == d) { change { state.edit { it.dash = d } } }
-                            }
-                        }
-                    }
-
-                    if (cfg.tool == Tool.RECT || cfg.tool == Tool.ELLIPSE) {
-                        Label("Fill")
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(FillStyle.entries) { f ->
-                                Chip(f.label, cfg.fillStyle == f) {
-                                    change { state.edit { it.fillStyle = f } }
-                                }
-                            }
-                        }
-                        if (cfg.fillStyle != FillStyle.NONE) {
-                            Label("Fill colour")
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(state.customColors + ToolState.PALETTE) { c ->
-                                    ColorDot(Color(c), cfg.fillColor == c) {
-                                        change { state.edit { it.fillColor = c } }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                }
-
-                Column(
-                    Modifier.weight(1f)
-                        .background(
-                            MaterialTheme.colorScheme.surfaceContainerLow,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                ) {
-
-                    if (state.rulerVisible && !com.inkslate.AppFlavor.musicView) {
-                        Label("Ruler")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Chip("Snap to 15\u00B0", false) { actions.onSnapRuler() }
-                            Chip("Rotate 15\u00B0", false) { actions.onRotateRuler(15f) }
-                            Chip("Rotate 90\u00B0", false) { actions.onRotateRuler(90f) }
-                            Chip("Recentre", false) { actions.onResetRuler() }
-                        }
-                    }
-
-                    Label("Input")
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Chip(
-                            if (state.autoSwitchInput) "Auto pen/finger: on" else "Auto pen/finger: off",
-                            state.autoSwitchInput
-                        ) {
-                            change { state.autoSwitchInput = !state.autoSwitchInput; state.persistNow() }
-                        }
-                        Chip(
-                            if (state.pressureEnabled) "Pressure: on" else "Pressure: off",
-                            state.pressureEnabled
-                        ) {
-                            change { state.pressureEnabled = !state.pressureEnabled; state.persistNow() }
-                        }
-                        Chip("Pressure curve...", false) { actions.onEditPressureCurve() }
-                        Chip(
-                            if (state.snapHighlighterToText) "Snap to text: on"
-                            else "Snap to text: off",
-                            state.snapHighlighterToText
-                        ) {
-                            change {
-                                state.snapHighlighterToText = !state.snapHighlighterToText
-                                state.persistNow()
-                            }
-                        }
-                        Chip(if (state.snapShapes) "Snap: on" else "Snap: off", state.snapShapes) {
-                            change { state.snapShapes = !state.snapShapes; state.persistNow() }
-                        }
-                    }
-                }
-                }
-            }
-            }
-
-            if (!stackMixer) Box(Modifier.matchParentSize().padding(top = 4.dp, end = 6.dp, bottom = 4.dp)) {
-                mixerPanel(Modifier.align(Alignment.CenterEnd).width(mixerWidth).fillMaxHeight())
+            if (!stackPanel) Box(Modifier.matchParentSize().padding(top = 4.dp, end = 6.dp, bottom = 4.dp)) {
+                carousel(Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight())
             }
         }
-            if (stackMixer) mixerPanel(Modifier.fillMaxWidth().height(mixerMinimum + 8.dp)
+            if (stackPanel) carousel(Modifier.fillMaxWidth().height(panelMinimum + 8.dp)
                 .padding(horizontal = 6.dp, vertical = 4.dp))
         }
     }
@@ -902,7 +690,6 @@ internal fun PageControlIsland(
     }
 }
 
-/** The layer mixer is visually separate because these are channels, not extra colour swatches. */
 @Composable
 private fun LayerMixerBlock(
     state: ToolState,
@@ -922,24 +709,6 @@ private fun LayerMixerBlock(
         onOpacityFinished = onOpacityFinished, onFilter = onFilter, modifier = modifier
     )
 }
-@Composable
-private fun Label(text: String) {
-    Text(text, style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 10.dp, bottom = 3.dp))
-}
-
-@Composable
-private fun ToolDivider() {
-    Box(
-        Modifier
-            .padding(horizontal = 5.dp)
-            .width(1.dp)
-            .height(30.dp)
-            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-    )
-}
-
 /**
  * Which device the settings on screen belong to. Tapping it switches manually; drawing with the
  * other device switches it automatically.
@@ -996,42 +765,6 @@ private fun InputModeToggle(mode: InputMode, onCycle: (Int) -> Unit) {
             mode.label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-    }
-}
-
-@Composable
-private fun ToolButton(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    val fg = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-        selected -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Column(
-        modifier = Modifier
-            .padding(horizontal = 1.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
-            .width(46.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(icon, label, tint = fg, modifier = Modifier.size(20.dp))
-        // Labels, because an unlabelled glyph in a drawing app is a guessing game.
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-            color = fg,
-            maxLines = 1,
-            textAlign = TextAlign.Center
         )
     }
 }
@@ -1135,46 +868,6 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun SliderRow(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    display: (Float) -> String,
-    onChange: (Float) -> Unit
-) {
-    Column(Modifier.padding(top = 4.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(display(value), style = MaterialTheme.typography.labelSmall)
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            modifier = Modifier.height(28.dp)
-        )
-    }
-}
-
-@Composable
-private fun Stepper(label: String, value: Int, onChange: (Int) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        TextButton(onClick = { onChange((value - 1).coerceAtLeast(1)) }) { Text("−") }
-        Text("$value", style = MaterialTheme.typography.labelLarge)
-        TextButton(onClick = { onChange((value + 1).coerceAtMost(20)) }) { Text("+") }
-    }
-}
-
 /**
  * A brush swatch that actually draws with that brush.
  *
@@ -1183,43 +876,16 @@ private fun Stepper(label: String, value: Int, onChange: (Int) -> Unit) {
  * you nothing about how they differ.
  */
 @Composable
-private fun BrushOption(
-    brush: BrushType,
-    color: Int,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
+private fun BrushSample(brush: BrushType, color: Int, modifier: Modifier) {
     val stroke = remember(brush, color) { sampleStroke(brush, color) }
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceVariant
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-            .width(72.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Canvas(Modifier.fillMaxWidth().height(26.dp)) {
-            drawIntoCanvas { c ->
-                val sx = size.width / SAMPLE_W
-                val sy = size.height / SAMPLE_H
-                val native = c.nativeCanvas
-                val save = native.save()
-                native.scale(sx, sy)
-                StrokeRasteriser.draw(native, stroke)
-                native.restoreToCount(save)
-            }
+    Canvas(modifier) {
+        drawIntoCanvas { c ->
+            val native = c.nativeCanvas
+            val save = native.save()
+            native.scale(size.width / SAMPLE_W, size.height / SAMPLE_H)
+            StrokeRasteriser.draw(native, stroke)
+            native.restoreToCount(save)
         }
-        Text(
-            brush.label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
     }
 }
 
