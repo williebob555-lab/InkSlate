@@ -57,6 +57,8 @@ fun BrushPanel(
     }
 }
 
+private val BRUSH_NAMES = BrushType.entries.map { it.label }
+
 @Composable
 private fun BrushTile(
     brush: BrushType, current: BrushType, modifier: Modifier,
@@ -68,15 +70,13 @@ private fun BrushTile(
             .background(if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
             .clickable { onClick(brush) }.semantics { selected = on }
     ) {
-        // As large as the longest name allows, and the same on every tile.
-        val longest = BrushType.entries.maxOf { it.label.length }
-        val size = (maxWidth.value / (longest * .56f) / LocalDensity.current.fontScale).coerceIn(8.5f, 11.5f)
         Column(Modifier.fillMaxSize().padding(3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             // On paper, as it will be: black ink on a dark theme's own tile cannot be seen. Clipped,
             // because the widest brushes would otherwise paint over their own names.
             sample(brush, Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(Color(0xFFFDFDFB)))
-            Text(brush.label, fontSize = size.sp, lineHeight = (size + 2.5f).sp, maxLines = 1, softWrap = false,
-                color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+            // As large as the longest name allows, and the same on every tile.
+            FitText(brush.label, 11.5f, if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                Modifier.fillMaxWidth(), among = BRUSH_NAMES)
         }
     }
 }
@@ -97,8 +97,7 @@ private fun PanelFader(label: String, description: String, value: Float, range: 
 
 /** Always whole: the words here are short and few, and half of "Medium" is no help. */
 @Composable
-private fun FaderLabel(text: String) = Text(text, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false,
-    color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun FaderLabel(text: String) = FitText(text, 10f, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.fillMaxWidth())
 
 /** One setting as a button: a switch that says On or Off, a choice that says which, or an action. */
 class PanelCell(val label: String, val value: String, val on: Boolean = false, val onClick: () -> Unit)
@@ -142,8 +141,8 @@ fun CellPanel(label: String, cells: List<PanelCell>) = PanelBody {
                 .clickable(onClick = cell.onClick).padding(horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
         ) {
-            Text(cell.label, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
-            Text(cell.value, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, color = ink.copy(alpha = .8f))
+            FitText(cell.label, 11f, ink, Modifier.fillMaxWidth(), among = cells.map { it.label })
+            FitText(cell.value, 10f, ink.copy(alpha = .8f), Modifier.fillMaxWidth())
         }
     }
 }
@@ -151,8 +150,8 @@ fun CellPanel(label: String, cells: List<PanelCell>) = PanelBody {
 // ---- pieces ------------------------------------------------------------------
 
 @Composable
-fun PanelLabel(text: String, modifier: Modifier = Modifier) = Text(text, modifier, fontSize = 10.5.sp, lineHeight = 13.sp,
-    maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun PanelLabel(text: String, modifier: Modifier = Modifier) =
+    FitText(text, 10.5f, MaterialTheme.colorScheme.onSurfaceVariant, modifier, alignment = Alignment.CenterStart)
 
 /** The slot keeps one size whether or not it is chosen, so choosing never moves its neighbors. */
 @Composable

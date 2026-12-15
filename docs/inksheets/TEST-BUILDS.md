@@ -4,6 +4,7 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **Toolbar names are never cut short.** Every label measures itself in the device's own font and shrinks to fit, checked in a font wider than any device uses.
 - **Pages keep up while scrolling (Windows and Fedora).** Previews load during a continuous scroll instead of after it stops, jumping between pages of one size always draws the new page, turning a page no longer measures the whole book, and keeping pages on disk no longer delays showing them.
 - **Pages appear sooner on Android.** Every page in view gets a quick preview before any is sharpened, a page already being drawn is kept instead of started again, and reading or writing the page cache no longer holds up the next page. Annotations stay put while a sharper page replaces its preview.
 - **Annotations cost less to scroll past.** Only marks in the window are worked on, and an unedited page is not sorted and filtered again.

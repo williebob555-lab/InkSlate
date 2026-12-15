@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -21,6 +22,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -142,6 +145,37 @@ private fun TurnButton(label: String, page: Int, pages: Int, modifier: Modifier,
     }
 }
 
+/**
+ * A short label that is always whole: as large as [sp], or as much smaller as its place needs.
+ *
+ * Measured, not worked out from the number of letters. The same words are a tenth wider in one
+ * device's font than another's, and a guess that is right here cuts them short there. Labels that
+ * stand in a row are given each other as [among], so all come out one size.
+ */
+@Composable
+internal fun FitText(
+    text: String, sp: Float, color: Color, modifier: Modifier = Modifier,
+    among: List<String> = listOf(text), alignment: Alignment = Alignment.Center
+) {
+    BoxWithConstraints(modifier, contentAlignment = alignment) {
+        val measurer = rememberTextMeasurer()
+        val style = LocalTextStyle.current.merge(TextStyle(fontSize = sp.sp, lineHeight = (sp * 1.3f).sp))
+        val room = constraints.maxWidth
+        val scale = remember(among, style, room) {
+            if (!constraints.hasBoundedWidth) 1f else {
+                fun widest(at: Float) = among.maxOf {
+                    measurer.measure(it, style.copy(fontSize = (sp * at).sp), softWrap = false, maxLines = 1).size.width
+                }
+                // Letters do not shrink quite in step with their size, so the answer is checked.
+                var s = minOf(1f, room.toFloat() / widest(1f).coerceAtLeast(1))
+                while (s > .4f && widest(s) > room) s -= .02f
+                s
+            }
+        }
+        Text(text, color = color, style = style.copy(fontSize = (sp * scale).sp), maxLines = 1, softWrap = false)
+    }
+}
+
 class ToolItem(
     val icon: ImageVector, val label: String, val selected: Boolean = false,
     val enabled: Boolean = true, val onClick: () -> Unit
@@ -183,6 +217,6 @@ private fun ToolButton(tool: ToolItem, modifier: Modifier) {
     ) {
         Icon(tool.icon, tool.label, Modifier.size(20.dp), tint = ink)
         // Labels, because an unlabelled glyph in a drawing app is a guessing game.
-        Text(tool.label, fontSize = 9.5.sp, lineHeight = 13.sp, color = ink, maxLines = 1, softWrap = false)
+        FitText(tool.label, 9.5f, ink)
     }
 }

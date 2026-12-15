@@ -249,4 +249,35 @@ class ToolCarouselTest {
         onNodeWithContentDescription("Colors").performClick(); waitForIdle()
         at(2)
     }
+
+    /**
+     * Fonts differ from one device to the next, and a label that just fits this one's is cut short
+     * on another. Monospace is wider than any of them, so what is whole in it is whole everywhere.
+     */
+    @Test fun `every label is whole in a much wider font at all twelve sizes`() {
+        val cut = ArrayList<String>()
+        for ((w, h) in sizes) runDesktopComposeUiTest(width = w, height = h) {
+            val state = ToolState()
+            setContent { InkSlateTheme {
+                CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides
+                    androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)) {
+                    ToolBar(state, 0, actions = ToolBarActions())
+                }
+            } }
+            for (panel in listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.INPUT, ToolPanel.VIEW)) {
+                onNodeWithContentDescription(panel.label).performClick(); waitForIdle()
+                for (node in onAllNodes(hasAnyAncestor(hasTestTag("tool-carousel")) or hasText("Capture") or hasText("Marker"), useUnmergedTree = true).fetchSemanticsNodes()) {
+                    val results = ArrayList<androidx.compose.ui.text.TextLayoutResult>()
+                    node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { null }?.action?.invoke(results)
+                    val r = results.firstOrNull() ?: continue
+                    val text = r.layoutInput.text.text
+                    // The line's real extent: didOverflowWidth also reports rounding of less than a pixel.
+                    val wide = r.getLineRight(0) - r.getLineLeft(0)
+                    if (wide > node.size.width + 1f || r.getLineEnd(0, visibleEnd = true) < text.trimEnd().length || r.isLineEllipsized(0)) cut += "$text in $panel at ${w}x$h"
+                }
+                if (w == 1280 && h == 800) shot("wide-font-${panel.name.lowercase()}")
+            }
+        }
+        assertTrue("${cut.size} cut short: $cut", cut.isEmpty())
+    }
 }

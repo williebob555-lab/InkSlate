@@ -101,7 +101,7 @@ private fun MixerAction(icon: ImageVector, label: String, description: String, c
         .clickable(onClick = action).semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(icon, null, Modifier.size(13.dp), tint = color)
-        Text(label, fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1, color = color)
+        FitText(label, 9f, color)
     }
 }
 
