@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -177,11 +178,19 @@ private fun PanelTabs(
     val widths = toolTabWidths(names, room, config.tabWidthDp)
     val tall = config.tabHeightDp * density.fontScale.coerceAtLeast(1f)
     DisposableEffect(Unit) { onDispose { ToolTabs.bounds = Rect.Zero } }
-    Row(Modifier.padding(start = TABS_INSET_DP.dp)
+    var corner by remember { mutableStateOf(Offset.Zero) }
+    Row(Modifier.onGloballyPositioned { corner = it.positionInWindow() }.padding(start = TABS_INSET_DP.dp)
         // Above its own place and taking none: the toolbar is no taller for it.
         .layout { measurable, limits ->
             val row = measurable.measure(limits.copy(minHeight = 0))
-            layout(row.width, 0) { row.place(0, OUTLINE_DP.dp.roundToPx() - row.height) }
+            layout(row.width, 0) {
+                // On the left, unless the page island has no room beside them there. It goes above
+                // them then, and they go to the right under it, so the two make one corner.
+                val inset = TABS_INSET_DP.dp.toPx()
+                val left = Rect(corner.x + inset, corner.y - row.height, corner.x + inset + row.width, corner.y)
+                val x = if (besideTabs(left, ToolTabs.island, BESIDE_DP.dp.toPx()) == false) room.dp.roundToPx() - row.width else 0
+                row.place(x.coerceAtLeast(0), OUTLINE_DP.dp.roundToPx() - row.height)
+            }
         }
         .onGloballyPositioned { ToolTabs.bounds = it.boundsInWindow() }
         .testTag("tool-tabs"), verticalAlignment = Alignment.Bottom) {
@@ -229,8 +238,37 @@ private fun PanelTab(panel: ToolPanel, tint: Color, selected: Boolean, badge: La
 object ToolTabs {
     var bounds by mutableStateOf(Rect.Zero)
         internal set
+    /** Where the page island would be with no tabs, or empty when there is none. */
+    internal var island by mutableStateOf(Rect.Zero)
     /** How much [aboveToolTabs] has taken off the bottom of its layer, in pixels. */
     internal var lifted by mutableStateOf(0f)
+}
+
+private const val BESIDE_DP = 8f
+
+/** Whether [island] fits beside [tabs] with [gap] between; null when it is nowhere near their height. */
+internal fun besideTabs(tabs: Rect, island: Rect, gap: Float): Boolean? = when {
+    tabs.isEmpty || island.isEmpty || island.bottom <= tabs.top || island.top >= tabs.bottom -> null
+    else -> island.left >= tabs.right + gap || island.right <= tabs.left - gap
+}
+
+/**
+ * The page island, which shares the tabs' edge of the document: level with them where it fits beside
+ * them, otherwise above them, with the tabs moved over to stand under it.
+ */
+@Composable
+fun Modifier.withToolTabs(): Modifier {
+    DisposableEffect(Unit) { onDispose { ToolTabs.island = Rect.Zero } }
+    return onGloballyPositioned { ToolTabs.island = it.boundsInWindow() }.offset {
+        val tabs = ToolTabs.bounds
+        val own = ToolTabs.island
+        IntOffset(0, when (besideTabs(tabs, own, BESIDE_DP.dp.toPx())) {
+            null -> 0
+            // Middle to middle, but never down over the toolbar.
+            true -> minOf(tabs.center.y - own.center.y, tabs.bottom - OUTLINE_DP.dp.toPx() - own.bottom).toInt()
+            false -> (tabs.top - own.bottom).toInt() - 4.dp.roundToPx()
+        })
+    }
 }
 
 /** Lifts a small floating control above the tabs, only where it would otherwise be under them. */

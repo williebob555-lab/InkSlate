@@ -332,4 +332,39 @@ class ToolCarouselTest {
         val layer = onNodeWithTag("layer").fetchSemanticsNode().boundsInRoot
         assertTrue("$layer $tabs", layer.height > 20f && layer.width > 200f && layer.right <= tabs.left + 1f)
     }
+
+    /** The tablet's page island, which desktop has in its toolbar instead. */
+    @Test fun `the page island is level with the tabs or the tabs stand under it at the right`() {
+        var level = 0; var above = 0
+        for ((w, h) in sizes) for (wide in listOf(120, 178)) runDesktopComposeUiTest(width = w, height = h) {
+            var island by mutableStateOf(true)
+            setContent { InkSlateTheme { Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (island) Box(Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp).withToolTabs()
+                        .size(wide.dp, 34.dp).background(MaterialTheme.colorScheme.primary).testTag("island"))
+                }
+                ToolBar(ToolState(), 0, actions = ToolBarActions())
+            } } }
+            waitForIdle()
+            fun at(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            val pill = at("island"); val tabs = at("tool-tabs"); val carousel = at("tool-carousel")
+            assertTrue("apart in $w x $h: $pill $tabs", pill.right <= tabs.left - 7f || pill.left >= tabs.right + 7f || pill.bottom <= tabs.top)
+            if (pill.bottom <= tabs.top) {
+                above++
+                assertEquals("tabs at the right in $w x $h", carousel.right - 10f, tabs.right, 3f)
+            } else {
+                level++
+                assertEquals("tabs at the left in $w x $h", carousel.left + 10f, tabs.left, 1.5f)
+                assertEquals("level in $w x $h", tabs.center.y, pill.center.y, 3.5f)
+                assertTrue("not over the toolbar", pill.bottom <= carousel.top + .5f)
+            }
+            onNodeWithContentDescription("Clipboard").performMouseInput { click() }; waitForIdle()
+            onNodeWithTag("tool-panel-clipboard").assertIsDisplayed()
+            if (w == 1280 && h == 800 || w == 800 || w == 600) shot("island-$w-$wide")
+            island = false; waitForIdle()
+            assertEquals("back to the left without one in $w x $h", carousel.left + 10f, at("tool-tabs").left, 1.5f)
+        }
+        assertTrue("both happen: $level level, $above above", level > 0 && above > 0)
+        println("island level $level, above $above")
+    }
 }

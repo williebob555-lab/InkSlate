@@ -4,7 +4,7 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
-- **Tabs on top.** The Brush, Colors, Layers, Input and View tabs stand on the top edge of their panel, over the page, as rounded tabs with their names in full. The open tab and the outline round the panel are one shape. The page number and messages move up where a tab would cover them.
+- **Tabs on top.** The Brush, Colors, Layers, Input and View tabs stand on the top edge of their panel, over the page, as rounded tabs with their names in full. The open tab and the outline round the panel are one shape. The page island sits level with them where there is room; where there is not, it goes above and the tabs move to the right under it.
 - **Clipboard is a tab.** It holds the last twelve things copied or cut, shown as they look. Tap one to paste it, or drag it out to where it should go, on either half of a split view. Drag a selection onto the open Clipboard tab to cut it. More are an arrow away, and one Undo reverses each. It is shared between documents and lasts until the app closes. The Clipboard button beside Paste is gone.
 - **Fullscreen stays on between tabs.** Switching tabs, or opening another document, no longer leaves fullscreen. Going Home still shows the bars, and returning to a document goes fullscreen again. In InkSheets a clean page stays clean from song to song.
 - **Selection bar is shorter when it can be.** A selection with nothing to adjust no longer leaves an empty row.

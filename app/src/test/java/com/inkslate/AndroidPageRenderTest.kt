@@ -65,9 +65,11 @@ class AndroidPageRenderTest {
             val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             image.eraseColor(Color.WHITE)
             image.setPixel(7, size - 1, Color.BLUE)
+            val deadline = System.nanoTime() + 15_000_000_000L
+            // A page can be read back a moment before the writer is free for the next one.
+            while (PageCache.busy && System.nanoTime() < deadline) Thread.sleep(5)
             PageCache.put(key, image)
             image.recycle()
-            val deadline = System.nanoTime() + 5_000_000_000L
             var cached = PageCache.get(key)
             while (cached == null && System.nanoTime() < deadline) {
                 Thread.sleep(10)

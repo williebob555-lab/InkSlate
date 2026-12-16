@@ -32,6 +32,8 @@ object PageCache {
     @Volatile private var dir: File? = null
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "page-cache").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     private val queued = java.util.concurrent.atomic.AtomicBoolean()
+    /** Still writing a page down, so one handed over now would be skipped. */
+    internal val busy get() = queued.get()
     // A bitmap may be recycled as soon as the surface replaces it. Give the writer
     // its own snapshot, but reuse one scratch allocation between reads and writes.
     private val spare = java.util.concurrent.atomic.AtomicReference<java.lang.ref.SoftReference<ByteArray>>()
@@ -78,7 +80,9 @@ object PageCache {
                 }
             }
         }.onSuccess { runCatching { f.setLastModified(System.currentTimeMillis()) } }
-            .onFailure { f.delete() }
+            // Unreadable contents are no use to anyone. A file that only would not open, held by
+            // something else for a moment, is still good the next time it is asked for.
+            .onFailure { if (it !is java.io.FileNotFoundException) f.delete() }
             .getOrNull()
     }
 

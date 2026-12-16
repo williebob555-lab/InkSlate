@@ -114,6 +114,7 @@ import com.inkslate.ink.StrokeRasteriser
 import androidx.compose.ui.graphics.nativeCanvas
 import com.inkslate.editor.ClipboardTray
 import com.inkslate.editor.clearOfToolTabs
+import com.inkslate.editor.withToolTabs
 import com.inkslate.editor.InkClip
 import com.inkslate.pdf.OutlineEntry
 import com.inkslate.pdf.PageDim
@@ -2824,7 +2825,7 @@ fun EditorScreen(
                             bookmarkPrompt = page
                         }
                     },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp).clearOfToolTabs()
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp).withToolTabs()
                 )
             }
 
