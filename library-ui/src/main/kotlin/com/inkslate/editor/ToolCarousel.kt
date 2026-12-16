@@ -15,18 +15,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -37,7 +41,7 @@ import com.inkslate.core.DesignConfig
 enum class ToolPanel(val label: String) {
     BRUSH("Brush"), COLORS("Colors"), LAYERS("Layers"), INPUT("Input"),
     /** Desktop only: what the tablet keeps in Settings. */
-    VIEW("View");
+    VIEW("View"), CLIPBOARD("Clipboard");
 
     companion object {
         fun named(name: String?): ToolPanel = entries.firstOrNull { it.name == name } ?: BRUSH
@@ -104,8 +108,11 @@ fun layerBadge(visibleMask: Int, recordingMask: Int, opacities: List<Float>): La
 }
 
 /**
- * Notebook pages with divider tabs down the right edge, which cost a little width and no height.
- * Only a tab changes the page. Sideways drags belong to whatever is on it.
+ * Notebook pages whose tabs stand on the panel's top edge, out over the document, so they take no
+ * room in the toolbar and the page shows on either side of them. The open one and the outline round
+ * the panel are one shape in its color. Only a tab changes the page.
+ *
+ * Whoever lays this out puts its top on the toolbar's own top edge, and outside anything that clips.
  *
  * [selected] is only ever changed by the person, never by picking a tool, so the panel someone
  * left open is the one they come back to.
@@ -123,69 +130,148 @@ fun ToolCarousel(
     val current = panels.indexOf(selected).coerceAtLeast(0)
     // Keeps what a page was showing, such as which palettes, while another is in front.
     val kept = rememberSaveableStateHolder()
-    // A divider page and its tabs: the open page takes the color of the tab that belongs to it.
-    val tints = panels.map { Color(DesignConfig.argb(config.tabColors[it.ordinal])) }
-    Row(modifier.testTag("tool-carousel")) {
+    val tints = panels.map { Color(DesignConfig.argb(config.tabColor(it.ordinal))) }
+    val panel = panels[current]
+    BoxWithConstraints(modifier.testTag("tool-carousel")) {
+        val room = maxWidth.value - 2 * TABS_INSET_DP
         Surface(
-            Modifier.weight(1f).fillMaxHeight().zIndex(20f), color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp, topEnd = 4.dp, bottomEnd = 4.dp),
-            border = androidx.compose.foundation.BorderStroke(1.5.dp, tints[current])
+            Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(12.dp),
+            border = androidx.compose.foundation.BorderStroke(OUTLINE_DP.dp, tints[current])
         ) {
-            val panel = panels[current]
-            Box(Modifier.fillMaxSize().padding(1.5.dp).testTag("tool-panel-${panel.name.lowercase()}")) {
+            Box(Modifier.fillMaxSize().padding(OUTLINE_DP.dp).testTag("tool-panel-${panel.name.lowercase()}")) {
                 kept.SaveableStateProvider(panel.name) { content(panel) }
             }
         }
-        Column(Modifier.width(config.tabWidthDp.dp).fillMaxHeight()) {
-            panels.forEachIndexed { index, panel ->
-                DividerTab(panel, tints[index], index == current, if (panel == ToolPanel.LAYERS) layers else null,
-                    Modifier.weight(1f).fillMaxWidth().zIndex(if (index == current) 10f else (panels.size - index).toFloat())) { onSelect(panel) }
-            }
+        PanelTabs(panels, current, tints, layers, config, room, onSelect)
+    }
+}
+
+private const val OUTLINE_DP = 2f
+/** Clear of the panel's rounded corner. */
+private const val TABS_INSET_DP = 10f
+private val TAB_TEXT = TextStyle(color = Color(0xFF1B1F24), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+
+/**
+ * How wide each tab is: its name and an even margin, the margin giving way before any name does.
+ * Only past that do they all shrink together, and their names with them.
+ */
+fun toolTabWidths(names: List<Float>, room: Float, least: Float = 0f): List<Float> {
+    val margin = ((room - names.sum()) / names.size / 2f).coerceIn(4f, 11f)
+    val wide = names.map { maxOf(it + 2 * margin, least) }
+    val over = wide.sum() / room
+    return if (over > 1f) wide.map { it / over } else wide
+}
+
+@Composable
+private fun PanelTabs(
+    panels: List<ToolPanel>, current: Int, tints: List<Color>, layers: LayerBadge?,
+    config: DesignConfig.Carousel, room: Float, onSelect: (ToolPanel) -> Unit
+) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // Measured at the open tab's weight, so opening one moves none of them.
+    val names = remember(panels, measurer, density, layers != null) {
+        panels.map { with(density) { measurer.measure(it.label, TAB_TEXT.copy(fontWeight = FontWeight.Bold), maxLines = 1).size.width.toDp().value } +
+            if (it == ToolPanel.LAYERS && layers != null) 12f else 0f }
+    }
+    val widths = toolTabWidths(names, room, config.tabWidthDp)
+    val tall = config.tabHeightDp * density.fontScale.coerceAtLeast(1f)
+    DisposableEffect(Unit) { onDispose { ToolTabs.bounds = Rect.Zero } }
+    Row(Modifier.padding(start = TABS_INSET_DP.dp)
+        // Above its own place and taking none: the toolbar is no taller for it.
+        .layout { measurable, limits ->
+            val row = measurable.measure(limits.copy(minHeight = 0))
+            layout(row.width, 0) { row.place(0, OUTLINE_DP.dp.roundToPx() - row.height) }
+        }
+        .onGloballyPositioned { ToolTabs.bounds = it.boundsInWindow() }
+        .testTag("tool-tabs"), verticalAlignment = Alignment.Bottom) {
+        panels.forEachIndexed { index, panel ->
+            PanelTab(panel, tints[index], index == current, if (panel == ToolPanel.LAYERS) layers else null,
+                Modifier.size(widths[index].dp, tall.dp).zIndex(if (index == current) 1f else 0f)) { onSelect(panel) }
         }
     }
 }
 
-/**
- * One tab on the page's edge, its name running down it.
- *
- * Tabs reach a little over their neighbors like a stack of dividers, the open one in front and
- * further out. Only the drawing overlaps; each is touched over its own height.
- */
 @Composable
-private fun DividerTab(panel: ToolPanel, tint: Color, selected: Boolean, badge: LayerBadge?, modifier: Modifier, onClick: () -> Unit) {
+private fun PanelTab(panel: ToolPanel, tint: Color, selected: Boolean, badge: LayerBadge?, modifier: Modifier, onClick: () -> Unit) {
     val measurer = rememberTextMeasurer()
-    val edge = MaterialTheme.colorScheme.surface
-    val fill = if (selected) tint else lerp(tint, edge, .30f)
-    val rim = lerp(tint, Color.Black, .35f).copy(alpha = if (selected) .9f else .55f)
-    Box(modifier.clickable(onClick = onClick)
+    val rim = lerp(tint, Color.Black, .4f)
+    Box(modifier.padding(horizontal = 1.dp).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).clickable(onClick = onClick)
         .semantics {
             role = Role.Tab; this.selected = selected
             contentDescription = panel.label + (badge?.let { ". " + it.description } ?: "")
         }
         .drawBehind {
-            val over = 2.dp.toPx()
-            val out = size.width - if (selected) 0f else 4.dp.toPx()
-            val corner = CornerRadius(5.dp.toPx())
-            fun tab(inset: Float) = Path().apply {
-                addRoundRect(RoundRect(-2.dp.toPx(), -over + inset, out - inset, size.height + over - inset,
-                    topRightCornerRadius = corner, bottomRightCornerRadius = corner))
+            // The open one is full height and runs down into the panel's outline; the others stand
+            // a little lower, on top of it.
+            val top = if (selected) 0f else 4.dp.toPx()
+            val foot = size.height - if (selected) 0f else OUTLINE_DP.dp.toPx()
+            val corner = CornerRadius(8.dp.toPx())
+            fun shape(inset: Float) = Path().apply {
+                addRoundRect(RoundRect(inset, top + inset, size.width - inset, foot,
+                    topLeftCornerRadius = corner, topRightCornerRadius = corner))
             }
-            drawPath(tab(0f), rim)
-            drawPath(tab(1.dp.toPx()), fill)
-            // The paper label slid into the tab, and the name on it, as large as the tab allows.
-            val style = TextStyle(color = Color(0xFF1B1F24), fontSize = 11.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-            fun measured(at: TextStyle) = measurer.measure(panel.label, at, softWrap = false, maxLines = 1)
-            val natural = measured(style)
-            val scale = minOf(1f, (size.height - 3.dp.toPx()) / natural.size.width)
-            val text = if (scale < 1f) measured(style.copy(fontSize = style.fontSize * scale)) else natural
-            val paper = minOf(text.size.height + 1.dp.toPx(), out - 4.dp.toPx())
-            val middle = Offset(out / 2f, size.height / 2f)
-            drawRoundRect(Color.White.copy(alpha = if (selected) .75f else .5f), Offset(middle.x - paper / 2f, 1.dp.toPx()),
-                Size(paper, size.height - 2.dp.toPx()), CornerRadius(3.dp.toPx()))
-            rotate(90f, middle) { drawText(text, topLeft = middle - Offset(text.size.width / 2f, text.size.height / 2f)) }
+            if (!selected) drawPath(shape(0f), rim)
+            drawPath(shape(if (selected) 0f else 1.dp.toPx()), if (selected) tint else lerp(tint, Color.White, .25f))
+            val style = if (selected) TAB_TEXT.copy(fontWeight = FontWeight.Bold) else TAB_TEXT
+            val space = size.width - 6.dp.toPx() - if (badge != null) 12.dp.toPx() else 0f
+            val natural = measurer.measure(panel.label, style, softWrap = false, maxLines = 1)
+            val text = if (natural.size.width <= space) natural
+                else measurer.measure(panel.label, style.copy(fontSize = style.fontSize * (space / natural.size.width)), softWrap = false, maxLines = 1)
+            drawText(text, topLeft = Offset((size.width - text.size.width - if (badge != null) 12.dp.toPx() else 0f) / 2f,
+                (top + foot - text.size.height) / 2f))
         }) {
-        if (badge != null) Box(Modifier.align(Alignment.TopEnd)) { LayerMark(badge) }
+        if (badge != null) Box(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) { LayerMark(badge) }
+    }
+}
+
+/** Where the tabs stand over the document just now, for whatever else floats there to keep clear of. */
+object ToolTabs {
+    var bounds by mutableStateOf(Rect.Zero)
+        internal set
+    /** How much [aboveToolTabs] has taken off the bottom of its layer, in pixels. */
+    internal var lifted by mutableStateOf(0f)
+}
+
+/** Lifts a small floating control above the tabs, only where it would otherwise be under them. */
+@Composable
+fun Modifier.clearOfToolTabs(): Modifier {
+    var own by remember { mutableStateOf(Rect.Zero) }
+    return onGloballyPositioned { own = it.boundsInWindow() }.offset {
+        val tabs = ToolTabs.bounds
+        IntOffset(0, if (!tabs.isEmpty && tabs.overlaps(own)) (tabs.top - own.bottom).toInt() - 4.dp.roundToPx() else 0)
+    }
+}
+
+/**
+ * Ends a layer of floating controls where the tabs begin, if they stand over it. Where that would
+ * leave it next to no height, a phone on its side, the layer keeps to the left of them instead.
+ */
+@Composable
+fun Modifier.aboveToolTabs(): Modifier {
+    var own by remember { mutableStateOf(Rect.Zero) }
+    val tabs = ToolTabs.bounds
+    val density = LocalDensity.current
+    val under = !tabs.isEmpty && tabs.overlaps(own)
+    val aside = under && tabs.top - own.top < with(density) { LEAST_LAYER_DP.dp.toPx() }
+    val lost = (if (under && !aside) own.bottom - tabs.top else 0f).coerceAtLeast(0f)
+    SideEffect { ToolTabs.lifted = lost }
+    return onGloballyPositioned { own = it.boundsInWindow() }.padding(
+        bottom = with(density) { lost.toDp() },
+        end = with(density) { (if (aside) own.right - tabs.left else 0f).coerceAtLeast(0f).toDp() })
+}
+
+private const val LEAST_LAYER_DP = 160f
+
+/** For something in an [aboveToolTabs] layer: down to the toolbar after all, where no tab is in its way. */
+@Composable
+fun Modifier.pastToolTabs(): Modifier {
+    var own by remember { mutableStateOf(Rect.Zero) }
+    val clear = !own.isEmpty && (own.right <= ToolTabs.bounds.left || own.left >= ToolTabs.bounds.right)
+    val more = if (clear) ToolTabs.lifted.toInt() else 0
+    return onGloballyPositioned { own = it.boundsInWindow() }.layout { measurable, limits ->
+        val placed = measurable.measure(limits.copy(minHeight = limits.minHeight + more, maxHeight = limits.maxHeight + more))
+        layout(placed.width, placed.height - more) { placed.place(0, 0) }
     }
 }
 

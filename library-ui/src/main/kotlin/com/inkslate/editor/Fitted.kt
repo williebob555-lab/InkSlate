@@ -178,7 +178,7 @@ internal fun FitText(
 
 class ToolItem(
     val icon: ImageVector, val label: String, val selected: Boolean = false,
-    val enabled: Boolean = true, val keepWithPrevious: Boolean = false, val onClick: () -> Unit
+    val enabled: Boolean = true, val onClick: () -> Unit
 )
 
 private const val TOOL_DP = 46f
@@ -192,12 +192,7 @@ fun ToolButtons(tools: List<ToolItem>, modifier: Modifier = Modifier) {
         val rows = (tools.size + most - 1) / most
         val perRow = (tools.size + rows - 1) / rows
         Column {
-            var start = 0
-            while (start < tools.size) {
-                var end = minOf(start + perRow, tools.size)
-                if (end - start > 1 && tools.getOrNull(end)?.keepWithPrevious == true) end--
-                val line = tools.subList(start, end)
-                start = end
+            tools.chunked(perRow).forEach { line ->
                 Row(Modifier.fillMaxWidth()) {
                     line.forEach { ToolButton(it, Modifier.weight(1f)) }
                     repeat(perRow - line.size) { Spacer(Modifier.weight(1f)) }

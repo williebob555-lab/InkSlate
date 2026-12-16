@@ -39,7 +39,7 @@ class ToolBarRenderTest {
      */
     private fun shoot(name: String) {
         val seen = HashSet<Int>()
-        for (panel in listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.LAYERS, ToolPanel.INPUT)) {
+        for (panel in listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.LAYERS, ToolPanel.INPUT, ToolPanel.CLIPBOARD)) {
             val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
             val activity = controller.get()
             val state = ToolState(activity).also { it.toolPanel = panel }

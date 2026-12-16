@@ -113,6 +113,7 @@ import com.inkslate.ink.Stroke
 import com.inkslate.ink.StrokeRasteriser
 import androidx.compose.ui.graphics.nativeCanvas
 import com.inkslate.editor.ClipboardTray
+import com.inkslate.editor.clearOfToolTabs
 import com.inkslate.editor.InkClip
 import com.inkslate.pdf.OutlineEntry
 import com.inkslate.pdf.PageDim
@@ -2127,6 +2128,7 @@ fun EditorScreen(
             LaunchedEffect(toolNow) { if (toolNow != Tool.TEXT) finishTextBox() }
             // The text bar rides on top of the keyboard; the pen tools have no business there.
             Column((if (typing) Modifier.imePadding() else Modifier).navigationBarsPadding()) {
+                val above: @Composable () -> Unit = {
                 if (selectionCount == 0 && !trayOpen && armedSettings == null) (armedItem as? DrawingView.Placement.StampItem)?.let { stamp ->
                     com.inkslate.editor.ContextActionBar(
                         properties = com.inkslate.core.SelectionProperties(stamp.kind.label, 1,
@@ -2198,9 +2200,12 @@ fun EditorScreen(
                         onClose = ::closeTray
                     )
                 }
+                }
                 // On a narrow screen the panel needs the room more than the pen does; it is
                 // one tap to close, and the tray above it still switches shape.
                 val panelOpen = armedSettings != null || placedSettings != null
+                val toolsShown = !typing && (!panelOpen || LocalConfiguration.current.screenWidthDp >= 840)
+                if (!toolsShown) above()
                 if (typing) {
                     com.inkslate.editor.TextBar(
                         box = textBox,
@@ -2219,13 +2224,14 @@ fun EditorScreen(
                         onDone = ::leaveText,
                         onPickColour = { pickingTextColour = it }
                     )
-                } else if (!panelOpen || LocalConfiguration.current.screenWidthDp >= 840) {
+                } else if (toolsShown) {
                 // Asked for afresh after every change: undo alters it without selecting anything.
                 val chosenText = remember(selectedText, selectionCount, undoTick) { drawingView.value?.selectedText() }
                 ToolBar(
                     state = tools,
                     clipboard = clipboard,
                     onPasteClip = { pasteClip(drawingView.value, it) },
+                    above = above,
                     selectionCount = selectionCount,
                     canCrop = canCrop,
                     cropping = cropping,
@@ -2818,7 +2824,7 @@ fun EditorScreen(
                             bookmarkPrompt = page
                         }
                     },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp)
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp).clearOfToolTabs()
                 )
             }
 
@@ -2945,7 +2951,7 @@ fun EditorScreen(
 
             // Messages about this document, over the view its bars are showing.
             if (slot.index == host.activeViewIndex) {
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).clearOfToolTabs())
             }
         }
         }

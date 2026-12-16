@@ -19,7 +19,7 @@ import org.junit.Test
 import javax.imageio.ImageIO
 
 @OptIn(ExperimentalTestApi::class)
-class ClipboardStripTest {
+class ClipboardPanelTest {
     @get:org.junit.Rule val temp = org.junit.rules.TemporaryFolder()
     private val box = Stroke("box", Stroke.Kind.RECT, 0xff215dda.toInt(), 6f,
         listOf(InkPoint(100f, 100f, 6f), InkPoint(300f, 200f, 6f)))
@@ -51,7 +51,7 @@ class ClipboardStripTest {
             onAllNodes(hasText("Clipboard sample", substring = true), useUnmergedTree = true).onFirst().performClick()
             repeat(60) { if (shortcuts.save == null) settle() }
             settle()
-            onNodeWithContentDescription("Clipboard", useUnmergedTree = true).performClick()
+            onNodeWithContentDescription("Clipboard").performMouseInput { click() }
             settle()
             fun tap(index: Int) {
                 onNodeWithContentDescription("Clipboard item $index").performMouseInput { click() }
@@ -59,7 +59,9 @@ class ClipboardStripTest {
             }
             tap(1)
             onNodeWithTag("text-options").assertExists()
+            ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", java.io.File("build/clipboard-app.png"))
             tap(2)
+            ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", java.io.File("build/clipboard-app-2.png"))
             onNodeWithTag("text-options").assertDoesNotExist()
             onNodeWithTag("context-bar").assertExists()
             tap(1)
@@ -103,7 +105,7 @@ class ClipboardStripTest {
                 }
             }
         }
-        onNodeWithContentDescription("Clipboard", useUnmergedTree = true).performClick()
+        onNodeWithContentDescription("Clipboard").performMouseInput { click() }
         waitForIdle()
         val item = onNodeWithContentDescription("Clipboard item 2")
         item.performMouseInput { click() }
@@ -132,15 +134,22 @@ class ClipboardStripTest {
         for ((w, h) in listOf(360 to 640, 640 to 360, 800 to 1280, 1280 to 800)) runDesktopComposeUiTest(width = w, height = h) {
             ClipboardHistory.clear()
             repeat(12) { ClipboardHistory.put(listOf(box.copy(color = 0xff000000.toInt() or it * 4000))) }
-            val tray = ClipboardTray { drawStroke(it) }.apply { open = true }
+            val tray = ClipboardTray { drawStroke(it) }
+            val state = ToolState().apply { toolPanel = ToolPanel.CLIPBOARD }
             var pasted = 0
-            setContent { InkSlateTheme { ToolBar(ToolState(), 0, clipboard = tray, onPasteClip = { pasted++ }, actions = ToolBarActions(canPaste = true)) } }
+            setContent { InkSlateTheme { Column(Modifier.fillMaxSize()) {
+                Spacer(Modifier.weight(1f))
+                ToolBar(state, 0, clipboard = tray, onPasteClip = { pasted++ }, actions = ToolBarActions(canPaste = true))
+            } } }
             waitForIdle()
+            assertTrue(tray.open)
             onAllNodes(hasScrollAction(), useUnmergedTree = true).assertCountEquals(0)
+            val panel = onNodeWithTag("clipboard").fetchSemanticsNode().boundsInRoot
             val seen = HashSet<String>()
             repeat(8) {
                 onAllNodes(hasContentDescription("Clipboard item", substring = true)).fetchSemanticsNodes().forEach { n ->
-                    assertTrue("whole at ${w}x$h", n.boundsInRoot.left >= 0 && n.boundsInRoot.right <= w)
+                    val at = n.boundsInRoot
+                    assertTrue("whole at ${w}x$h: $at in $panel", at.left >= panel.left && at.right <= panel.right && at.top >= panel.top && at.bottom <= panel.bottom)
                     seen += n.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].first()
                 }
                 val turn = onAllNodes(hasContentDescription("More clipboard items", substring = true))
@@ -148,10 +157,14 @@ class ClipboardStripTest {
                 waitForIdle()
             }
             assertEquals("all twelve at ${w}x$h", 12, seen.size)
-            onNodeWithContentDescription("Close clipboard").assertIsDisplayed()
+            ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", java.io.File("build/clipboard-$w-$h.png"))
             runOnIdle { ClipboardHistory.put(listOf(box.copy(color = 1))) }
             onNodeWithContentDescription("Clipboard item 1").assertIsDisplayed().performClick()
             assertEquals("something new shows at once", 1, pasted)
+            onNodeWithContentDescription("Brush").performClick()
+            waitForIdle()
+            assertFalse("put away, nothing can be dropped on it", tray.open)
+            assertFalse(tray.contains(panel.center))
         }
     }
 }

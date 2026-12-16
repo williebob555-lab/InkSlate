@@ -58,7 +58,10 @@ fun ContextActionBar(
             val hasProperties = properties.canColor || properties.canWidth || actions.edit != null ||
                 actions.crop != null || actions.transferLayer != null || actions.savePicture != null
             // Below this budget, properties get a separate lane; fixed actions never compete with them.
-            val compact = maxWidth < 1200.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            // Few of them need little: one line beside the carousel rather than two.
+            val lane = listOf(properties.canColor, properties.canWidth, actions.edit != null, actions.crop != null,
+                actions.transferLayer != null, actions.savePicture != null).count { it }
+            val compact = maxWidth < minOf(1200, 480 + 150 * lane).dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             // Narrower still, the actions get a line of their own rather than squeezing out the name.
             val narrow = maxWidth < 500.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {

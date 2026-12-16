@@ -44,9 +44,16 @@ data class DesignConfig(
         val tabWidthDp: Float = 24f,
         val contentHeightDp: Float = 98f,
         val swatchSizeDp: Float = 26f,
-        /** Divider tabs, in order: Brush, Colors, Layers, Input, View. */
-        val tabColors: List<String> = listOf("#F7C325", "#F4714A", "#B57BEA", "#5AA9F2", "#63C56B")
-    )
+        /** How far the tabs stand over the document. [tabWidthDp] is the least width of one. */
+        val tabHeightDp: Float = 32f,
+        /**
+         * The tabs, in order: Brush, Colors, Layers, Input, View, Clipboard. A published design
+         * may leave the last out, as those from before there was a Clipboard do: see [tabColor].
+         */
+        val tabColors: List<String> = listOf("#F7C325", "#F4714A", "#B57BEA", "#5AA9F2", "#63C56B", "#F29AC0")
+    ) {
+        fun tabColor(index: Int): String = tabColors.getOrNull(index) ?: Carousel().tabColors[index]
+    }
     @Serializable data class NamedPalette(val name: String, val colors: List<String>)
     /** Curated sets offered in the Colors panel. The always-visible colors are not among these. */
     @Serializable data class Colors(val palettes: List<NamedPalette> = CURATED_PALETTES)
@@ -107,8 +114,8 @@ data class DesignConfig(
         with(carousel) {
             range(widthFraction, .2f, .5f)
             range(minimumWidthDp, 240f, 400f); range(maximumWidthDp, minimumWidthDp, 800f)
-            range(tabWidthDp, 18f, 40f); range(contentHeightDp, 60f, 180f); range(swatchSizeDp, 20f, 40f)
-            require(tabColors.size == 5) { "Expected five tab colors." }; tabColors.forEach(::argb)
+            range(tabWidthDp, 18f, 40f); range(tabHeightDp, 24f, 48f); range(contentHeightDp, 60f, 180f); range(swatchSizeDp, 20f, 40f)
+            require(tabColors.size in 5..6) { "Expected five or six tab colors." }; tabColors.forEach(::argb)
         }
         with(colors) {
             require(palettes.size in 1..24) { "Expected 1 to 24 palettes." }

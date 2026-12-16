@@ -118,7 +118,7 @@ import com.inkslate.core.AnnotationLayers
 import com.inkslate.editor.*
 import com.inkslate.data.LocalDesignConfig
 
-private val PANELS = listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.LAYERS, ToolPanel.INPUT)
+private val PANELS = listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.LAYERS, ToolPanel.INPUT, ToolPanel.CLIPBOARD)
 
 /** Everything the toolbar needs to drive, gathered so the signature stays readable. */
 class ToolBarActions(
@@ -201,6 +201,8 @@ fun ToolBar(
     textOptions: (@Composable () -> Unit)? = null,
     clipboard: com.inkslate.editor.ClipboardTray = remember { com.inkslate.editor.ClipboardTray {} },
     onPasteClip: (com.inkslate.editor.InkClip) -> Unit = {},
+    /** The rows that go over the tools: page bar, shapes tray. Beside the carousel, never above it. */
+    above: @Composable () -> Unit = {},
     actions: ToolBarActions
 ) {
     // A snapshot keyed on the revision counter. Reading the counter as a bare statement was not
@@ -251,6 +253,7 @@ fun ToolBar(
                     onNewCustom = actions.onPickCustomColour,
                     config = design
                 )
+                ToolPanel.CLIPBOARD -> com.inkslate.editor.ClipboardPanel(clipboard, onPasteClip)
                 ToolPanel.LAYERS -> LayerMixerBlock(
                     state = state, filterMask = actions.layerFiltersMask,
                     onVisibility = { layer -> change { state.toggleLayerVisibility(layer) } },
@@ -357,16 +360,25 @@ fun ToolBar(
         }
         // Always there and dimmed when empty, so copying something never shifts the other buttons.
         add(ToolItem(Icons.Default.ContentPaste, "Paste", enabled = actions.canPaste) { actions.onPaste() })
-        add(ToolItem(Icons.Default.ContentCopy, "Clipboard", clipboard.open, keepWithPrevious = true) {
-            clipboard.open = !clipboard.open
-        })
         add(ToolItem(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = actions.canUndo) { actions.onUndo() })
         add(ToolItem(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = actions.canRedo) { actions.onRedo() })
     }
 
+    // The Clipboard page stays while text is selected, so one thing after another can be pasted from
+    // it and the text itself dropped on it. A phone on its side has no room for both.
+    val textChosen = textOptions != null && selectionCount > 0
+    val carouselShown = !textChosen || (!shortWindow && state.toolPanel == ToolPanel.CLIPBOARD)
+    val beside = carouselShown && !stackPanel
+    val stackedHeight = panelMinimum + 8.dp
+
+    // The carousel lies on the toolbar rather than in it: its tabs stand out over the document, and
+    // the toolbar's own surface would cut them off. It always starts at the top edge, to meet them.
+    Box(Modifier.fillMaxWidth()) {
     Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
-        Column(Modifier.fillMaxWidth()) {
-            com.inkslate.editor.ClipboardStrip(clipboard, onPasteClip)
+        Column(Modifier.fillMaxWidth().padding(end = if (beside) panelWidth + 8.dp else 0.dp)
+            .heightIn(min = if (beside) panelMinimum else 0.dp)) {
+            if (carouselShown && stackPanel) Spacer(Modifier.height(stackedHeight))
+            above()
             // ---- selection actions, shown only while something is selected ----
             AnimatedVisibility(visible = selectionCount > 0 && !cropping) {
                 val properties = actions.selectionProperties ?: com.inkslate.core.SelectionProperties(
@@ -391,23 +403,6 @@ fun ToolBar(
                 )
             }
 
-
-            if (clipboard.open && (stackPanel || shortWindow)) {
-                // Leave a usable drop target above the strip on phones and short windows.
-                ToolButtons(tools, Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
-            } else if (textOptions != null && selectionCount > 0) {
-                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { textOptions() }
-                ToolButtons(tools, Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
-            } else {
-        Box(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    // The carousel is a full-height sibling, not another row. Reserving its exact
-                    // column here guarantees that neither side can overlap the other at any size.
-                    .padding(end = if (stackPanel) 0.dp else panelWidth + 8.dp)
-                    .heightIn(min = if (stackPanel) 0.dp else panelMinimum)
-            ) {
 
             // ---- cropping, which takes over the toolbar while it is on ----
             AnimatedVisibility(visible = cropping) {
@@ -439,7 +434,8 @@ fun ToolBar(
 
             // On a phone held sideways a selection's own bar takes the place of the pen's rows, which
             // have nothing to say about it.
-            if (!(shortWindow && selectionCount > 0)) {
+            if (textChosen) Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { textOptions() }
+            else if (!(shortWindow && selectionCount > 0)) {
             // ---- colour, saved pens and size, always visible ----
             val roomy = leftWidth >= 640f
             if (roomy) Row(
@@ -545,16 +541,11 @@ fun ToolBar(
 
             // ---- tools ----
             ToolButtons(tools, Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
-            }
-
-            if (!stackPanel) Box(Modifier.matchParentSize().padding(top = 4.dp, end = 6.dp, bottom = 4.dp)) {
-                carousel(Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight())
-            }
         }
-            if (stackPanel) carousel(Modifier.fillMaxWidth().height(panelMinimum + 8.dp)
-                .padding(horizontal = 6.dp, vertical = 4.dp))
-            }
-        }
+    }
+    if (beside) Box(Modifier.matchParentSize().padding(end = 6.dp, bottom = 4.dp)) {
+        carousel(Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight())
+    } else if (carouselShown) carousel(Modifier.fillMaxWidth().height(stackedHeight).padding(start = 6.dp, end = 6.dp, bottom = 4.dp))
     }
 }
 

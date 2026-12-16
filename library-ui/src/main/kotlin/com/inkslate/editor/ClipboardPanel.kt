@@ -8,8 +8,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,8 +24,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.inkslate.core.Stroke
@@ -91,29 +91,35 @@ fun ClipboardSurface(tray: ClipboardTray, onDrop: (InkClip, Offset) -> Unit) {
     }
 }
 
+/**
+ * The carousel's Clipboard page. While it is in front a selection can be dropped on it to cut, and
+ * the last things copied can be tapped to paste or dragged out to where they belong.
+ */
 @Composable
-fun ClipboardStrip(tray: ClipboardTray, paste: (InkClip) -> Unit) {
-    if (!tray.open) return
+fun ClipboardPanel(tray: ClipboardTray, paste: (InkClip) -> Unit) {
     DisposableEffect(tray) {
-        onDispose { tray.bounds = Rect.Zero; tray.receiving = false; tray.drag = null }
+        tray.open = true
+        onDispose { tray.open = false; tray.bounds = Rect.Zero; tray.receiving = false; tray.drag = null }
     }
     val entries = ClipboardHistory.entries
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(76.dp).onGloballyPositioned { tray.bounds = it.boundsInWindow() }
-        .background(if (tray.receiving) colors.primaryContainer else colors.surfaceContainerHigh)
-        .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.fillMaxSize().testTag("clipboard").onGloballyPositioned { tray.bounds = it.boundsInWindow() }
+        .background(if (tray.receiving) colors.primaryContainer else Color.Transparent)
+        .padding(6.dp)) {
         if (tray.receiving || entries.isEmpty()) {
             Text(if (tray.receiving) "Release to cut to clipboard" else "Copy, cut or drag a selection here",
-                Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium)
-        } else {
-            // Turns pages like the rest of the toolbar, rather than scrolling. Back to the first page
-            // whenever something new is copied, since that is what was just put there.
+                Modifier.align(Alignment.Center).padding(horizontal = 12.dp), textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium, color = if (tray.receiving) colors.onPrimaryContainer else colors.onSurfaceVariant)
+        } else BoxWithConstraints(Modifier.fillMaxSize()) {
+            val rows = fitting(maxHeight.value, 40f, 5f).coerceAtMost(3)
+            val tall = ((maxHeight.value - (rows - 1) * 5f) / rows).coerceAtMost(64f)
+            // Back to the first page whenever something new is copied, since that is where it is.
             key(entries.first()) {
-                PagedStrip(entries.size, 92f, "clipboard items", Modifier.weight(1f), gapDp = 8f, itemHeightDp = 58f) { index ->
+                PagedStrip(entries.size, 78f, "clipboard items", Modifier.fillMaxSize(), gapDp = 5f, rows = rows, itemHeightDp = tall) { index ->
                     val clip = entries[index]
                     var origin by remember { mutableStateOf(Offset.Zero) }
                     val shape = RoundedCornerShape(8.dp)
-                    Thumbnail(tray, clip, Modifier.size(92.dp, 58.dp)
+                    Thumbnail(tray, clip, Modifier.fillMaxSize()
                         .border(if (index == 0) 2.dp else 1.dp, if (index == 0) colors.primary else colors.outlineVariant, shape)
                         .onGloballyPositioned { origin = it.positionInWindow() }
                         .semantics { contentDescription = "Clipboard item ${index + 1}" }
@@ -151,6 +157,5 @@ fun ClipboardStrip(tray: ClipboardTray, paste: (InkClip) -> Unit) {
                 }
             }
         }
-        IconButton(onClick = { tray.open = false }) { Icon(Icons.Default.Close, "Close clipboard") }
     }
 }

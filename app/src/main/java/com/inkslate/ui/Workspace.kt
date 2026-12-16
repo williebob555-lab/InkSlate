@@ -1,5 +1,6 @@
 package com.inkslate.ui
 
+import com.inkslate.editor.aboveToolTabs
 import com.inkslate.AppFlavor
 
 import androidx.compose.foundation.layout.fillMaxSize
@@ -274,7 +275,9 @@ fun HostPane(host: DocumentHost, view: DocView, focused: Boolean) {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
             host.pane?.invoke(view, focused)
             // What an app built on this one lays over the page - InkSheets' action buttons.
-            if (focused) com.inkslate.AppFlavor.paneOverlay?.invoke(this)
+            if (focused) com.inkslate.AppFlavor.paneOverlay?.let { overlay ->
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().aboveToolTabs()) { overlay() }
+            }
         }
     }
 }

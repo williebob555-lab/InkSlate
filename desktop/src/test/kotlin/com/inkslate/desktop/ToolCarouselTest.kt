@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ class ToolCarouselTest {
         waitForIdle()
         ImageIO.write(onAllNodes(isRoot()).onLast().captureToImage().toAwtImage(), "png", File(shots, "$name.png"))
     }
+    @Composable private fun AtFoot(bar: @Composable () -> Unit) = Column(Modifier.fillMaxSize()) { Spacer(Modifier.weight(1f)); bar() }
     private val sizes = listOf(360 to 640, 640 to 360, 390 to 844, 844 to 390, 600 to 960, 960 to 600,
         800 to 1280, 1280 to 800, 1024 to 1366, 1366 to 1024, 1280 to 720, 1600 to 1000)
 
@@ -42,13 +44,22 @@ class ToolCarouselTest {
                 }
             } }
             onNodeWithText("More").assertDoesNotExist()
-            for (panel in listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.INPUT, ToolPanel.VIEW)) {
+            for (panel in listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.INPUT, ToolPanel.VIEW, ToolPanel.CLIPBOARD)) {
                 onNodeWithContentDescription(panel.label).performClick()
                 waitForIdle()
                 assertEquals(panel, state.toolPanel)
                 val box = onNodeWithTag("tool-panel-${panel.name.lowercase()}").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue("$panel inside $w x $h: $box", box.left >= 0 && box.right <= w + 1 && box.bottom <= h + 1)
                 assertTrue("$panel keeps a usable height in $w x $h: $box", box.height >= 60f)
+                // Every tab whole, on the page above the toolbar, and the open one on the panel itself.
+                var edge = -1f
+                for (each in listOf("Brush", "Colors", "Input", "View", "Clipboard")) {
+                    val tab = onNodeWithContentDescription(each).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    assertTrue("$each tab in $w x $h: $tab", tab.left >= edge && tab.right <= w && tab.top >= 0f)
+                    assertTrue("$each tab is a fingertip's size in $w x $h: $tab", tab.height >= 31f && tab.width >= 32f)
+                    assertTrue("$each tab meets the panel in $w x $h: $tab $box", tab.bottom in box.top - 1f..box.top + 3f)
+                    edge = tab.right
+                }
                 if (panel == ToolPanel.COLORS && w >= 600 && h >= 600) {
                     val cells = onAllNodes(SemanticsMatcher("palette") {
                         it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.TestTag) { "" }.startsWith("palette-")
@@ -95,7 +106,7 @@ class ToolCarouselTest {
 
     @Test fun `every palette and setting is reached by turning pages, at the narrowest size`() = runDesktopComposeUiTest(width = 360, height = 640) {
         val state = ToolState().apply { rulerVisible = true }
-        setContent { InkSlateTheme { ToolBar(state, 0, actions = ToolBarActions()) } }
+        setContent { InkSlateTheme { AtFoot { ToolBar(state, 0, actions = ToolBarActions()) } } }
         fun seen(prefix: String, names: List<String>, find: (String) -> SemanticsMatcher) {
             val left = names.toMutableSet()
             repeat(12) {
@@ -118,7 +129,7 @@ class ToolCarouselTest {
         val state = ToolState()
         state.customColors.forEach(state::removeCustomColor)
         var asked = 0
-        setContent { InkSlateTheme { ToolBar(state, 0, actions = ToolBarActions(onPickCustomColour = { asked++ })) } }
+        setContent { InkSlateTheme { AtFoot { ToolBar(state, 0, actions = ToolBarActions(onPickCustomColour = { asked++ })) } } }
         fun bar() = onNodeWithTag("main-colors").captureToImage().toAwtImage().let { i -> i.getRGB(0, 0, i.width, i.height, null, 0, i.width).toList() }
         onNodeWithContentDescription("Colors").performClick(); waitForIdle()
         val palette = DesignConfig.current.colors.palettes[0]
@@ -181,7 +192,7 @@ class ToolCarouselTest {
 
     @Test fun `the open panel is remembered and tools do not change it`() = runDesktopComposeUiTest(width = 1280, height = 800) {
         val state = ToolState()
-        setContent { InkSlateTheme { ToolBar(state, 0, actions = ToolBarActions()) } }
+        setContent { InkSlateTheme { AtFoot { ToolBar(state, 0, actions = ToolBarActions()) } } }
         onNodeWithContentDescription("Input").performClick()
         waitForIdle()
         onNodeWithContentDescription("Erase", useUnmergedTree = true).performClick()
@@ -192,12 +203,12 @@ class ToolCarouselTest {
         assertEquals(ToolPanel.INPUT, ToolState().toolPanel)
     }
 
-    @Test fun `only a tab changes the panel, and sliders and faders keep their drags`() = runDesktopComposeUiTest(width = 480, height = 130) {
+    @Test fun `only a tab changes the panel, and sliders and faders keep their drags`() = runDesktopComposeUiTest(width = 480, height = 170) {
         var panel by mutableStateOf(ToolPanel.BRUSH)
         val levels = mutableStateListOf(1f, 1f, 1f)
         val state = ToolState().apply { edit { it.smoothing = .2f } }
         val panels = listOf(ToolPanel.BRUSH, ToolPanel.LAYERS, ToolPanel.INPUT)
-        setContent { InkSlateTheme { ToolCarousel(panels, panel, { panel = it }, Modifier.fillMaxSize()) {
+        setContent { InkSlateTheme { ToolCarousel(panels, panel, { panel = it }, Modifier.fillMaxSize().padding(top = 40.dp)) {
             when (it) {
                 ToolPanel.BRUSH -> BrushPanel(androidx.compose.runtime.remember(state.revision) { state.snapshot() }, { _, b -> state.edit(b) }) { _, _ -> }
                 ToolPanel.LAYERS -> LayerMixerPanel(7, 1, levels, 0, DesignConfig.Mixer(), {}, {},
@@ -224,7 +235,7 @@ class ToolCarouselTest {
 
     @Test fun `swiping in colors turns its pages both ways and the page is kept`() = runDesktopComposeUiTest(width = 1280, height = 800) {
         val state = ToolState()
-        setContent { InkSlateTheme { ToolBar(state, 0, actions = ToolBarActions()) } }
+        setContent { InkSlateTheme { AtFoot { ToolBar(state, 0, actions = ToolBarActions()) } } }
         onNodeWithContentDescription("Colors").performClick()
         waitForIdle()
         val before = state.active.color
@@ -261,10 +272,10 @@ class ToolCarouselTest {
             setContent { InkSlateTheme {
                 CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides
                     androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)) {
-                    ToolBar(state, 0, actions = ToolBarActions())
+                    AtFoot { ToolBar(state, 0, actions = ToolBarActions()) }
                 }
             } }
-            for (panel in listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.INPUT, ToolPanel.VIEW)) {
+            for (panel in listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.INPUT, ToolPanel.VIEW, ToolPanel.CLIPBOARD)) {
                 onNodeWithContentDescription(panel.label).performClick(); waitForIdle()
                 for (node in onAllNodes(hasAnyAncestor(hasTestTag("tool-carousel")) or hasText("Capture") or hasText("Marker"), useUnmergedTree = true).fetchSemanticsNodes()) {
                     val results = ArrayList<androidx.compose.ui.text.TextLayoutResult>()
@@ -279,5 +290,46 @@ class ToolCarouselTest {
             }
         }
         assertTrue("${cut.size} cut short: $cut", cut.isEmpty())
+    }
+
+    @Test fun `tab names are never squeezed to make room for one another`() {
+        val names = listOf(32f, 36f, 36f, 30f, 54f)
+        for (room in listOf(228f, 276f, 320f, 480f)) {
+            val wide = toolTabWidths(names, room, 24f)
+            assertTrue("$room: $wide", wide.sum() <= room + .01f)
+            names.zip(wide).forEach { (name, tab) -> assertTrue("$name in $tab of $room", tab >= name + 7.9f) }
+        }
+        assertTrue("not spread over a wide panel", toolTabWidths(names, 480f).sum() < 310f)
+        assertEquals("past the end they share the shortage", 150f, toolTabWidths(names, 150f).sum(), .01f)
+    }
+
+    @Test fun `floating controls move up only where a tab would cover them`() = runDesktopComposeUiTest(width = 1280, height = 800) {
+        val state = ToolState().apply { toolPanel = ToolPanel.BRUSH }
+        setContent { InkSlateTheme { Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.align(androidx.compose.ui.Alignment.BottomStart).clearOfToolTabs().size(100.dp, 40.dp).testTag("beside"))
+                Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).clearOfToolTabs().size(700.dp, 40.dp).testTag("under"))
+                Box(Modifier.fillMaxSize().aboveToolTabs()) { Box(Modifier.fillMaxSize().testTag("layer")) }
+            }
+            ToolBar(state, 0, actions = ToolBarActions())
+        } } }
+        waitForIdle()
+        fun at(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val tabs = at("tool-tabs")
+        val panel = at("tool-panel-brush")
+        assertTrue("clear of the tabs: ${at("under")} $tabs", at("under").bottom <= tabs.top)
+        assertTrue("$tabs", at("layer").bottom <= tabs.top + 1f)
+        assertTrue("one beside them stays down: ${at("beside")}", at("beside").bottom >= panel.top - 4f)
+    }
+
+    @Test fun `with no height to spare a layer of controls keeps beside the tabs`() = runDesktopComposeUiTest(width = 640, height = 240) {
+        setContent { InkSlateTheme { Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth().aboveToolTabs()) { Box(Modifier.fillMaxSize().testTag("layer")) }
+            ToolBar(ToolState(), 0, actions = ToolBarActions())
+        } } }
+        waitForIdle()
+        val tabs = onNodeWithTag("tool-tabs").fetchSemanticsNode().boundsInRoot
+        val layer = onNodeWithTag("layer").fetchSemanticsNode().boundsInRoot
+        assertTrue("$layer $tabs", layer.height > 20f && layer.width > 200f && layer.right <= tabs.left + 1f)
     }
 }

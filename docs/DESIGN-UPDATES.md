@@ -37,7 +37,7 @@ for all subscribers, publish its previous values under a **new, higher** revisio
 | --- | --- |
 | `chrome` | Tab minimum/maximum width, content inset, top gap, height, fullscreen shoulder proportion, selected tint |
 | `mixer` | Visibility-button height, action-button height, minimum desired fader height, control width, minimum channel width, separator spacing and reserved pen width |
-| `carousel` | Toolbar panel width fraction and limits, tab width and colors, content height and swatch size |
+| `carousel` | Toolbar panel width fraction and limits, least tab width, tab height and colors, content height and swatch size |
 | `colors` | Named palettes with 2 to 12 distinct colors each |
 | `wheel` | Action size, main/activation/palette radii, palette-dot size, size-track start/length, color/submenu angles, palette colors, layer-lane start/length/angle/half-angle |
 | `scribble` | Drifting-loop recognizer enable, corridor ratio, traversal count, minimum span, travel ratio, default minimum pen speed |
@@ -105,6 +105,13 @@ Scribbling on an empty page stays ink. Erasing requires crossing editable ink on
 visible, nonzero-opacity annotation layer. Marks baked into the original PDF are not
 editable ink. Long narrow loops and narrow hatch shading can be geometrically identical;
 Undo restores an unintended erase.
+
+## Not published yet - tabs on top, and Clipboard
+
+`carousel.tabHeightDp` (24-48, default 32) and a sixth `tabColors` entry, Clipboard's, are understood
+by builds after 1.2.2-test.366. Older builds refuse a design with a setting they do not know, so
+neither is in the published file: the app uses its own defaults. Add them, with a new revision, once
+no device is on 366 or earlier.
 
 ## Revision 6 - notebook tabs
 

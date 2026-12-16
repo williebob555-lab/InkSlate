@@ -52,7 +52,7 @@ off and taking the next stable release puts you back on the ordinary channel.
   marker, brush, highlighter, and calligraphy with a chisel nib whose width follows direction
 - Stylus pressure with a curve you can tune, and velocity tapering as the fallback for a finger
   or a mouse
-- Use the colored tabs on the right to switch between Brush, Colors, Input and
+- Use the colored tabs on top of the panel to switch between Brush, Colors, Clipboard, Input and
   Layers (Android) or View (desktop). Brush includes smoothing and ink opacity.
 - Try a palette in Colors, or swipe there for your own Custom colors. The pin saves the
   current color to Custom; the main color bar always stays the same.

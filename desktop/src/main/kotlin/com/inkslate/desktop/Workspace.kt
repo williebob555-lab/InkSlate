@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.inkslate.desktop
 
+import com.inkslate.editor.aboveToolTabs
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -192,7 +193,9 @@ fun HostPane(host: DocumentHost, view: DocView, focused: Boolean) {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
             host.pane?.invoke(view, focused)
             // What an app built on this one lays over the page - InkSheets' action buttons.
-            if (focused) AppFlavor.paneOverlay?.invoke(this)
+            if (focused) AppFlavor.paneOverlay?.let { overlay ->
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().aboveToolTabs()) { overlay() }
+            }
         }
     }
 }

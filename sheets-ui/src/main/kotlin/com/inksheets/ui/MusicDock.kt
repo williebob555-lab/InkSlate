@@ -1,5 +1,6 @@
 package com.inksheets.ui
 
+import com.inkslate.editor.pastToolTabs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -117,7 +118,7 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
         }
         if(rail) Box(modifier=Modifier.align(if(railRight)Alignment.TopEnd else Alignment.TopStart).width(railWidth)
             .testTag("music-dock-rail")
-            .fillMaxHeight().padding(bottom=bottom.dp)) {
+            .fillMaxHeight().then(if(bottom==0f)Modifier.pastToolTabs() else Modifier).padding(bottom=bottom.dp)) {
             Surface(tonalElevation=2.dp,modifier=Modifier.fillMaxSize().padding(
                 start=if(railRight)12.dp else 0.dp,end=if(railRight)0.dp else 12.dp)) {
                 Column {

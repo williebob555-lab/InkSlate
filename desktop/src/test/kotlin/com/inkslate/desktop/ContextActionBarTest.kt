@@ -40,7 +40,8 @@ class ContextActionBarTest {
             onNodeWithText("Cut", useUnmergedTree = true).assertIsDisplayed()
             runOnIdle { canSave = true }
             onNodeWithText("Save as PNG", useUnmergedTree = true).assertIsDisplayed()
-            if (width < 1200) assertTrue(height() - empty >= 54f)
+            // One control needs a line of its own only where it cannot stand beside the actions.
+            if (width < 630) assertTrue(height() - empty >= 54f)
             else assertEquals(empty, height(), 1f)
         }
     }

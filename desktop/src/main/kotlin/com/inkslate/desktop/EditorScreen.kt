@@ -88,6 +88,7 @@ import com.inkslate.core.Palette
 import com.inkslate.core.Stroke
 import com.inkslate.editor.ClipboardHistory
 import com.inkslate.editor.ClipboardTray
+import com.inkslate.editor.clearOfToolTabs
 import com.inkslate.editor.InkClip
 import com.inkslate.editor.TextBar
 import com.inkslate.editor.TextBox
@@ -1862,6 +1863,7 @@ fun EditorScreen(
 
     val bottomBar: @Composable () -> Unit = {
         Column {
+            val above: @Composable () -> Unit = {
             // Music has its page number and overview on the strip beside the page, and turns by
             // swipe, pedal or the strip - not a second row of arrows here.
             if (!AppFlavor.musicView) source?.let { src ->
@@ -1937,11 +1939,13 @@ fun EditorScreen(
                     onClose = ::closeTray
                 )
             }
+            }
             val shapeTool = remember { mutableStateOf(tools.active.tool) }
             val toolNow = remember(tools.revision, tools.activeMode) { tools.active.tool }
             SideEffect { if (toolNow != Tool.TEXT) beforeText = toolNow }
             // Another tool, however it was picked, is the end of the text box.
             LaunchedEffect(toolNow) { if (toolNow != Tool.TEXT) finishTextBox() }
+            if (toolNow == Tool.TEXT) above()
             if (toolNow == Tool.TEXT) TextBar(
                 box = textBox,
                 swatches = tools.customColors,
@@ -1959,6 +1963,7 @@ fun EditorScreen(
                 state = tools,
                 clipboard = clipboard,
                 onPasteClip = { pasteClip(it, host.activeView) },
+                above = above,
                 selectionCount = selection.size,
                 shapesOpen = trayOpen,
                 textOptions = selectedText()?.takeIf { placedSettings == null }?.let { text -> {
@@ -2256,7 +2261,7 @@ fun EditorScreen(
 
             // Messages about this document, over the view its bars are showing.
             if (view.index == host.activeViewIndex) {
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).clearOfToolTabs())
             }
         }
     }
