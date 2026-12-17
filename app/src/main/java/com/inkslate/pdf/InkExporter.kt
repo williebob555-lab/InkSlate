@@ -17,6 +17,8 @@ import com.tom_roush.pdfbox.cos.COSArray
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSFloat
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSObject
+import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.cos.COSString
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -513,8 +515,42 @@ object InkExporter {
             val mine = (dict.getDictionaryObject(COSName.getPDFName(ANNOT_KEY)) as? COSString)
                 ?.string == ANNOT_TAG ||
                 (dict.getDictionaryObject(COSName.T) as? COSString)?.string == ANNOT_TAG
-            if (mine) annots.remove(i)
+            if (mine) {
+                annots.remove(i)
+                releaseAppearance(dict)
+            }
         }
+    }
+
+    /**
+     * Hand back the memory a removed annotation's pictures were holding.
+     *
+     * The editor keeps one parsed copy of the document open for as long as the document is, and
+     * saves into it after every pause. A PdfBox stream keeps its bytes in that document's scratch
+     * store until it is closed, not until nothing refers to it, so every appearance a save took
+     * away stayed resident: a few megabytes per save on a page of notes, until the heap was full
+     * enough that collecting it stalled the pen. Closing the document was the only way to get it
+     * back, which is why reopening the app made drawing smooth again.
+     *
+     * Only ever called on an annotation this app wrote and has just taken off the page, so
+     * nothing else can be reading these streams.
+     */
+    internal fun releaseAppearance(annotation: COSDictionary) {
+        val ap = annotation.getDictionaryObject(COSName.AP) as? COSDictionary ?: return
+        for (key in listOf(COSName.N, COSName.D, COSName.R)) {
+            when (val entry = ap.getDictionaryObject(key)) {
+                is COSStream -> closeQuietly(entry)
+                // An appearance with states: one picture per state.
+                is COSDictionary -> entry.values.forEach { state ->
+                    ((state as? COSObject)?.`object` ?: state).let { if (it is COSStream) closeQuietly(it) }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    internal fun closeQuietly(stream: COSStream) {
+        runCatching { stream.close() }
     }
 
     private fun buildAnnotation(

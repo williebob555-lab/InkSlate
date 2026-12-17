@@ -506,6 +506,11 @@ object InkEmbedder {
         // quietly drop a PDF's named destinations, which is how internal links break.
         val names = catalog.names ?: PDDocumentNameDictionary(catalog)
         val existing = names.embeddedFiles?.names?.toMutableMap() ?: mutableMapOf()
+        // The handwriting this replaces is the size of the whole document's ink, and a PdfBox
+        // stream holds its bytes until it is closed. In the copy the editor keeps open and saves
+        // into after every pause, each superseded payload otherwise stayed in memory until the
+        // document closed. See [com.inkslate.pdf.InkExporter.releaseAppearance].
+        val superseded = existing[NAME]?.embeddedFile?.cosObject
         existing[NAME] = spec
         names.embeddedFiles = PDEmbeddedFilesNameTreeNode().apply { this.names = existing }
         catalog.names = names
@@ -523,6 +528,10 @@ object InkEmbedder {
 
         // Some viewers only reveal attachments when told the document has them.
         catalog.cosObject.setName(COSName.getPDFName("PageMode"), "UseAttachments")
+
+        if (superseded != null && superseded !== embedded.cosObject) {
+            runCatching { superseded.close() }
+        }
     }
 
     private fun writeToPdf(
