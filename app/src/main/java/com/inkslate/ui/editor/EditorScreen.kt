@@ -1405,6 +1405,76 @@ fun EditorScreen(
         }
     }
 
+    // A single picture, to wherever the person picks. The document's own launcher above asks the
+    // provider for the document's type, which would hand a PNG a .pdf name.
+    val savePngLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        val source = pendingExport
+        pendingExport = null
+        if (uri == null || source == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        source.inputStream().use { it.copyTo(out) }
+                    } ?: error("Could not write there")
+                }
+            }
+            ok.fold(
+                onSuccess = { snackbar.showSnackbar("Saved " + source.name) },
+                onFailure = { snackbar.showSnackbar(it.message ?: "Could not save it") }
+            )
+        }
+    }
+
+    // Several pictures at once go into a folder the person picks, rather than one picker each.
+    var pendingExports by remember { mutableStateOf<List<java.io.File>?>(null) }
+    val saveToFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { tree ->
+        val files = pendingExports
+        pendingExports = null
+        if (tree == null || files.isNullOrEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                        tree, android.provider.DocumentsContract.getTreeDocumentId(tree)
+                    )
+                    files.forEach { f ->
+                        val made = android.provider.DocumentsContract.createDocument(
+                            context.contentResolver, parent, "image/png", f.nameWithoutExtension
+                        ) ?: error("Could not write " + f.name + " there")
+                        context.contentResolver.openOutputStream(made)?.use { out ->
+                            f.inputStream().use { it.copyTo(out) }
+                        } ?: error("Could not write " + f.name + " there")
+                    }
+                }
+            }
+            ok.fold(
+                onSuccess = { snackbar.showSnackbar("Saved ${files.size} pictures") },
+                onFailure = { snackbar.showSnackbar(it.message ?: "Could not save them") }
+            )
+        }
+    }
+
+    fun sendExportedAll(targets: List<java.io.File>) {
+        runCatching {
+            val uris = ArrayList(targets.map {
+                androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".fileprovider", it)
+            })
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/png"
+                putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(android.content.Intent.createChooser(send, "Send ${targets.size} pictures"))
+        }.onFailure {
+            scope.launch { snackbar.showSnackbar("Could not send them: " + it.message) }
+        }
+    }
+
     /**
      * Build the export the dialog asked for, then do the thing it asked for with it.
      *
@@ -1469,15 +1539,35 @@ fun EditorScreen(
                     request.visibleLayers, request.layerOpacities
                 )
             }
+            // Pictures are drawn from the flattened PDF just built, then it goes: what is sent
+            // is the pictures alone.
+            val outputs: Result<List<java.io.File>> = if (request.asPng) built.mapCatching { pdf ->
+                withContext(Dispatchers.IO) {
+                    val numbers = (request.pages?.filter { it in 0 until d.pageCount }?.distinct()?.sorted()
+                        ?: (0 until d.pageCount).toList()).map { it + 1 }
+                    val dir = java.io.File(staging, "png-" + System.currentTimeMillis())
+                    com.inkslate.pdf.PngPages.write(pdf, dir, request.baseName, numbers).also { pdf.delete() }
+                }
+            } else built.map { listOf(it) }
             exporting = false
-            built.fold(
+            outputs.fold(
                 onSuccess = { produced ->
                     when (request.destination) {
-                        ExportDestination.SHARE -> sendExported(produced)
+                        ExportDestination.SHARE ->
+                            if (produced.size == 1) sendExported(produced.first()) else sendExportedAll(produced)
                         ExportDestination.PICK_FOLDER -> {
-                            pendingExport = produced
-                            runCatching { saveToLauncher.launch(produced.name) }.onFailure {
+                            val one = produced.singleOrNull()
+                            runCatching {
+                                if (one != null) {
+                                    pendingExport = one
+                                    if (request.asPng) savePngLauncher.launch(one.name) else saveToLauncher.launch(one.name)
+                                } else {
+                                    pendingExports = produced
+                                    saveToFolderLauncher.launch(null)
+                                }
+                            }.onFailure {
                                 pendingExport = null
+                                pendingExports = null
                                 snackbar.showSnackbar("No file picker on this device")
                             }
                         }
@@ -1485,23 +1575,25 @@ fun EditorScreen(
                             val result = withContext(Dispatchers.IO) {
                                 runCatching {
                                     val dir = d.file.parentFile!!
-                                    var out = java.io.File(dir, produced.name)
-                                    var n = 2
-                                    while (out.exists()) {
-                                        out = java.io.File(
-                                            dir,
-                                            request.baseName + " (" + n + ")." + extension
-                                        )
-                                        n++
+                                    produced.map { made ->
+                                        var out = java.io.File(dir, made.name)
+                                        var n = 2
+                                        while (out.exists()) {
+                                            out = java.io.File(dir, made.nameWithoutExtension + " (" + n + ")." + made.extension)
+                                            n++
+                                        }
+                                        made.copyTo(out)
+                                        out
                                     }
-                                    produced.copyTo(out)
-                                    out
                                 }
                             }
                             result.fold(
-                                onSuccess = {
-                                    fileRepo.invalidateThumb(it)
-                                    snackbar.showSnackbar("Saved " + it.name + " here")
+                                onSuccess = { written ->
+                                    written.forEach { fileRepo.invalidateThumb(it) }
+                                    snackbar.showSnackbar(
+                                        if (written.size == 1) "Saved " + written.first().name + " here"
+                                        else "Saved ${written.size} pictures here"
+                                    )
                                 },
                                 onFailure = {
                                     snackbar.showSnackbar(it.message ?: "Could not save it")
@@ -1742,9 +1834,21 @@ fun EditorScreen(
             // already has everything on this page, and writes it when its pen pauses.
             if (link?.mayWriteNow(System.currentTimeMillis()) != false) writeThrough()
             val d = doc ?: return@launch
+            // A whiteboard's file is still its first page with the ink around it; what goes out
+            // is a copy whose page holds all of it.
+            val outgoing = if (PageSources.isPdf(d.file) && shareNeedsFittedCopy(d.ink.canvas)) {
+                val staged = java.io.File(java.io.File(context.cacheDir, "exports").also { it.mkdirs() }, d.file.name)
+                exporting = true
+                val built = withContext(Dispatchers.IO) { repo.exportTo(d, staged, null, flatten = false) }
+                exporting = false
+                built.getOrElse {
+                    snackbar.showSnackbar("Could not share ${d.file.name}: ${it.message}")
+                    return@launch
+                }
+            } else d.file
             runCatching {
                 val uri = androidx.core.content.FileProvider.getUriForFile(
-                    context, context.packageName + ".fileprovider", d.file
+                    context, context.packageName + ".fileprovider", outgoing
                 )
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                     type = if (PageSources.isPdf(d.file)) "application/pdf" else "image/*"

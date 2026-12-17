@@ -66,7 +66,9 @@ data class ExportRequest(
     /** Without an extension; the editor appends the right one. */
     val baseName: String,
     val visibleLayers: Int = AnnotationLayers.ALL,
-    val layerOpacities: List<Float> = listOf(1f, 1f, 1f)
+    val layerOpacities: List<Float> = listOf(1f, 1f, 1f),
+    /** Pictures rather than a PDF: one PNG per page, always flattened. */
+    val asPng: Boolean = false
 )
 
 /**
@@ -97,6 +99,7 @@ fun ExportDialog(
     }
     var destination by remember { mutableStateOf(ExportDestination.BESIDE) }
     var flatten by remember { mutableStateOf(true) }
+    var asPng by remember { mutableStateOf(false) }
     var fromText by remember { mutableStateOf((currentPage + 1).toString()) }
     var toText by remember { mutableStateOf(pageCount.toString()) }
     var nameText by remember {
@@ -138,12 +141,26 @@ fun ExportDialog(
                     singleLine = true,
                     supportingText = {
                         Text(
-                            if (isPdf) "Saved as $nameText.pdf"
+                            if (isPdf && asPng) {
+                                val many = pageCount > 1 && scope != ExportScope.CURRENT &&
+                                    !(scope == ExportScope.SELECTED && presetPages?.size == 1) &&
+                                    !(scope == ExportScope.RANGE && from != null && from == to)
+                                if (many) "Saved as one picture a page: $nameText p1.png, ..."
+                                else "Saved as $nameText.png"
+                            } else if (isPdf) "Saved as $nameText.pdf"
                             else "Saved as $nameText.${documentName.substringAfterLast('.', "png")}"
                         )
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (isPdf) {
+                    OptionLabel("As")
+                    OptionWrapRow {
+                        OptionChip("PDF", !asPng) { asPng = false }
+                        OptionChip("PNG pictures", asPng) { asPng = true }
+                    }
+                }
 
                 if (isPdf && pageCount > 1) {
                     OptionLabel("What to include")
@@ -214,7 +231,7 @@ fun ExportDialog(
                     modifier = Modifier.padding(top = 4.dp)
                 )
 
-                if (isPdf) {
+                if (isPdf && !asPng) {
                     Row(
                         Modifier.fillMaxWidth().padding(top = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -233,7 +250,9 @@ fun ExportDialog(
                         }
                         Switch(checked = flatten, onCheckedChange = { flatten = it })
                     }
-                    if (flatten) {
+                }
+                if (isPdf && (flatten || asPng)) {
+                    run {
                         OptionLabel("Annotation layers in this copy")
                         listOf(AnnotationLayers.ONE, AnnotationLayers.TWO, AnnotationLayers.THREE)
                             .forEachIndexed { index, layer ->
@@ -281,11 +300,12 @@ fun ExportDialog(
                     onExport(
                         ExportRequest(
                             pages = pages(),
-                            flatten = flatten,
+                            flatten = flatten || asPng,
                             destination = destination,
                             baseName = nameText.trim(),
                             visibleLayers = exportLayers,
-                            layerOpacities = exportOpacities
+                            layerOpacities = exportOpacities,
+                            asPng = isPdf && asPng
                         )
                     )
                 }

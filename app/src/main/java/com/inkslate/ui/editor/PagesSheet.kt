@@ -18,6 +18,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -227,12 +232,17 @@ fun PagesSheet(
         }
     }
 
-    // Tall enough on a tablet to show a few rows of pages; never the whole screen, which is what
-    // made the old dialog feel like leaving the document.
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
-
+    // The whole navigator body, whatever its contents: the pages are what this sheet is for, so
+    // the grid takes every bit of height the two fixed rows leave. The view and canvas options
+    // fold away behind one button, and when open they scroll inside a capped band rather than
+    // pushing the pages down to a sliver (test.370: "so much unskippable room is taken up by
+    // settings").
     androidx.compose.runtime.SideEffect { onPendingChanges(changed || staging) }
-    Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
+    val hasOptions = canvasPaper == null || (canEditPages && pageCount == 1)
+    var optionsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    val optionsMax = pagesOptionsMaxHeightDp(maxHeight.value).dp
+    Column(Modifier.fillMaxSize()) {
 
         // ---- header ----
         val count = if (picking) {
@@ -240,9 +250,9 @@ fun PagesSheet(
         } else {
             "${plan.size} page${if (plan.size == 1) "" else "s"}"
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (changed) "$count · Unapplied changes" else count,
-                Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
             if (changed) {
                 TextButton(onClick = { plan = PageArrangement.identity(pageCount) }) {
                     Text("Undo all")
@@ -253,7 +263,26 @@ fun PagesSheet(
                     Text("Apply")
                 }
             }
+            if (hasOptions) {
+                TextButton(onClick = { optionsOpen = !optionsOpen }) {
+                    Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
+                    Text(if (canvasPaper != null || pageCount == 1) "View & canvas" else "View",
+                        Modifier.padding(start = 4.dp))
+                    Icon(
+                        if (optionsOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        if (optionsOpen) "Hide options" else "Show options",
+                        Modifier.size(18.dp)
+                    )
+                }
+            }
         }
+
+        if (hasOptions && optionsOpen) Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = optionsMax)
+                .verticalScroll(rememberScrollState())
+        ) {
 
         // ---- canvas ----
         // A canvas has one page that grows, so arranging pages is meaningless for it and the
@@ -309,11 +338,16 @@ fun PagesSheet(
                 }
             }
         }
+        HorizontalDivider()
+        }
 
         // ---- what can be done to the page in hand ----
         if (canEditPages) {
+            // One line, always: on a narrow screen it scrolls sideways rather than squeezing its
+            // labels into tall columns that eat the height the pages need.
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                Modifier.fillMaxWidth().height(48.dp)
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -393,7 +427,6 @@ fun PagesSheet(
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Box(Modifier.weight(1f))
                 val canRemove = pickedAt.isNotEmpty() && pickedAt.size < plan.size
                 IconButton(
                     onClick = {
@@ -431,7 +464,7 @@ fun PagesSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
+                .weight(1f)
                 .then(
                     if (!canEditPages) Modifier
                     else Modifier.pointerInput(plan.size) {
@@ -509,6 +542,7 @@ fun PagesSheet(
                 )
             }
         }
+    }
     }
 
     if (insertOpen) {
@@ -831,4 +865,20 @@ private fun PickTick(ticked: Boolean, onToggle: () -> Unit, modifier: Modifier =
             )
         }
     }
+}
+
+/** The two rows that are always there above the pages: the header and the page actions. */
+internal const val PAGES_FIXED_ROWS_DP = 48f + 48f + 1f
+
+/**
+ * How tall the folded-out view and canvas options may grow inside a pages sheet of [availableDp],
+ * before they scroll. A third of what the fixed rows leave, so the pages keep the rest.
+ */
+internal fun pagesOptionsMaxHeightDp(availableDp: Float): Float =
+    ((availableDp - PAGES_FIXED_ROWS_DP) / 3f).coerceAtLeast(0f)
+
+/** Height the page grid gets, with the options folded away or open at [optionsDp]. */
+internal fun pagesGridHeightDp(availableDp: Float, optionsDp: Float?): Float {
+    val options = optionsDp?.coerceAtMost(pagesOptionsMaxHeightDp(availableDp)) ?: 0f
+    return (availableDp - PAGES_FIXED_ROWS_DP - options).coerceAtLeast(0f)
 }
