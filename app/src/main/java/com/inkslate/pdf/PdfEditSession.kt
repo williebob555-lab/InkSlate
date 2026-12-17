@@ -83,6 +83,14 @@ internal class PdfEditSession private constructor(
             return session
         }
 
+        /**
+         * The length [file] goes back to before this session's next update, when one is held for
+         * it. Each update replaces the last rather than adding to it, so this - not the length on
+         * disk, which includes the previous update - is what the next save builds on.
+         */
+        @Synchronized
+        fun baseLengthIfHeld(file: File): Long? = current?.takeIf { it.matches(file) }?.baseLength
+
         /** Let go of the parsed copy - the document is closing, or has changed underneath us. */
         @Synchronized
         fun release(file: File? = null) {

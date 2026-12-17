@@ -41,8 +41,14 @@ data class NoteGrid(
         private val before: NoteGrid,
         private val contentInsets: Map<Cell, Pair<Float, Float>>
     ) {
+        // Every mark in a section shares its shift; a page of ten thousand marks asked for it ten
+        // thousand times after each pen-up, each answer walking the grid's rows.
+        private val shifts = HashMap<Cell, Pair<Float, Float>>()
+
         /** Signed translation of a whole object; never remap its points by separate memberships. */
-        fun shiftFor(cell: Cell): Pair<Float, Float> {
+        fun shiftFor(cell: Cell): Pair<Float, Float> = shifts.getOrPut(cell) { computeShift(cell) }
+
+        private fun computeShift(cell: Cell): Pair<Float, Float> {
             val resolved = before.clampCell(cell)
             val old = before.originOf(resolved)
             val next = grid.originOf(resolved)
@@ -113,24 +119,62 @@ data class NoteGrid(
         }
     }
 
-    /** Resolve only among explicit sections; writing beyond an edge grows the nearest section. */
-    fun cellAt(x: Float, y: Float): Cell {
-        require(x.isFinite() && y.isFinite())
-        requireValidDimensions()
-        val working = explicitRows()
-        var top = 0f
-        for ((index, row) in working.withIndex()) {
-            if (y < top + row.height || index == working.lastIndex) {
-                var left = 0f
-                for ((column, width) in row.columns.withIndex()) {
-                    if (x < left + width) return Cell(index, column)
-                    left += width
+    companion object {
+        /**
+         * [contents] reduced to one box per section, which [fitContents] fits exactly as it fits
+         * them all: a section is only ever asked for its leftmost and topmost edge and its
+         * furthest right and bottom. Refitting a dense page on every frame of a stroke went
+         * from ten thousand entries to a handful.
+         */
+        fun sections(contents: List<Content>): List<Content> {
+            val union = LinkedHashMap<Cell, FloatArray>()
+            for (c in contents) {
+                val u = union.getOrPut(c.cell) {
+                    floatArrayOf(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY)
                 }
-                return Cell(index, row.columns.lastIndex)
+                if (c.bounds.left < u[0]) u[0] = c.bounds.left
+                if (c.bounds.top < u[1]) u[1] = c.bounds.top
+                if (c.bounds.right > u[2]) u[2] = c.bounds.right
+                if (c.bounds.bottom > u[3]) u[3] = c.bounds.bottom
             }
-            top += row.height
+            return union.map { (cell, u) -> Content(cell, Box(u[0], u[1], u[2], u[3])) }
         }
-        error("Note Grid must have an explicit section")
+    }
+
+    /** Resolve only among explicit sections; writing beyond an edge grows the nearest section. */
+    fun cellAt(x: Float, y: Float): Cell = locator().cellAt(x, y)
+
+    /**
+     * [cellAt] for many points: the grid is checked and laid out once, not once per point.
+     * Placing every mark of a dense page after each pen-up validated and copied every row for
+     * each mark.
+     */
+    fun locator(): Locator {
+        requireValidDimensions()
+        return Locator(explicitRows())
+    }
+
+    class Locator internal constructor(private val rows: List<NoteGridRow>) {
+        private val bottoms = FloatArray(rows.size).also { b ->
+            var top = 0f
+            rows.forEachIndexed { i, row -> top += row.height; b[i] = top }
+        }
+        private val rights = rows.map { row ->
+            FloatArray(row.columns.size).also { r ->
+                var left = 0f
+                row.columns.forEachIndexed { i, w -> left += w; r[i] = left }
+            }
+        }
+
+        fun cellAt(x: Float, y: Float): Cell {
+            require(x.isFinite() && y.isFinite())
+            check(rows.isNotEmpty()) { "Note Grid must have an explicit section" }
+            var index = rows.lastIndex
+            for (i in rows.indices) if (y < bottoms[i]) { index = i; break }
+            val edges = rights[index]
+            for (column in edges.indices) if (x < edges[column]) return Cell(index, column)
+            return Cell(index, edges.lastIndex)
+        }
     }
 
     private fun explicitRows(): List<NoteGridRow> = rows

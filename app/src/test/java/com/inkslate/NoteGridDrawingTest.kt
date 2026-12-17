@@ -171,4 +171,47 @@ class NoteGridDrawingTest {
         assertEquals(listOf(remaining), view.strokesSnapshot())
         assertEquals(listOf(360f, 360f), view.canvas!!.noteGrid!!.rows[0].columns)
     }
+
+    @Test fun `a pen-up on a ten-thousand-mark grid page costs the stroke, not the page`() {
+        val view = view()
+        // A few sections, densely written, like a semester's notebook.
+        var grid = view.canvas!!.noteGrid!!
+        repeat(3) { grid = grid.addRow() }
+        view.canvas = view.canvas!!.copy(noteGrid = grid)
+        val marks = (0 until 10_000).map { i ->
+            val x = 10f + (i * 37 % 690); val y = 10f + (i * 53 % 860)
+            Stroke("m-$i", Stroke.Kind.FREEHAND, 0xFF000000.toInt(), 2f,
+                (0 until 40).map { k -> InkPoint(x + k * 0.5f, y + (k % 4), 2f) })
+        }
+        view.setStrokes(marks)
+        var previewNs = 0L; var commitNs = 0L
+        fun write(n: Int): Long {
+            previewNs = 0; commitNs = 0
+            val started = System.nanoTime()
+            repeat(n) { k ->
+                set(view, "live", arrayListOf(InkPoint(30f + k, 30f, 2f), InkPoint(60f + k, 34f, 2f)))
+                var t = System.nanoTime()
+                call(view, "updateNoteGridPreview")
+                call(view, "refreshNoteGridPreview")
+                previewNs += System.nanoTime() - t
+                t = System.nanoTime()
+                DrawingView::class.java.getDeclaredMethod("commitLive", Boolean::class.javaPrimitiveType)
+                    .apply { isAccessible = true }.invoke(view, false)
+                commitNs += System.nanoTime() - t
+            }
+            return (System.nanoTime() - started) / 1_000_000 / n
+        }
+        write(3)
+        val perStroke = write(30)
+        println("grid preview + pen-up on 10,000 marks: ${perStroke}ms per stroke " +
+            "(preview ${previewNs / 30_000}us, pen-up ${commitNs / 30_000}us)")
+        assertEquals(10_030 + 3, view.strokesSnapshot().size)
+        assertTrue("took ${perStroke}ms per stroke", perStroke < 25)
+        // Undo still takes exactly the last stroke back.
+        val before = view.strokesSnapshot()
+        view.undo()
+        assertEquals(before.size - 1, view.strokesSnapshot().size)
+        view.redo()
+        assertEquals(before.size, view.strokesSnapshot().size)
+    }
 }

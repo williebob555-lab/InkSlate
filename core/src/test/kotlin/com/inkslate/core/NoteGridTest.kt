@@ -308,4 +308,55 @@ class NoteGridTest {
     fun `nonfinite content cannot poison fitted dimensions`() {
         NoteGrid().fitContents(listOf(NoteGrid.Content(NoteGrid.Cell(0, 0), Box(0f, 0f, Float.NaN, 20f))))
     }
+
+    @Test fun `one box per section fits exactly as every mark does`() {
+        val random = java.util.Random(5)
+        var grid = NoteGrid()
+        repeat(6) { grid = grid.addColumn(0) }
+        repeat(4) { grid = grid.addRow() }
+        repeat(300) { round ->
+            val contents = (0 until random.nextInt(400) + 1).map {
+                val x = random.nextFloat() * 2600f - 100f
+                val y = random.nextFloat() * 1400f - 100f
+                NoteGrid.Content(grid.cellAt(x.coerceAtLeast(0f), y.coerceAtLeast(0f)),
+                    Box(x, y, x + random.nextFloat() * 300f, y + random.nextFloat() * 120f))
+            }
+            val pinned = if (round % 3 == 0) contents[random.nextInt(contents.size)].cell else null
+            val full = grid.fitContents(contents, pinnedCell = pinned)
+            val reduced = grid.fitContents(NoteGrid.sections(contents), pinnedCell = pinned)
+            assertEquals("round $round", full.grid, reduced.grid)
+            for (c in contents.map { it.cell }.distinct()) assertEquals(full.shiftFor(c), reduced.shiftFor(c))
+            if (round % 50 == 0) grid = full.grid
+        }
+    }
+
+    @Test fun `the batch locator finds the same section as asking point by point used to`() {
+        var grid = NoteGrid()
+        repeat(4) { grid = grid.addColumn(0) }
+        repeat(3) { grid = grid.addRow() }
+        grid = grid.copy(rows = grid.rows.mapIndexed { i, r -> r.copy(height = 150f + i * 37f) })
+        // The rule as it was written before, kept here as the reference.
+        fun reference(x: Float, y: Float): NoteGrid.Cell {
+            var top = 0f
+            for ((index, row) in grid.rows.withIndex()) {
+                if (y < top + row.height || index == grid.rows.lastIndex) {
+                    var left = 0f
+                    for ((column, width) in row.columns.withIndex()) {
+                        if (x < left + width) return NoteGrid.Cell(index, column)
+                        left += width
+                    }
+                    return NoteGrid.Cell(index, row.columns.lastIndex)
+                }
+                top += row.height
+            }
+            error("no rows")
+        }
+        val locate = grid.locator()
+        var y = -50f
+        while (y < 1500f) {
+            var x = -50f
+            while (x < 2500f) { assertEquals(reference(x, y), locate.cellAt(x, y)); x += 7.3f }
+            y += 5.1f
+        }
+    }
 }

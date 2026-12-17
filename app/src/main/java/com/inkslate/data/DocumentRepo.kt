@@ -1283,8 +1283,13 @@ class DocumentRepo(private val context: Context) {
         // Appending leaves what it supersedes behind, so it is right only while it is writing
         // less than a rewrite would, and only until the dead weight has built up.
         val compact = PristineStore.lastCompactSize(context, doc.file)
+        // Measured from where the update will start. A session held open rewinds the file before
+        // each update, so its previous update is replaced, not added to; measuring the file as it
+        // stood made every other save a full rewrite of a dense notebook (16MB, then 27MB with
+        // one update on it, over the limit, rewritten, and round again).
+        val buildsOn = com.inkslate.pdf.PdfEditSession.baseLengthIfHeld(doc.file) ?: doc.file.length()
         val append = APPEND_ENABLED && patch &&
-            (compact == 0L || doc.file.length() < compact * 3 / 2 + 256 * 1024)
+            (compact == 0L || buildsOn < compact * 3 / 2 + 256 * 1024)
 
         // What this write will actually bring up to date. A partial rewrite covers the pages it
         // rebuilds; a full one covers everything, whatever gets drawn while it runs.
@@ -1409,7 +1414,7 @@ class DocumentRepo(private val context: Context) {
                 EventLog.info(
                     "export",
                     "Wrote ${target.name} (${target.length() / 1024}KB) in ${now - started}ms " +
-                        "[payload ${encodedAt - started}ms, " +
+                        "[payload ${encodedAt - started}ms ${(payload?.size ?: 0) / 1024}KB, " +
                         "prepare ${backupAt - encodedAt}ms, pdf ${builtAt - sourcedAt}ms, " +
                         "check ${writtenAt - builtAt}ms, " +
                         "journal ${now - writtenAt}ms]" +

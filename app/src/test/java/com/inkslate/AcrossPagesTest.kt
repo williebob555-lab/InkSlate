@@ -230,4 +230,49 @@ class AcrossPagesTest {
         assertEquals(300f, sized.boxWidth, 3f)
         assertEquals(160f, sized.boxHeight, 3f)
     }
+
+    @Test fun `each drag of one selection is its own undo step`() {
+        val view = view(Tool.SELECT, box)
+        view.selectAll()
+        drag(view, view.pageToScreen(0, 300f, 650f), view.pageToScreen(0, 300f, 600f))   // up 50
+        val first = view.strokesSnapshot().single()
+        drag(view, view.pageToScreen(0, 300f, 600f), view.pageToScreen(0, 380f, 600f))   // right 80
+        val second = view.strokesSnapshot().single()
+        assertEquals(550f, first.points[0].y, 1f)
+        assertEquals(280f, second.points[0].x, 1f)
+        view.undo()
+        assertEquals("one undo goes back to where the first drag dropped it",
+            first.points[0].x, view.strokesSnapshot().single().points[0].x, 0.5f)
+        assertEquals(first.points[0].y, view.strokesSnapshot().single().points[0].y, 0.5f)
+        view.undo()
+        assertEquals(box.points[0].y, view.strokesSnapshot().single().points[0].y, 0.5f)
+        view.redo()
+        assertEquals(first.points[0].y, view.strokesSnapshot().single().points[0].y, 0.5f)
+        assertEquals(first.points[0].x, view.strokesSnapshot().single().points[0].x, 0.5f)
+    }
+
+    @Test fun `each drag of one selection is its own undo step on a note grid canvas`() {
+        val view = DrawingView(RuntimeEnvironment.getApplication()).apply {
+            canvas = com.inkslate.core.InkCanvas.startingAt(600f, 800f, background = "NOTE_GRID", ownPaper = true)
+                .copy(noteGrid = com.inkslate.core.NoteGrid(rows = listOf(com.inkslate.core.NoteGridRow(400f, listOf(300f, 300f)))))
+            layout(0, 0, 600, 800)
+            setPages(listOf(600f to 800f), resetView = true)
+            setStrokes(listOf(box.copy(points = listOf(InkPoint(40f, 60f, 2f), InkPoint(120f, 120f, 2f)))))
+            penConfig.tool = Tool.SELECT
+        }
+        view.selectAll()
+        val start = view.strokesSnapshot().single()
+        drag(view, view.pageToScreen(0, 80f, 90f), view.pageToScreen(0, 80f, 150f))
+        val first = view.strokesSnapshot().single()
+        drag(view, view.pageToScreen(0, first.boundsBox().centerX, first.boundsBox().centerY),
+            view.pageToScreen(0, first.boundsBox().centerX + 60f, first.boundsBox().centerY))
+        val second = view.strokesSnapshot().single()
+        println("start ${start.points[0]} first ${first.points[0]} second ${second.points[0]}")
+        assertNotEquals(first.points[0], second.points[0])
+        view.undo()
+        assertEquals("one undo goes back to where the first drag dropped it",
+            first.points[0], view.strokesSnapshot().single().points[0])
+        view.undo()
+        assertEquals(start.points[0], view.strokesSnapshot().single().points[0])
+    }
 }

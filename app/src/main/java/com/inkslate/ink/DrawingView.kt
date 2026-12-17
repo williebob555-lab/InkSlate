@@ -2050,13 +2050,54 @@ class DrawingView @JvmOverloads constructor(
     // preview without ever having to reverse changes to the document.
     private var noteGridPreview: NoteGrid.Fit? = null
     private var noteGridPreviewStrokes: List<Stroke>? = null
+    /** Bounds of [noteGridPreviewStrokes], index for index, so a frame need not measure them. */
+    private var noteGridPreviewBoxes: List<Box>? = null
     private var liveNoteGridCell: NoteGrid.Cell? = null
     private var noteGridPreviewDirty = false
-    private data class GridPreviewBase(
-        val grid: NoteGrid, val modelVersion: Long, val page: Int,
-        val strokes: List<Stroke>, val cells: Map<String, NoteGrid.Cell>, val contents: List<NoteGrid.Content>
-    )
-    private var noteGridPreviewBase: GridPreviewBase? = null
+
+    private fun bySection(contents: List<NoteGrid.Content>) = NoteGrid.sections(contents)
+
+    /**
+     * The page as the grid sees it - one box per section - kept up to date as marks are added.
+     *
+     * Rebuilt from every mark only when something other than new marks at the end changed (an
+     * erase, a move, the grid's layout). Writing adds to the end, so a stroke on a ten-thousand
+     * mark page extends one section's box instead of measuring the page again.
+     */
+    private class SectionSummary(val layout: NoteGrid, val page: Int) {
+        val marks = ArrayList<Stroke>()
+        val union = LinkedHashMap<NoteGrid.Cell, FloatArray>()
+        fun add(cell: NoteGrid.Cell, b: Box) {
+            val u = union.getOrPut(cell) {
+                floatArrayOf(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY)
+            }
+            if (b.left < u[0]) u[0] = b.left
+            if (b.top < u[1]) u[1] = b.top
+            if (b.right > u[2]) u[2] = b.right
+            if (b.bottom > u[3]) u[3] = b.bottom
+        }
+        fun sections(): List<NoteGrid.Content> =
+            union.map { (cell, u) -> NoteGrid.Content(cell, Box(u[0], u[1], u[2], u[3])) }
+    }
+
+    private var sectionSummary: SectionSummary? = null
+
+    private fun sectionsOf(grid: NoteGrid, page: Int): List<NoteGrid.Content> {
+        val layout = grid.copy(modifiedAt = 0L)
+        val current = strokes.filter { it.pageIndex == page }
+        val held = sectionSummary?.takeIf { it.layout == layout && it.page == page && it.marks.size <= current.size }
+        val stillPrefix = held != null && held.marks.indices.all { held.marks[it] === current[it] }
+        val s = if (held != null && stillPrefix) held else SectionSummary(layout, page).also { sectionSummary = it }
+        if (s.marks.size < current.size) {
+            val cellOf = cellsIn(grid)
+            for (i in s.marks.size until current.size) {
+                val mark = current[i]
+                s.add(cellOf(mark), noteBounds(mark))
+                s.marks += mark
+            }
+        }
+        return s.sections()
+    }
     private enum class GridControlKind { ADD_COLUMN, ADD_ROW, REMOVE }
     private data class GridControl(val kind: GridControlKind, val cell: NoteGrid.Cell, val x: Float, val y: Float)
     private var pressedGridControl: GridControl? = null
@@ -2181,8 +2222,8 @@ class DrawingView @JvmOverloads constructor(
     private fun clearNoteGridPreview() {
         noteGridPreview = null
         noteGridPreviewStrokes = null
+        noteGridPreviewBoxes = null
         noteGridPreviewDirty = false
-        noteGridPreviewBase = null
     }
 
     /**
@@ -2240,11 +2281,42 @@ class DrawingView @JvmOverloads constructor(
         }
     }
 
-    private fun gridCell(grid: NoteGrid, stroke: Stroke): NoteGrid.Cell {
-        val anchor = stroke.points.firstOrNull()
-        if (anchor != null) return grid.cellAt(anchor.x, anchor.y)
-        val bounds = noteBounds(stroke)
-        return grid.cellAt(bounds.centerX, bounds.centerY)
+    private fun gridCell(grid: NoteGrid, stroke: Stroke): NoteGrid.Cell = cellsIn(grid)(stroke)
+
+    /**
+     * Which section each mark belongs to under [grid], remembered per mark object for as long as
+     * the grid's layout is the same. Working it out for every mark of the page after each pen-up
+     * held the pen for 150-200ms on a ten-thousand-mark notebook.
+     */
+    private var cellCacheGrid: NoteGrid? = null
+    private var cellLocator: NoteGrid.Locator? = null
+    private val cellCache = HashMap<String, Pair<Stroke, NoteGrid.Cell>>()
+
+    private fun cellsIn(grid: NoteGrid): (Stroke) -> NoteGrid.Cell {
+        val layout = grid.copy(modifiedAt = 0L)
+        if (cellCacheGrid != layout) {
+            cellCache.clear()
+            cellCacheGrid = layout
+            cellLocator = grid.locator()
+        }
+        val locate = cellLocator!!
+        return { stroke ->
+            cellCache[stroke.id]?.takeIf { it.first === stroke }?.second ?: run {
+                val anchor = stroke.points.firstOrNull()
+                val cell = if (anchor != null) locate.cellAt(anchor.x, anchor.y) else {
+                    val b = noteBounds(stroke)
+                    locate.cellAt(b.centerX, b.centerY)
+                }
+                if (stroke.id != LIVE_ID) {
+                    if (cellCache.size > strokes.size * 2 + 256) {
+                        val present = strokes.mapTo(HashSet(strokes.size * 2)) { it.id }
+                        cellCache.keys.retainAll(present)
+                    }
+                    cellCache[stroke.id] = stroke to cell
+                }
+                cell
+            }
+        }
     }
 
     private fun gridContent(stroke: Stroke, cell: NoteGrid.Cell): NoteGrid.Content =
@@ -2280,6 +2352,8 @@ class DrawingView @JvmOverloads constructor(
         invalidate()
     }
 
+    private var noteGridPreviewVersion = -1L
+
     private fun refreshNoteGridPreview() {
         if (!noteGridPreviewDirty) return
         noteGridPreviewDirty = false
@@ -2288,26 +2362,30 @@ class DrawingView @JvmOverloads constructor(
         val points = live?.takeIf { it.isNotEmpty() } ?: return
         if (livePage != (slots.firstOrNull()?.index ?: 0)) return
         val cell = liveNoteGridCell ?: grid.cellAt(points.first().x, points.first().y).also { liveNoteGridCell = it }
-        val cachedBase = noteGridPreviewBase?.takeIf { it.grid == grid && it.modelVersion == model.version && it.page == livePage }
-        val base = cachedBase ?: run {
-                val pageStrokes = strokes.filter { it.pageIndex == livePage }
-                val cells = pageStrokes.associate { it.id to gridCell(grid, it) }
-                GridPreviewBase(grid, model.version, livePage, pageStrokes, cells,
-                    pageStrokes.map { gridContent(it, cells.getValue(it.id)) }).also { noteGridPreviewBase = it }
-            }
-        val contents = base.contents + gridContent(liveStroke(points), cell)
+        val contents = sectionsOf(grid, livePage) + gridContent(liveStroke(points), cell)
         val fit = grid.fitContents(contents, pinnedCell = cell)
         if (fit.grid == grid) {
             noteGridPreview = null
             noteGridPreviewStrokes = null
+            noteGridPreviewBoxes = null
             return
         }
-        if (cachedBase != null && noteGridPreview?.grid == fit.grid) return
+        if (noteGridPreview?.grid == fit.grid && noteGridPreviewVersion == model.version) return
         noteGridPreview = fit
-        noteGridPreviewStrokes = base.strokes.map { stroke ->
-            val (dx, dy) = fit.shiftFor(base.cells.getValue(stroke.id))
-            if (dx == 0f && dy == 0f) stroke else stroke.transformed(Matrix().apply { setTranslate(dx, dy) }, stroke.id)
+        noteGridPreviewVersion = model.version
+        // Only now, with the grid actually moving, is each mark looked at.
+        val pageStrokes = strokes.filter { it.pageIndex == livePage }
+        val cellOf = cellsIn(grid)
+        val shiftedBoxes = ArrayList<Box>(pageStrokes.size)
+        noteGridPreviewStrokes = pageStrokes.map { stroke ->
+            val (dx, dy) = fit.shiftFor(cellOf(stroke))
+            val b = noteBounds(stroke)
+            if (dx == 0f && dy == 0f) { shiftedBoxes += b; stroke } else {
+                shiftedBoxes += Box(b.left + dx, b.top + dy, b.right + dx, b.bottom + dy)
+                stroke.transformed(Matrix().apply { setTranslate(dx, dy) }, stroke.id)
+            }
         }
+        noteGridPreviewBoxes = shiftedBoxes
     }
 
     /** Room to pan into: a canvas can be scrolled past its edge, which is where it grows next. */
@@ -2749,10 +2827,29 @@ class DrawingView @JvmOverloads constructor(
 
     private fun now() = System.currentTimeMillis()
 
+    /**
+     * The very objects an edit added or removed. A value set hashed every point of every mark on
+     * the page to find them; the history holds the objects themselves.
+     */
+    private fun removeMarks(marks: List<Stroke>) {
+        if (marks.isEmpty()) return
+        val wanted = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>(marks.size * 2))
+            .apply { addAll(marks) }
+        val before = strokes.size
+        strokes.removeAll(wanted)
+        // A mark another device sent back as an equal copy is not the same object; those few
+        // are found the old way.
+        if (before - strokes.size < wanted.size) {
+            val ids = marks.mapTo(HashSet()) { it.id }
+            val leftover = marks.toSet()
+            strokes.removeAll { it.id in ids && it in leftover }
+        }
+    }
+
     fun undo() {
         abandonGridPreview()
         val op = undoStack.removeLastOrNull() ?: return
-        strokes.removeAll(op.added.toSet()); strokes.addAll(op.removed)
+        removeMarks(op.added); strokes.addAll(op.removed)
         op.canvasBefore?.let(::restoreGridCanvas)
         redoStack.add(op); clearSelection(); changed()
     }
@@ -2760,7 +2857,7 @@ class DrawingView @JvmOverloads constructor(
     fun redo() {
         abandonGridPreview()
         val op = redoStack.removeLastOrNull() ?: return
-        strokes.removeAll(op.removed.toSet()); strokes.addAll(op.added)
+        removeMarks(op.removed); strokes.addAll(op.added)
         op.canvasAfter?.let(::restoreGridCanvas)
         undoStack.add(op); clearSelection(); changed()
     }
@@ -3768,7 +3865,15 @@ class DrawingView @JvmOverloads constructor(
             val queryStarted = System.nanoTime()
             val preview = noteGridPreviewStrokes?.takeIf { slot.index == livePage }
             val hidden = editingTextId
-            val onPage = (preview?.filter { RectF.intersects(it.bounds(), localViewport) } ?: if (enhancementsReady) strokeRegions[slot.index]?.query(
+            val previewBoxes = noteGridPreviewBoxes
+            val onPage = (preview?.let { marks ->
+                if (previewBoxes == null || previewBoxes.size != marks.size) marks.filter { RectF.intersects(it.bounds(), localViewport) }
+                else marks.filterIndexed { i, _ ->
+                    val b = previewBoxes[i]
+                    b.right >= localViewport.left && b.left <= localViewport.right &&
+                        b.bottom >= localViewport.top && b.top <= localViewport.bottom
+                }
+            } ?: if (enhancementsReady) strokeRegions[slot.index]?.query(
                 com.inkslate.core.Box(
                     localViewport.left, localViewport.top,
                     localViewport.right, localViewport.bottom
@@ -6667,27 +6772,54 @@ class DrawingView @JvmOverloads constructor(
         val current = canvas ?: return op
         val savedGrid = current.noteGrid ?: return op
         val page = slots.firstOrNull()?.index ?: 0
-        val beforeById = strokes.associateByTo(LinkedHashMap()) { it.id }
-        op.added.forEach { beforeById.remove(it.id) }
-        op.removed.forEach { beforeById[it.id] = it }
-        val grid = if (savedGrid.manualSections || beforeById.values.any { it.pageIndex == page }) savedGrid else savedGrid.cleared()
-        val cells = strokes.filter { it.pageIndex == page }.associate { stroke ->
-            stroke.id to (overrides[stroke.id] ?: gridCell(grid, stroke))
+        // Whether the page held anything before this edit, without rebuilding the page as it was.
+        val addedIds = op.added.mapTo(HashSet()) { it.id }
+        val hadBefore = op.removed.any { it.pageIndex == page } ||
+            strokes.any { it.pageIndex == page && it.id !in addedIds }
+        val grid = if (savedGrid.manualSections || hadBefore) savedGrid else savedGrid.cleared()
+        // A new stroke is pinned to the section it was started in, which is nearly always the
+        // section it would be placed in anyway; only a disagreement needs every mark looked at.
+        val overridesAgree = overrides.all { (id, cell) ->
+            op.added.firstOrNull { it.id == id }?.let { cellsIn(grid)(it) == cell } == true
         }
-        val fit = grid.fitContents(strokes.filter { it.pageIndex == page }.map { gridContent(it, cells.getValue(it.id)) })
-        val stamp = maxOf(now(), grid.modifiedAt + 1L)
+        if (overridesAgree) {
+            // Usually nothing moves: the grid is the same size and no section's content has to
+            // be nudged in. Seen from one box per section, that is known without the marks.
+            val sections = sectionsOf(grid, page)
+            val quick = grid.fitContents(sections)
+            if (quick.grid == savedGrid && sections.all { quick.shiftFor(it.cell) == (0f to 0f) }) return op
+        }
+        val cellOf = cellsIn(grid)
+        val indices = ArrayList<Int>(strokes.size)
+        val contents = ArrayList<NoteGrid.Content>(strokes.size)
+        val cells = ArrayList<NoteGrid.Cell>(strokes.size)
         for (index in strokes.indices) {
             val stroke = strokes[index]
-            val cell = cells[stroke.id] ?: continue
-            val (dx, dy) = fit.shiftFor(cell)
-            if (dx != 0f || dy != 0f) {
-                strokes[index] = stroke.transformed(Matrix().apply { setTranslate(dx, dy) }, stroke.id)
-                    .copy(updatedUtc = stamp)
-            }
+            if (stroke.pageIndex != page) continue
+            val cell = overrides[stroke.id] ?: cellOf(stroke)
+            indices += index; cells += cell
+            contents += NoteGrid.Content(cell, noteBounds(stroke))
         }
-        val finalById = strokes.associateBy { it.id }
-        val added = strokes.filter { beforeById[it.id] != it }
-        val removed = beforeById.values.filter { finalById[it.id] != it }
+        val fit = grid.fitContents(bySection(contents))
+        val stamp = maxOf(now(), grid.modifiedAt + 1L)
+        // Only marks that actually move join the undo step beside the edit itself.
+        val movedBefore = ArrayList<Stroke>()
+        val movedAfter = HashMap<String, Stroke>()
+        for (k in indices.indices) {
+            val (dx, dy) = fit.shiftFor(cells[k])
+            if (dx == 0f && dy == 0f) continue
+            val index = indices[k]
+            val stroke = strokes[index]
+            val shifted = stroke.transformed(Matrix().apply { setTranslate(dx, dy) }, stroke.id)
+                .copy(updatedUtc = stamp)
+            strokes[index] = shifted
+            movedAfter[stroke.id] = shifted
+            if (stroke.id !in addedIds) movedBefore += stroke
+        }
+        val added = if (movedAfter.isEmpty()) op.added else
+            op.added.map { movedAfter[it.id] ?: it } +
+                movedBefore.map { movedAfter.getValue(it.id) }
+        val removed = if (movedBefore.isEmpty()) op.removed else op.removed + movedBefore
         val structuralChange = fit.grid != savedGrid
         if (!structuralChange) return Op(added, removed)
         val afterCanvas = current.copy(noteGrid = fit.grid.copy(modifiedAt = stamp))
