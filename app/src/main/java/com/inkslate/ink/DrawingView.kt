@@ -2185,6 +2185,61 @@ class DrawingView @JvmOverloads constructor(
         noteGridPreviewBase = null
     }
 
+    /**
+     * How much of what is in view is ready to be shown as it will finally look, 0 to 1.
+     *
+     * The editor covers a dense document with a progress bar until this reaches 1, so opening
+     * shows a blank page filling up a bar rather than marks arriving patch by patch - and the
+     * pieces that get it there (the page picture, the index of where marks are, tiles and
+     * outlines) are all prepared off the drawing thread, so the bar keeps moving.
+     */
+    var onInkProgress: ((Float) -> Unit)? = null
+    private var reportedInkProgress = -1f
+
+    /** Bumped when the marks are replaced, so a report about the marks before is never delivered. */
+    private var inkGeneration = 0
+
+    private fun reportInkProgress(progress: Float) {
+        if (progress == reportedInkProgress) return
+        reportedInkProgress = progress
+        val listener = onInkProgress ?: return
+        val generation = inkGeneration
+        post { if (generation == inkGeneration) listener(progress) }
+    }
+
+    private fun marksReplaced() {
+        inkGeneration++
+        reportedInkProgress = -1f
+    }
+
+    /** More visible marks lack an outline than one frame can afford to build. */
+    private fun outlinesMissing(marks: List<Stroke>): Boolean {
+        var missing = 0
+        for (s in marks) {
+            if (StrokeRasteriser.needsGeometry(s) && ++missing > OUTLINES_PER_FRAME) return true
+        }
+        return false
+    }
+
+    @Volatile private var outlineRequest: List<Stroke>? = null
+
+    private fun prepareOutlines(marks: List<Stroke>) {
+        if (outlineRequest != null) {
+            // One at a time; a newer view simply replaces what the running one will check next.
+            outlineRequest = marks.toList()
+            return
+        }
+        outlineRequest = marks.toList()
+        OUTLINE_EXECUTOR.execute {
+            while (true) {
+                val wanted = outlineRequest ?: break
+                StrokeRasteriser.prepare(wanted) { outlineRequest === wanted && indexWorkEnabled }
+                if (outlineRequest === wanted) { outlineRequest = null; break }
+            }
+            postInvalidateOnAnimation()
+        }
+    }
+
     private fun gridCell(grid: NoteGrid, stroke: Stroke): NoteGrid.Cell {
         val anchor = stroke.points.firstOrNull()
         if (anchor != null) return grid.cellAt(anchor.x, anchor.y)
@@ -2524,6 +2579,7 @@ class DrawingView @JvmOverloads constructor(
 
     fun setStrokes(list: List<Stroke>) {
         model.setStrokes(list)
+        marksReplaced()
         pageIndexDirty = true
         selection.clear()
         invalidate(); onSelectionChanged?.invoke(0)
@@ -2532,6 +2588,7 @@ class DrawingView @JvmOverloads constructor(
     /** Another view of the same document changed its marks. */
     internal fun peerMoved() {
         pageIndexDirty = true
+        marksReplaced()
         if (live != null) updateNoteGridPreview()
         // A selection can name a mark the other view has since erased; it is only ever ids, so
         // it quietly selects nothing rather than anything wrong, but the count on the toolbar
@@ -3562,6 +3619,10 @@ class DrawingView @JvmOverloads constructor(
         var vectorNs = 0L
         var drawnCount = 0
         val drawnPages = ArrayList<Int>(8)
+        // Whether this frame showed everything in view as it will finally look; see [onInkProgress].
+        var inkIncomplete = false
+        var tilesCold = 0
+        var tilesDrawn = 0
         canvas.drawColor(pageFilter.backdropColor)
         if (slots.isEmpty()) return
 
@@ -3717,6 +3778,9 @@ class DrawingView @JvmOverloads constructor(
             val focus = floatArrayOf(inkFocusX, inkFocusY)
             viewToPage.mapPoints(focus)
             val regionIndex = strokeRegions[slot.index]
+            if (!enhancementsReady || (regionIndex == null && strokesByPage[slot.index]?.isNotEmpty() == true)) {
+                inkIncomplete = true
+            }
             val pageFilters = layerFilters.filter { it.pageIndex == slot.index }
             val visibleOpacityIsFull = (0..2).all { index ->
                 val bit = 1 shl index
@@ -3734,8 +3798,14 @@ class DrawingView @JvmOverloads constructor(
             // Zooming far enough out on a dense notebook pushes the visible set beyond that
             // capacity; only then do background tiles take over and prevent cache churn.
             val exceedsVectorCache = onPage.size > StrokeRenderer.GEOMETRY_CACHE_CAPACITY
+            // Drawing directly needs every visible mark's outline. When many are missing - just
+            // zoomed in from a view that was on tiles - building them all here froze the frame
+            // for 100-180ms. Tiles keep showing (scaled until sharper ones arrive) while the
+            // outlines are built in the background, then the view moves to vectors.
+            val outlinesPending = !exceedsVectorCache && outlinesMissing(onPage)
+            if (outlinesPending) prepareOutlines(onPage)
             val cached = cacheEligible && enhancementsReady && regionIndex != null &&
-                exceedsVectorCache &&
+                (exceedsVectorCache || outlinesPending) &&
                 run {
                     val tiles = renderedInk ?: RenderedInk({ callback -> post { callback() } }, { postInvalidateOnAnimation() }).also { renderedInk = it }
                     val wholeView = Box(
@@ -3744,10 +3814,14 @@ class DrawingView @JvmOverloads constructor(
                         fullViewportDoc.right - slot.originX + slot.cropLeft,
                         fullViewportDoc.bottom - slot.originY + slot.cropTop)
                     val tileStarted = System.nanoTime()
+                    val coldBefore = RenderStats.tileColdMisses
+                    val hitsBefore = RenderStats.tileExactHits + RenderStats.tileRetainedHits
                     val result = tiles.draw(canvas, slot.index, wholeView, currentScale(), regionIndex,
                         pageFilter.filter, focus[0] - slot.originX + slot.cropLeft,
                         focus[1] - slot.originY + slot.cropTop, cameraMoving, visibleLayerMask)
                     tileNs += System.nanoTime() - tileStarted
+                    tilesCold += (RenderStats.tileColdMisses - coldBefore).toInt()
+                    tilesDrawn += (RenderStats.tileExactHits + RenderStats.tileRetainedHits - hitsBefore).toInt()
                     result
                 }
             if (!cached) {
@@ -3772,6 +3846,16 @@ class DrawingView @JvmOverloads constructor(
             canvas.restore()
         }
         canvas.restore()
+        if (tilesCold > 0) inkIncomplete = true
+        // Only a frame that repainted the whole view can say the whole view is ready.
+        if (clip.left <= 0 && clip.top <= 0 && clip.right >= width && clip.bottom >= height) {
+            val progress = when {
+                !inkIncomplete -> 1f
+                tilesCold > 0 -> 0.4f + 0.6f * tilesDrawn / (tilesDrawn + tilesCold).coerceAtLeast(1)
+                else -> 0.2f
+            }
+            reportInkProgress(progress)
+        }
 
         drawCarried(canvas)
 
@@ -6632,6 +6716,14 @@ class DrawingView @JvmOverloads constructor(
         /** One deliberately low-priority worker keeps large-document preparation bounded. */
         private const val ASYNC_REGION_STROKES = 240
         private const val REGION_COMPACT_CHANGES = 384
+        /** Outlines a frame may build itself; past this the tiles stay up while they are prepared. */
+        private const val OUTLINES_PER_FRAME = 96
+        private val OUTLINE_EXECUTOR = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+            Thread(task, "ink-outlines").apply {
+                priority = Thread.NORM_PRIORITY - 1
+                isDaemon = true
+            }
+        }
         private val REGION_EXECUTOR = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
             Thread(task, "ink-spatial-index").apply {
                 priority = Thread.MIN_PRIORITY

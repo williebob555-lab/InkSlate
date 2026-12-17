@@ -1,5 +1,6 @@
 package com.inkslate.core
 
+import kotlinx.serialization.builtins.serializer
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.Inflater
@@ -29,21 +30,233 @@ object InkPayload {
     private const val HEADER = 20
 
     /** Serialise, compress, and wrap - with the pictures the document shows. */
-    fun encode(doc: InkDocument): ByteArray {
-        val compact = doc.compacted()
-        return encodeText(compact.serialize(), Pictures.idsIn(compact))
-    }
+    fun encode(doc: InkDocument): ByteArray = withPicturesOf(doc, encodeHandwriting(doc))
+
+    /** [handwriting] from [encodeHandwriting], with the pictures [doc] shows carried after it. */
+    fun withPicturesOf(doc: InkDocument, handwriting: ByteArray): ByteArray =
+        withPictures(handwriting, Pictures.idsIn(doc))
+
+    /**
+     * The handwriting alone, compressed, reusing every block of marks that has not changed.
+     *
+     * This is written after every pause - into the document and into the working copy - and
+     * used to serialise and deflate every mark each time: 1.2s a save on an 8,000-mark page, the
+     * largest thing left in saving, and tens of megabytes of garbage under the pen. A page's
+     * marks are now cut into blocks at boundaries chosen by the marks themselves, so writing one
+     * stroke changes one block. Each block is deflated on its own and kept; a save deflates only
+     * the blocks it has not seen and joins the rest.
+     *
+     * The result is the same format every build reads: one zlib stream of the same JSON. Blocks
+     * end on a full flush, which is what makes them joinable, and the checksums of the joined
+     * text are combined from the blocks' own rather than computed by reading it all again.
+     */
+    fun encodeHandwriting(doc: InkDocument): ByteArray = Blocks.encode(doc.compacted())
 
     /**
      * Wrap handwriting that has already been serialised.
      *
-     * The autosave writes the same document out as text moments before every save, and building
-     * it a second time is a quarter of a second of pure repetition on a document with a term of
-     * work in it. The caller is responsible for the text being this document; see
-     * [InkJournal.textFor], which only hands back text it built from the very same instance.
+     * Kept for callers holding text from elsewhere; the editor's own saves go through
+     * [encodeHandwriting], which does not need the whole document as one string.
      */
     fun encodeText(json: String, pictures: Set<String> = emptySet()): ByteArray =
         withPictures(wrap(json), pictures)
+
+    private object Blocks {
+        private class Segment(val deflated: ByteArray, val rawLength: Long, val crc: Long, val adler: Long)
+        private class Cached(val marks: List<Stroke>, val segment: Segment)
+
+        /** A block ends after a mark whose id hashes to this residue, or at [MAX_BLOCK] marks. */
+        private const val BOUNDARY_MASK = 127
+        private const val MAX_BLOCK = 512
+        private const val CACHE_BYTES = 24L shl 20
+
+        private var cachedBytes = 0L
+        private val cache = object : LinkedHashMap<Long, Cached>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Cached>): Boolean {
+                if (cachedBytes <= CACHE_BYTES) return false
+                cachedBytes -= eldest.value.segment.deflated.size
+                return true
+            }
+        }
+
+        @Synchronized
+        fun encode(doc: InkDocument): ByteArray {
+            val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+            try {
+                val parts = ArrayList<Segment>()
+                val glue = StringBuilder()
+                fun flushGlue() {
+                    if (glue.isEmpty()) return
+                    parts += compress(deflater, glue.toString().toByteArray(Charsets.UTF_8))
+                    glue.setLength(0)
+                }
+
+                // The pages first, then everything else the document holds, as one object.
+                glue.append("{\"pages\":{")
+                var firstPage = true
+                for ((page, marks) in doc.pages) {
+                    if (!firstPage) glue.append(',')
+                    firstPage = false
+                    glue.append(InkDocument.JSON.encodeToString(String.serializer(), page)).append(":[")
+                    var start = 0
+                    var firstBlock = true
+                    while (start < marks.size) {
+                        var end = start
+                        while (end < marks.size) {
+                            val id = marks[end].id
+                            end++
+                            if ((id.hashCode() and BOUNDARY_MASK) == 0 || end - start >= MAX_BLOCK) break
+                        }
+                        if (!firstBlock) glue.append(',')
+                        firstBlock = false
+                        flushGlue()
+                        parts += block(deflater, marks.subList(start, end))
+                        start = end
+                    }
+                    glue.append(']')
+                }
+                glue.append('}')
+                val rest = doc.copy(pages = emptyMap()).serialize()
+                if (rest.length > 2) glue.append(',').append(rest, 1, rest.length) else glue.append('}')
+                flushGlue()
+
+                // The last block of the stream: empty, and marked final.
+                deflater.setInput(ByteArray(0))
+                deflater.finish()
+                val tail = java.io.ByteArrayOutputStream(16)
+                val buffer = ByteArray(64)
+                while (!deflater.finished()) tail.write(buffer, 0, deflater.deflate(buffer))
+
+                var rawLength = 0L
+                var crc = 0L
+                var adler = 1L
+                var compressed = 0
+                for (p in parts) {
+                    crc = crc32Combine(crc, p.crc, p.rawLength)
+                    adler = adler32Combine(adler, p.adler, p.rawLength)
+                    rawLength += p.rawLength
+                    compressed += p.deflated.size
+                }
+                require(rawLength <= MAX_RAW) { "handwriting larger than a payload can carry" }
+
+                val out = ByteArray(HEADER + 2 + compressed + tail.size() + 4)
+                MAGIC.copyInto(out, 0)
+                out[8] = VERSION.toByte()
+                writeInt(out, 12, rawLength.toInt())
+                writeInt(out, 16, crc.toInt())
+                var at = HEADER
+                // zlib's own two-byte header, then the raw blocks, then its Adler-32.
+                out[at++] = 0x78; out[at++] = 0x9C.toByte()
+                for (p in parts) { p.deflated.copyInto(out, at); at += p.deflated.size }
+                tail.toByteArray().copyInto(out, at); at += tail.size()
+                writeInt(out, at, adler.toInt())
+                return out
+            } finally {
+                deflater.end()
+            }
+        }
+
+        /** A block of marks, from the cache when it holds these very objects in this order. */
+        private fun block(deflater: Deflater, marks: List<Stroke>): Segment {
+            var key = marks.size.toLong()
+            for (m in marks) key = key * 1_000_003L + System.identityHashCode(m)
+            cache[key]?.let { hit ->
+                if (hit.marks.size == marks.size && hit.marks.indices.all { hit.marks[it] === marks[it] }) {
+                    return hit.segment
+                }
+            }
+            val text = StringBuilder()
+            marks.forEachIndexed { i, m ->
+                if (i > 0) text.append(',')
+                text.append(InkDocument.JSON.encodeToString(Stroke.serializer(), m))
+            }
+            val segment = compress(deflater, text.toString().toByteArray(Charsets.UTF_8))
+            cache.remove(key)?.let { cachedBytes -= it.segment.deflated.size }
+            cache[key] = Cached(marks.toList(), segment)
+            cachedBytes += segment.deflated.size
+            // Evicting happens on insertion; a large block may need a second look.
+            if (cachedBytes > CACHE_BYTES) {
+                val it = cache.entries.iterator()
+                while (cachedBytes > CACHE_BYTES && it.hasNext()) {
+                    val e = it.next()
+                    if (e.key == key) continue
+                    cachedBytes -= e.value.segment.deflated.size
+                    it.remove()
+                }
+            }
+            return segment
+        }
+
+        /** Deflate [raw] on its own: a full flush leaves nothing later blocks could refer back to. */
+        private fun compress(deflater: Deflater, raw: ByteArray): Segment {
+            val out = java.io.ByteArrayOutputStream(raw.size / 6 + 64)
+            val buffer = ByteArray(16 * 1024)
+            deflater.setInput(raw)
+            while (true) {
+                val n = deflater.deflate(buffer, 0, buffer.size, Deflater.FULL_FLUSH)
+                out.write(buffer, 0, n)
+                if (n < buffer.size && deflater.needsInput()) break
+            }
+            val crc = CRC32().apply { update(raw) }.value
+            val adler = java.util.zip.Adler32().apply { update(raw) }.value
+            return Segment(out.toByteArray(), raw.size.toLong(), crc, adler)
+        }
+    }
+
+    /** zlib's crc32_combine: the CRC of A+B from the CRCs of A and B and the length of B. */
+    internal fun crc32Combine(crc1: Long, crc2: Long, len2: Long): Long {
+        if (len2 <= 0) return crc1
+        val even = LongArray(32)
+        val odd = LongArray(32)
+        odd[0] = 0xEDB88320L
+        var row = 1L
+        for (n in 1 until 32) { odd[n] = row; row = row shl 1 }
+        gf2Square(even, odd)
+        gf2Square(odd, even)
+        var c = crc1
+        var len = len2
+        do {
+            gf2Square(even, odd)
+            if (len and 1L != 0L) c = gf2Times(even, c)
+            len = len shr 1
+            if (len == 0L) break
+            gf2Square(odd, even)
+            if (len and 1L != 0L) c = gf2Times(odd, c)
+            len = len shr 1
+        } while (len != 0L)
+        return (c xor crc2) and 0xFFFFFFFFL
+    }
+
+    private fun gf2Times(mat: LongArray, vec: Long): Long {
+        var sum = 0L
+        var v = vec
+        var i = 0
+        while (v != 0L) {
+            if (v and 1L != 0L) sum = sum xor mat[i]
+            v = v ushr 1
+            i++
+        }
+        return sum
+    }
+
+    private fun gf2Square(square: LongArray, mat: LongArray) {
+        for (n in 0 until 32) square[n] = gf2Times(mat, mat[n])
+    }
+
+    /** zlib's adler32_combine. */
+    internal fun adler32Combine(adler1: Long, adler2: Long, len2: Long): Long {
+        val base = 65521L
+        val rem = len2 % base
+        var sum1 = adler1 and 0xFFFF
+        var sum2 = (rem * sum1) % base
+        sum1 += (adler2 and 0xFFFF) + base - 1
+        sum2 += ((adler1 shr 16) and 0xFFFF) + ((adler2 shr 16) and 0xFFFF) + base - rem
+        if (sum1 >= base) sum1 -= base
+        if (sum1 >= base) sum1 -= base
+        if (sum2 >= (base shl 1)) sum2 -= (base shl 1)
+        if (sum2 >= base) sum2 -= base
+        return sum1 or (sum2 shl 16)
+    }
 
     private fun wrap(json: String): ByteArray {
         val raw = json.toByteArray(Charsets.UTF_8)

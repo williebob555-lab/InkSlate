@@ -1234,9 +1234,8 @@ class DocumentRepo(private val context: Context) {
             else -> {
                 // Pictures an older build kept beside the document go inside it from now on.
                 com.inkslate.core.Pictures.adoptLegacy(doc.file)
-                journal.textFor(ink)?.let {
-                    com.inkslate.core.InkPayload.encodeText(it, com.inkslate.core.Pictures.idsIn(ink))
-                } ?: com.inkslate.core.InkPayload.encode(ink)
+                journal.payloadFor(ink)?.let { com.inkslate.core.InkPayload.withPicturesOf(ink, it) }
+                    ?: com.inkslate.core.InkPayload.encode(ink)
             }
         }
         val encodedAt = System.currentTimeMillis()
@@ -1552,9 +1551,7 @@ class DocumentRepo(private val context: Context) {
                 // this app can pick the handwriting out of. Flattening deliberately omits it:
                 // that mode exists to produce something that cannot be edited.
                 val payload = if (flatten) null else {
-                    journal.textFor(doc.ink)?.let {
-                        com.inkslate.core.InkPayload.encodeText(it, com.inkslate.core.Pictures.idsIn(doc.ink))
-                    }
+                    journal.payloadFor(doc.ink)?.let { com.inkslate.core.InkPayload.withPicturesOf(doc.ink, it) }
                         ?: com.inkslate.core.InkPayload.encode(doc.ink)
                 }
                 InkExporter.exportPdf(sourceForExport, target, exportInk, format, embed = payload)

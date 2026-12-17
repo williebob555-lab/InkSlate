@@ -201,7 +201,7 @@ class InkJournal(root: File) {
             if (current.isFile && strokeCount(file) == doc.totalStrokes) {
                 current.copyTo(copy, overwrite = true)
             } else {
-                copy.writeText(doc.compacted().serialize())
+                copy.writeBytes(encoded(doc))
             }
             writeMeta(file, doc.totalStrokes)
             prune(dir)
@@ -388,8 +388,16 @@ class InkJournal(root: File) {
 
     // ---- io ------------------------------------------------------------------
 
-    private fun read(f: File): InkDocument? =
-        runCatching { if (f.isFile) InkDocument.parse(f.readText()) else null }.getOrNull()
+    /**
+     * A working copy or a version, in either form: the compressed handwriting this build writes,
+     * or the plain JSON earlier builds wrote and history may still hold.
+     */
+    private fun read(f: File): InkDocument? = runCatching {
+        if (!f.isFile) return@runCatching null
+        val bytes = f.readBytes()
+        if (com.inkslate.core.InkPayload.looksLikePayload(bytes)) com.inkslate.core.InkPayload.decode(bytes)
+        else InkDocument.parse(String(bytes, Charsets.UTF_8))
+    }.getOrNull()
 
     /**
      * The exact text last written for [doc], if it is still that document.
@@ -398,21 +406,33 @@ class InkJournal(root: File) {
      * the only way this matches is if the very object that was serialised is the one being asked
      * about. Held for one document at a time - the editor has one open.
      */
-    fun textFor(doc: InkDocument): String? =
-        if (lastSerialised?.first === doc) lastSerialised?.second else null
+    /**
+     * The compressed handwriting last written for exactly [doc], if that is what it was.
+     *
+     * The save that follows an autosave carries the same handwriting inside the document; this
+     * hands it over instead of building it again.
+     */
+    fun payloadFor(doc: InkDocument): ByteArray? =
+        lastEncoded?.takeIf { it.first === doc }?.second
 
-    private var lastSerialised: Pair<InkDocument, String>? = null
+    private var lastEncoded: Pair<InkDocument, ByteArray>? = null
+
+    private fun encoded(doc: InkDocument): ByteArray {
+        lastEncoded?.let { (held, bytes) -> if (held === doc) return bytes }
+        return com.inkslate.core.InkPayload.encodeHandwriting(doc).also { lastEncoded = doc to it }
+    }
 
     private fun write(target: File, doc: InkDocument): Boolean = runCatching {
-        // Once. Serialising a document with a term of handwriting in it is the expensive part of
-        // an autosave, and this used to do it again for the fallback path.
-        val text = doc.compacted().serialize()
-        lastSerialised = doc to text
+        // Compressed, and built block by block from what earlier saves already compressed: the
+        // working copy used to be the whole document as text, serialised in full and written in
+        // full after every pause - tens of megabytes for a dense notebook - and copied in full
+        // again into the history each time.
+        val bytes = encoded(doc)
         val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeText(text)
+        tmp.writeBytes(bytes)
         if (target.exists()) target.delete()
         if (!tmp.renameTo(target)) {
-            target.writeText(text)
+            target.writeBytes(bytes)
             tmp.delete()
         }
         true

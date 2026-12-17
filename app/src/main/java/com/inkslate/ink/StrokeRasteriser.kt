@@ -32,30 +32,51 @@ open class StrokeRenderer(private val retainGeometry: Boolean = true) {
      * frame is what made a page full of writing stutter: the cost grew with everything ever
      * drawn, not with what changed. Strokes are immutable, so the result can simply be kept.
      */
-    private class Geometry(val path: Path, val bounds: RectF)
+    private class Geometry(val stroke: Stroke?, val path: Path, val bounds: RectF)
 
+    /**
+     * Keyed by id, and kept only for the very object it was built from.
+     *
+     * Marks are immutable - moving or editing one makes a new object - so the object itself says
+     * whether an outline is still right. The key used to be a string built from a dozen fields,
+     * made afresh for every visible mark on every frame: two thousand strings a frame when
+     * zoomed in on a dense notebook.
+     */
     private val geometryCache = object : LruCache<String, Geometry>(GEOMETRY_CACHE_CAPACITY) {}
 
-    /** Identity plus everything that changes the geometry. */
-    private fun keyOf(s: Stroke): String {
-        // Position is part of the key: dragging a selection rewrites strokes in place, and two
-        // frames landing in the same millisecond would otherwise share a cache entry.
-        val first = s.points.firstOrNull()
-        val last = s.points.lastOrNull()
-        return "${s.id}|${s.updatedUtc}|${s.points.size}|${s.baseWidth}|${s.brush.ordinal}|" +
-            "${s.rotation}|${s.textSize}|${s.boxWidth}|" +
-            "${first?.x}:${first?.y}|${last?.x}:${last?.y}"
+    private fun geometryOf(s: Stroke): Geometry {
+        if (!retainGeometry) return Geometry(null, if (s.usesOutlineRender) s.toOutlinePath() else s.toPath(), RectF())
+        geometryCache.get(s.id)?.let { if (it.stroke === s) { RenderStats.cacheHits++; return it } }
+        RenderStats.cacheMisses++
+        return build(s).also { geometryCache.put(s.id, it) }
     }
 
-    private fun geometryOf(s: Stroke): Geometry {
-        if (!retainGeometry) return Geometry(if (s.usesOutlineRender) s.toOutlinePath() else s.toPath(), RectF())
-        val key = keyOf(s)
-        geometryCache.get(key)?.let { RenderStats.cacheHits++; return it }
-        RenderStats.cacheMisses++
-        val path = if (s.usesOutlineRender) s.toOutlinePath() else s.toPath()
-        val g = Geometry(path, s.bounds())
-        geometryCache.put(key, g)
-        return g
+    private fun build(s: Stroke) =
+        Geometry(s, if (s.usesOutlineRender) s.toOutlinePath() else s.toPath(), s.bounds())
+
+    /** Whether drawing [s] now would have to build its outline first. */
+    fun needsGeometry(s: Stroke): Boolean =
+        retainGeometry && geometryCache.get(s.id)?.stroke !== s
+
+    /**
+     * Build the outlines [strokes] are missing, off the drawing thread.
+     *
+     * Zooming in from a view of the whole notebook moves from prepared tiles to drawing marks
+     * directly, and the first frame used to build every visible outline itself - two thousand of
+     * them, 100-180ms with the screen frozen. The view keeps showing tiles while this runs.
+     * [stillWanted] is asked between marks so a superseded request stops early.
+     */
+    fun prepare(strokes: List<Stroke>, stillWanted: () -> Boolean = { true }): Int {
+        if (!retainGeometry) return 0
+        var built = 0
+        for ((i, s) in strokes.withIndex()) {
+            if (i and 31 == 0 && !stillWanted()) break
+            if (!needsGeometry(s)) continue
+            val g = runCatching { build(s) }.getOrNull() ?: continue
+            geometryCache.put(s.id, g)
+            built++
+        }
+        return built
     }
 
     /** Cached bounds, for viewport culling and hit tests on the drawing hot path. */

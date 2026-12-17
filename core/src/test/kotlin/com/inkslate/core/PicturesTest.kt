@@ -79,7 +79,10 @@ class PicturesTest {
         val plain = docShowing().copy(pages = emptyMap())
         val payload = InkPayload.encode(plain)
         assertTrue(InkPayload.pictureIds(payload).isEmpty())
-        assertTrue(payload.contentEquals(InkPayload.encodeText(plain.compacted().serialize())))
+        // No picture section, and the same handwriting as the plain one-stream encoding. (The
+        // bytes themselves differ now: the stream is joined from separately deflated blocks.)
+        assertTrue(payload.contentEquals(InkPayload.encodeHandwriting(plain)))
+        assertEquals(InkPayload.decode(InkPayload.encodeText(plain.compacted().serialize())), InkPayload.decode(payload))
     }
 
     @Test

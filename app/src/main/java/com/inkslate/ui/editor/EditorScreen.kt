@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -198,6 +201,16 @@ fun EditorScreen(
     var damaged by remember(doc) { mutableStateOf(false) }
     var layout by remember { mutableStateOf(if (com.inkslate.AppFlavor.musicView) PageLayout.SINGLE else PageLayout.VERTICAL) }
     var strokesLoaded by remember { mutableStateOf(false) }
+    // A dense document opens behind a progress bar and appears whole, rather than freezing or
+    // arriving patch by patch. Only on opening: a reload because another device wrote the file
+    // must not blank the page someone is working on.
+    var inkProgress by remember { mutableStateOf(0f) }
+    var inkRevealed by remember(file.absolutePath) { mutableStateOf(false) }
+    LaunchedEffect(file.absolutePath) {
+        // Never a trap: whatever is still being prepared, the page is handed over after this.
+        kotlinx.coroutines.delay(OPENING_COVER_LIMIT_MS)
+        inkRevealed = true
+    }
     var positionRestored by remember { mutableStateOf(false) }
     /**
      * The camera to put back once the pages exist, and the page to fall back to.
@@ -2597,7 +2610,9 @@ fun EditorScreen(
                         onRelease = { it.setImageDrawable(null) },
                         modifier = Modifier.fillMaxSize()
                     )
-                } ?: Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                } ?: if (DrawingView.fitWholePage) {
+                    Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                } else Unit
                 else -> AndroidView(
                     factory = { ctx ->
                         DrawingView(ctx).also { view ->
@@ -2614,6 +2629,10 @@ fun EditorScreen(
                                 writeState = WriteState.UNSAVED
                             }
                             view.onInputModeChanged = { mode -> tools.onModeChanged(mode) }
+                            view.onInkProgress = { p ->
+                                inkProgress = p
+                                if (p >= 1f && strokesLoaded) inkRevealed = true
+                            }
                             view.onCanvasGrew = { grown ->
                                 // Held in memory and autosaved; the document's page is only
                                 // actually resized when the document is written.
@@ -2899,6 +2918,15 @@ fun EditorScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            if (loadError == null && !inkRevealed && !DrawingView.fitWholePage) {
+                val stage = when {
+                    doc == null -> 0.1f
+                    !strokesLoaded -> 0.3f
+                    else -> 0.35f + 0.65f * inkProgress
+                }
+                OpeningCover(file.name, stage)
             }
 
             val surface = slot.view
@@ -3802,3 +3830,39 @@ private const val IDLE_BEFORE_WRITE_MS = 1200L
  * it. Longer than the link's own patience with a silent device, which then carries on without it.
  */
 private const val REARRANGE_WAIT_MS = 40_000L
+
+/** How long a document may stay behind the opening cover, whatever is still being prepared. */
+private const val OPENING_COVER_LIMIT_MS = 20_000L
+
+/**
+ * A blank page and a bar while a document's ink is prepared, so it appears whole.
+ *
+ * It takes touches, so nothing is written on a page that is not shown yet.
+ */
+@Composable
+private fun OpeningCover(name: String, progress: Float) {
+    val shown by androidx.compose.animation.core.animateFloatAsState(progress, label = "opening")
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { change -> change.consume() }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "Opening $name",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { shown },
+                modifier = Modifier.padding(top = 16.dp).width(280.dp)
+            )
+        }
+    }
+}
