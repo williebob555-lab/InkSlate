@@ -16,6 +16,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.background
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
@@ -201,6 +203,7 @@ fun EditorScreen(
     var damaged by remember(doc) { mutableStateOf(false) }
     var layout by remember { mutableStateOf(if (com.inkslate.AppFlavor.musicView) PageLayout.SINGLE else PageLayout.VERTICAL) }
     var strokesLoaded by remember { mutableStateOf(false) }
+    val toolbarDrop = remember { com.inkslate.ink.ToolbarDrop() }
     // A dense document opens behind a progress bar and appears whole, rather than freezing or
     // arriving patch by patch. Only on opening: a reload because another device wrote the file
     // must not blank the page someone is working on.
@@ -2359,182 +2362,203 @@ fun EditorScreen(
                 } else if (toolsShown) {
                 // Asked for afresh after every change: undo alters it without selecting anything.
                 val chosenText = remember(selectedText, selectionCount, undoTick) { drawingView.value?.selectedText() }
-                ToolBar(
-                    state = tools,
-                    clipboard = clipboard,
-                    onPasteClip = { pasteClip(drawingView.value, it) },
-                    above = above,
-                    selectionCount = selectionCount,
-                    canCrop = canCrop,
-                    cropping = cropping,
-                    shapesOpen = trayOpen,
-                    textOptions = chosenText?.let { text -> {
-                        com.inkslate.editor.TextOptions(
-                            com.inkslate.editor.TextLook.of(text), tools.customColors, ::restyleSelectedText, { pickingTextColour = it }
+                // Dropping a selection anywhere on the bar deletes it (the clipboard inside it
+                // still copies); the bar says so while something is held over it.
+                Box(Modifier.onGloballyPositioned { c ->
+                    val b = c.boundsInWindow()
+                    toolbarDrop.boundsInWindow = android.graphics.RectF(b.left, b.top, b.right, b.bottom)
+                }) {
+                    ToolBar(
+                        state = tools,
+                        clipboard = clipboard,
+                        onPasteClip = { pasteClip(drawingView.value, it) },
+                        above = above,
+                        selectionCount = selectionCount,
+                        canCrop = canCrop,
+                        cropping = cropping,
+                        shapesOpen = trayOpen,
+                        textOptions = chosenText?.let { text -> {
+                            com.inkslate.editor.TextOptions(
+                                com.inkslate.editor.TextLook.of(text), tools.customColors, ::restyleSelectedText, { pickingTextColour = it }
+                            )
+                        } },
+                        actions = ToolBarActions(
+                            onChanged = {
+                                val before = drawingView.value?.tool
+                                // Choosing a toolbar tool deliberately supersedes temporary Select.
+                                oneShotSelection = null
+                                // A ruler turned on from here is laid on this document.
+                                if (tools.rulerVisible) tools.rulerOwner = host
+                                tools.applyTo(drawingView.value)
+                                // Picking another tool puts a shape away; changing the pen's
+                                // colour or width does not.
+                                if (before != null && before != drawingView.value?.tool) {
+                                    drawingView.value?.disarmPlacement()
+                                }
+                            },
+                            onUndo = { drawingView.value?.undo(); dirty = true; undoTick++ },
+                            onRedo = { drawingView.value?.redo(); dirty = true; undoTick++ },
+                            canUndo = canUndo,
+                            canRedo = canRedo,
+                            page = page,
+                            pageCount = d.pageCount,
+                            pageBookmarked = bookmarks.any { it.page == page },
+                            onPreviousPage = { drawingView.value?.goToPage(page - 1) },
+                            onNextPage = { drawingView.value?.goToPage(page + 1) },
+                            onOpenPageNavigation = { navigatorTab = if (outline?.isEmpty() == true || bookmarks.isNotEmpty()) NavigatorTab.BOOKMARKS else NavigatorTab.CONTENTS },
+                            onTogglePageBookmark = {
+                                if (bookmarks.any { it.page == page }) {
+                                    d.ink = d.ink.withBookmarkRemoved(page)
+                                    bookmarks = d.ink.bookmarks
+                                    persistWorking()
+                                } else {
+                                    bookmarkPrompt = page
+                                }
+                            },
+                            selectionEditing = placedSettings != null,
+                            selectionProperties = com.inkslate.core.SelectionProperties.of(
+                                drawingView.value?.selectedStrokes().orEmpty()),
+                            onTransferSelectionLayer = { layer, copy ->
+                                endPlacedSettings()
+                                drawingView.value?.transferSelectionLayer(layer, copy)
+                                if (tools.visibleLayerMask and layer == 0) tools.toggleLayerVisibility(layer)
+                                val index = Integer.numberOfTrailingZeros(layer)
+                                if (tools.layerOpacities[index] == 0f) tools.setLayerOpacity(layer, 1f)
+                                tools.applyTo(drawingView.value)
+                                dirty = true; undoTick++
+                            },
+                            onRestyleSelection = { color, width ->
+                                endPlacedSettings()
+                                drawingView.value?.restyleSelectedAppearance(color, width)
+                                dirty = true; undoTick++
+                            },
+                            onDeleteSelection = {
+                                drawingView.value?.deleteSelection(); dirty = true; undoTick++
+                                finishOneShotSelection()
+                            },
+                            onDuplicateSelection = {
+                                drawingView.value?.duplicateSelection(); dirty = true; undoTick++
+                            },
+                            onCopySelection = {
+                                val n = drawingView.value?.copySelection() ?: 0
+                                scope.launch {
+                                    snackbar.showSnackbar("Copied $n object${if (n == 1) "" else "s"} - Paste is next to Undo")
+                                }
+                            },
+                            onCutSelection = {
+                                val n = drawingView.value?.cutSelection() ?: 0
+                                dirty = true; undoTick++
+                                finishOneShotSelection()
+                                scope.launch {
+                                    snackbar.showSnackbar("Cut $n object${if (n == 1) "" else "s"} - Paste is next to Undo")
+                                }
+                            },
+                            onClearSelection = {
+                                drawingView.value?.clearSelection()
+                                finishOneShotSelection()
+                            },
+                            onPaste = { pasteClip(drawingView.value, com.inkslate.editor.ClipboardHistory.latest) },
+                            canPaste = canPaste,
+                            onCycleMode = { held ->
+                                tools.advanceMode(drawingView.value, held)
+                            },
+                            onSetButtonAction = { action ->
+                                tools.setActionFor(tools.activeMode, action)
+                                tools.applyTo(drawingView.value)
+                            },
+                            onEditPressureCurve = { pressureCurveOpen = true },
+                            onToggleShapes = { if (trayOpen && selectionCount == 0) closeTray() else openTray() },
+                            // Text selected: Edit opens it in the text editor, where its words, look
+                            // and link are changed.
+                            onEditText = selectedText?.let {
+                                {
+                                    // Asked for afresh: it may have been moved or restyled since.
+                                    val view = drawingView.value
+                                    val t = view?.selectedText()
+                                    if (view != null && t != null) {
+                                        openTextBox(view, DrawingView.TextRequest(t.pageIndex, 0f, 0f, t))
+                                    }
+                                }
+                            },
+                            onEditTable = if (tableSelected) ({
+                                drawingView.value?.selectedStrokes()?.singleOrNull()?.takeIf { it.kind == com.inkslate.core.Stroke.Kind.TABLE }
+                                    ?.let { cellPrompt = CellPromptRequest(it, 0, 0) }
+                            }) else null,
+                            onEditStamp = selectedStamp?.let { tag ->
+                                {
+                                    armedSettings = null
+                                    drawingView.value?.beginStampEdit()
+                                    placedSettings = drawingView.value?.selectedStamp() ?: tag
+                                }
+                            },
+                            onInsertPicture = {
+                                runCatching { picturePicker.launch("image/*") }.onFailure {
+                                    scope.launch {
+                                        snackbar.showSnackbar("No picture picker on this device")
+                                    }
+                                }
+                            },
+                            onTakePhoto = { takePhoto() },
+                            onSnapRuler = { drawingView.value?.snapRulerAngle() },
+                            onRotateRuler = { d -> drawingView.value?.rotateRuler(d) },
+                            onResetRuler = { drawingView.value?.placeRulerAcrossView() },
+                            layerFiltersMask = layerFiltersMask,
+                            onToggleLayerFilter = { layer ->
+                                drawingView.value?.toggleLayerFilter(layer)
+                                layerFiltersMask = drawingView.value?.layerFiltersMask() ?: 0
+                                scope.launch {
+                                    val number = when (layer) {
+                                        AnnotationLayers.ONE -> 1
+                                        AnnotationLayers.TWO -> 2
+                                        else -> 3
+                                    }
+                                    val shown = (layerFiltersMask and layer) != 0
+                                    snackbar.showSnackbar("Layer $number filter ${if (shown) "added" else "removed"}")
+                                }
+                            },
+                            onPickCustomColour = { colourPickerOpen = true },
+                            onMessage = { scope.launch { snackbar.showSnackbar(it) } },
+                            onBeginCrop = {
+                                if (drawingView.value?.beginCrop() != true) {
+                                    scope.launch {
+                                        snackbar.showSnackbar("Select one picture to crop it")
+                                    }
+                                }
+                            },
+                            onApplyCrop = {
+                                drawingView.value?.applyCrop()
+                                dirty = true; undoTick++
+                            },
+                            onResetCrop = { drawingView.value?.resetCrop() },
+                            onCancelCrop = { drawingView.value?.cancelCrop() },
+                            onSavePicture = {
+                                val picture = drawingView.value?.selectedStrokes()?.singleOrNull()
+                                    ?.takeIf { it.kind == com.inkslate.core.Stroke.Kind.IMAGE && it.imageId != null }
+                                if (picture == null) {
+                                    scope.launch { snackbar.showSnackbar("Select one picture to save it") }
+                                } else {
+                                    pendingPicture = picture
+                                    runCatching { savePictureLauncher.launch("${file.nameWithoutExtension} picture.png") }
+                                        .onFailure { scope.launch { snackbar.showSnackbar("No way to pick a folder on this device") } }
+                                }
+                            }
                         )
-                    } },
-                    actions = ToolBarActions(
-                        onChanged = {
-                            val before = drawingView.value?.tool
-                            // Choosing a toolbar tool deliberately supersedes temporary Select.
-                            oneShotSelection = null
-                            // A ruler turned on from here is laid on this document.
-                            if (tools.rulerVisible) tools.rulerOwner = host
-                            tools.applyTo(drawingView.value)
-                            // Picking another tool puts a shape away; changing the pen's
-                            // colour or width does not.
-                            if (before != null && before != drawingView.value?.tool) {
-                                drawingView.value?.disarmPlacement()
-                            }
-                        },
-                        onUndo = { drawingView.value?.undo(); dirty = true; undoTick++ },
-                        onRedo = { drawingView.value?.redo(); dirty = true; undoTick++ },
-                        canUndo = canUndo,
-                        canRedo = canRedo,
-                        page = page,
-                        pageCount = d.pageCount,
-                        pageBookmarked = bookmarks.any { it.page == page },
-                        onPreviousPage = { drawingView.value?.goToPage(page - 1) },
-                        onNextPage = { drawingView.value?.goToPage(page + 1) },
-                        onOpenPageNavigation = { navigatorTab = if (outline?.isEmpty() == true || bookmarks.isNotEmpty()) NavigatorTab.BOOKMARKS else NavigatorTab.CONTENTS },
-                        onTogglePageBookmark = {
-                            if (bookmarks.any { it.page == page }) {
-                                d.ink = d.ink.withBookmarkRemoved(page)
-                                bookmarks = d.ink.bookmarks
-                                persistWorking()
-                            } else {
-                                bookmarkPrompt = page
-                            }
-                        },
-                        selectionEditing = placedSettings != null,
-                        selectionProperties = com.inkslate.core.SelectionProperties.of(
-                            drawingView.value?.selectedStrokes().orEmpty()),
-                        onTransferSelectionLayer = { layer, copy ->
-                            endPlacedSettings()
-                            drawingView.value?.transferSelectionLayer(layer, copy)
-                            if (tools.visibleLayerMask and layer == 0) tools.toggleLayerVisibility(layer)
-                            val index = Integer.numberOfTrailingZeros(layer)
-                            if (tools.layerOpacities[index] == 0f) tools.setLayerOpacity(layer, 1f)
-                            tools.applyTo(drawingView.value)
-                            dirty = true; undoTick++
-                        },
-                        onRestyleSelection = { color, width ->
-                            endPlacedSettings()
-                            drawingView.value?.restyleSelectedAppearance(color, width)
-                            dirty = true; undoTick++
-                        },
-                        onDeleteSelection = {
-                            drawingView.value?.deleteSelection(); dirty = true; undoTick++
-                            finishOneShotSelection()
-                        },
-                        onDuplicateSelection = {
-                            drawingView.value?.duplicateSelection(); dirty = true; undoTick++
-                        },
-                        onCopySelection = {
-                            val n = drawingView.value?.copySelection() ?: 0
-                            scope.launch {
-                                snackbar.showSnackbar("Copied $n object${if (n == 1) "" else "s"} - Paste is next to Undo")
-                            }
-                        },
-                        onCutSelection = {
-                            val n = drawingView.value?.cutSelection() ?: 0
-                            dirty = true; undoTick++
-                            finishOneShotSelection()
-                            scope.launch {
-                                snackbar.showSnackbar("Cut $n object${if (n == 1) "" else "s"} - Paste is next to Undo")
-                            }
-                        },
-                        onClearSelection = {
-                            drawingView.value?.clearSelection()
-                            finishOneShotSelection()
-                        },
-                        onPaste = { pasteClip(drawingView.value, com.inkslate.editor.ClipboardHistory.latest) },
-                        canPaste = canPaste,
-                        onCycleMode = { held ->
-                            tools.advanceMode(drawingView.value, held)
-                        },
-                        onSetButtonAction = { action ->
-                            tools.setActionFor(tools.activeMode, action)
-                            tools.applyTo(drawingView.value)
-                        },
-                        onEditPressureCurve = { pressureCurveOpen = true },
-                        onToggleShapes = { if (trayOpen && selectionCount == 0) closeTray() else openTray() },
-                        // Text selected: Edit opens it in the text editor, where its words, look
-                        // and link are changed.
-                        onEditText = selectedText?.let {
-                            {
-                                // Asked for afresh: it may have been moved or restyled since.
-                                val view = drawingView.value
-                                val t = view?.selectedText()
-                                if (view != null && t != null) {
-                                    openTextBox(view, DrawingView.TextRequest(t.pageIndex, 0f, 0f, t))
-                                }
-                            }
-                        },
-                        onEditTable = if (tableSelected) ({
-                            drawingView.value?.selectedStrokes()?.singleOrNull()?.takeIf { it.kind == com.inkslate.core.Stroke.Kind.TABLE }
-                                ?.let { cellPrompt = CellPromptRequest(it, 0, 0) }
-                        }) else null,
-                        onEditStamp = selectedStamp?.let { tag ->
-                            {
-                                armedSettings = null
-                                drawingView.value?.beginStampEdit()
-                                placedSettings = drawingView.value?.selectedStamp() ?: tag
-                            }
-                        },
-                        onInsertPicture = {
-                            runCatching { picturePicker.launch("image/*") }.onFailure {
-                                scope.launch {
-                                    snackbar.showSnackbar("No picture picker on this device")
-                                }
-                            }
-                        },
-                        onTakePhoto = { takePhoto() },
-                        onSnapRuler = { drawingView.value?.snapRulerAngle() },
-                        onRotateRuler = { d -> drawingView.value?.rotateRuler(d) },
-                        onResetRuler = { drawingView.value?.placeRulerAcrossView() },
-                        layerFiltersMask = layerFiltersMask,
-                        onToggleLayerFilter = { layer ->
-                            drawingView.value?.toggleLayerFilter(layer)
-                            layerFiltersMask = drawingView.value?.layerFiltersMask() ?: 0
-                            scope.launch {
-                                val number = when (layer) {
-                                    AnnotationLayers.ONE -> 1
-                                    AnnotationLayers.TWO -> 2
-                                    else -> 3
-                                }
-                                val shown = (layerFiltersMask and layer) != 0
-                                snackbar.showSnackbar("Layer $number filter ${if (shown) "added" else "removed"}")
-                            }
-                        },
-                        onPickCustomColour = { colourPickerOpen = true },
-                        onMessage = { scope.launch { snackbar.showSnackbar(it) } },
-                        onBeginCrop = {
-                            if (drawingView.value?.beginCrop() != true) {
-                                scope.launch {
-                                    snackbar.showSnackbar("Select one picture to crop it")
-                                }
-                            }
-                        },
-                        onApplyCrop = {
-                            drawingView.value?.applyCrop()
-                            dirty = true; undoTick++
-                        },
-                        onResetCrop = { drawingView.value?.resetCrop() },
-                        onCancelCrop = { drawingView.value?.cancelCrop() },
-                        onSavePicture = {
-                            val picture = drawingView.value?.selectedStrokes()?.singleOrNull()
-                                ?.takeIf { it.kind == com.inkslate.core.Stroke.Kind.IMAGE && it.imageId != null }
-                            if (picture == null) {
-                                scope.launch { snackbar.showSnackbar("Select one picture to save it") }
-                            } else {
-                                pendingPicture = picture
-                                runCatching { savePictureLauncher.launch("${file.nameWithoutExtension} picture.png") }
-                                    .onFailure { scope.launch { snackbar.showSnackbar("No way to pick a folder on this device") } }
+                    )
+                    if (toolbarDrop.armed) {
+                        Box(
+                            Modifier.matchParentSize()
+                                .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Delete, contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer)
+                                Text("  Let go to delete", style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onErrorContainer)
                             }
                         }
-                    )
-                )
+                    }
+                }
                 }
             }
         }
@@ -2911,6 +2935,7 @@ fun EditorScreen(
                     update = { view ->
                         @Suppress("UNUSED_VARIABLE") val rev = tools.revision
                         view.clipboardTray = clipboard
+                        view.toolbarDrop = toolbarDrop
                         tools.applyTo(view)
                         view.rulerVisible = tools.rulerVisible && tools.rulerOwner === host
                         view.pageFilter = pageFilter

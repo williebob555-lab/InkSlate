@@ -2868,6 +2868,7 @@ class DrawingView @JvmOverloads constructor(
     }
 
     fun clearSelection() {
+        endSelectionSession()
         if (selection.isEmpty()) return
         selection.clear(); onSelectionChanged?.invoke(0); invalidate()
     }
@@ -2878,6 +2879,19 @@ class DrawingView @JvmOverloads constructor(
         strokes.filter { (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0 }
             .forEach { selection.add(it.id) }
         onSelectionChanged?.invoke(selection.size); invalidate()
+    }
+
+    /**
+     * Delete the selection as part of the step its moves already made, so one Undo brings it
+     * back to where it was before it was selected - not to wherever it was dropped last.
+     */
+    private fun deleteSelectionInSession(grabbed: List<Stroke>) {
+        if (selection.isEmpty()) return
+        val ids = grabbed.mapTo(HashSet()) { it.id }
+        mergingSelectionEdit = selectionSessionOp != null && undoStack.lastOrNull() === selectionSessionOp &&
+            selectionSessionIds == ids
+        try { removeFromLayer(selectedStrokes(), selectedLayer()) } finally { mergingSelectionEdit = false }
+        clearSelection(); changed()
     }
 
     fun deleteSelection() {
@@ -3308,6 +3322,19 @@ class DrawingView @JvmOverloads constructor(
     // ---- clipboard -----------------------------------------------------------
 
     var clipboardTray: com.inkslate.editor.ClipboardTray? = null
+    /** Dropping a selection on the toolbar deletes it; see [ToolbarDrop]. */
+    var toolbarDrop: ToolbarDrop? = null
+
+    private fun overToolbar(x: Float, y: Float): Boolean {
+        val bounds = toolbarDrop?.boundsInWindow ?: return false
+        getLocationInWindow(windowLocation)
+        return bounds.contains(windowLocation[0] + x, windowLocation[1] + y)
+    }
+
+    private fun setDropToDelete(armed: Boolean) {
+        val drop = toolbarDrop ?: return
+        if (drop.armed != armed) drop.armed = armed
+    }
     private val windowLocation = IntArray(2)
 
     private fun overClipboard(x: Float, y: Float): Boolean {
@@ -4629,9 +4656,13 @@ class DrawingView @JvmOverloads constructor(
                 ) onMove(event, drawingIsStylus, ending)
                 if (grab == Grab.PARAMETER && hypot(event.x - grabStartView[0], event.y - grabStartView[1]) > 1f)
                     updateSelectGesture(event)
-                if (grab == Grab.MOVE) clipboardTray?.receiving = overClipboard(event.x, event.y)
+                if (grab == Grab.MOVE) {
+                    clipboardTray?.receiving = overClipboard(event.x, event.y)
+                    setDropToDelete(clipboardTray?.receiving != true && overToolbar(event.x, event.y))
+                }
                 onUp(cancelled = false, t = ending)
                 clipboardTray?.receiving = false
+                setDropToDelete(false)
                 gestureConfig = null
             }
             MotionEvent.ACTION_CANCEL -> { abandonGesture(); gestureConfig = null }
@@ -5270,6 +5301,7 @@ class DrawingView @JvmOverloads constructor(
     private fun abandonGesture() {
         rulerGrab = Ruler.Grab.NONE
         clipboardTray?.receiving = false
+        setDropToDelete(false)
         clearNoteGridPreview()
         liveNoteGridCell = null
         // A held touch never happened, so a second finger arriving costs nothing at all: no mark
@@ -6033,7 +6065,11 @@ class DrawingView @JvmOverloads constructor(
             Grab.MOVE -> {
                 carriedTo[0] = e.x; carriedTo[1] = e.y
                 clipboardTray?.receiving = overClipboard(e.x, e.y)
-                if (clipboardTray?.receiving == true) return
+                if (clipboardTray?.receiving == true) { setDropToDelete(false); return }
+                // Held over the toolbar the selection stays where it was last put down, and the
+                // bar says that letting go deletes it.
+                setDropToDelete(overToolbar(e.x, e.y))
+                if (toolbarDrop?.armed == true) return
                 followCarried()
                 startEdgeScroll()
             }
@@ -6149,7 +6185,7 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun edgeScrollStep(): FloatArray? {
-        if (clipboardTray?.receiving == true) return null
+        if (clipboardTray?.receiving == true || toolbarDrop?.armed == true) return null
         if (grab != Grab.MOVE || drawingPointerId == -1 || slots.size < 2 || !layout.isContinuous) return null
         val density = resources.displayMetrics.density
         // Picking up something that happens to lie near the edge is not asking to scroll.
@@ -6202,16 +6238,21 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun endSelectGesture(cancelled: Boolean) {
-        if (!cancelled && grab == Grab.MOVE && selectionAtGrab.isNotEmpty() && clipboardTray?.receiving == true) {
+        val toClipboard = clipboardTray?.receiving == true
+        val toDelete = !toClipboard && toolbarDrop?.armed == true
+        if (!cancelled && grab == Grab.MOVE && selectionAtGrab.isNotEmpty() && (toClipboard || toDelete)) {
             // Remove the pre-drag selection so a single Undo returns it to its starting
             // position, including any copies still visible on other annotation layers.
             selectionAtGrab.forEachIndexed { n, original ->
                 val i = grabIndices.getOrNull(n) ?: return@forEachIndexed
                 if (strokes.getOrNull(i)?.id == original.id) strokes[i] = original
             }
+            val grabbed = selectionAtGrab
             grab = Grab.NONE
             selectionAtGrab = emptyList()
-            cutSelection()
+            if (toClipboard) copySelection()
+            deleteSelectionInSession(grabbed)
+            setDropToDelete(false)
             onSelectionActionFinished?.invoke()
             return
         }
@@ -6258,7 +6299,7 @@ class DrawingView @JvmOverloads constructor(
                 val after = selectedStrokes()
                 if (after != selectionAtGrab && !cancelled) {
                     growCanvasForAll(after)
-                    pushOp(Op(after, selectionAtGrab))
+                    pushSelectionOp(Op(after, selectionAtGrab), selectionAtGrab)
                     onSelectionChanged?.invoke(after.size)
                     changed()
                     completedAction = true
@@ -6281,7 +6322,7 @@ class DrawingView @JvmOverloads constructor(
                     }
                     if (moved) {
                         completedAction = true
-                        pushOp(Op(after, selectionAtGrab))
+                        pushSelectionOp(Op(after, selectionAtGrab), selectionAtGrab)
                         onContentChanged?.invoke()
                         if (kind == Stamps.Kind.BOX || kind == Stamps.Kind.OVAL) {
                             after.singleOrNull()?.rectBox()?.let { onStampSized?.invoke(kind, it.width, it.height) }
@@ -6832,7 +6873,58 @@ class DrawingView @JvmOverloads constructor(
         recordOp(fitNoteGridOp(op, cellOverrides))
     }
 
+    /**
+     * The undo step the current selection's edits are gathered into.
+     *
+     * Everything done to one selection - moved, dropped, the view panned, moved again - is one
+     * step, and Undo puts it back where it was before it was selected. Each drop used to be a step
+     * of its own, so Undo walked the selection back through every place it had been set down.
+     * It ends when the selection does, or when anything else is recorded.
+     */
+    private var selectionSessionOp: Op? = null
+    private var selectionSessionIds: Set<String> = emptySet()
+    private var mergingSelectionEdit = false
+
+    /** Record an edit to the selection, joining the step this selection already started. */
+    private fun pushSelectionOp(op: Op, selectedBefore: Collection<Stroke> = selectedStrokes()) {
+        // The selection as the gesture found it: a reshaped stamp is rebuilt under new ids
+        // before this is recorded.
+        val ids = selectedBefore.mapTo(HashSet()) { it.id }
+        mergingSelectionEdit = selectionSessionOp != null && undoStack.lastOrNull() === selectionSessionOp &&
+            selectionSessionIds == ids
+        try { pushOp(op) } finally { mergingSelectionEdit = false }
+        selectionSessionOp = undoStack.lastOrNull()
+        selectionSessionIds = HashSet(selection)
+    }
+
+    private fun endSelectionSession() {
+        selectionSessionOp = null
+        selectionSessionIds = emptySet()
+    }
+
+    /** [first] then [then], as one step. Marks are matched as objects, as undo applies them. */
+    private fun combined(first: Op, then: Op): Op {
+        fun identity(list: List<Stroke>) =
+            java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>(list.size * 2)).apply { addAll(list) }
+        val firstAdded = identity(first.added)
+        val thenRemoved = identity(then.removed)
+        return Op(
+            added = first.added.filter { it !in thenRemoved } + then.added,
+            removed = first.removed + then.removed.filter { it !in firstAdded },
+            canvasBefore = first.canvasBefore ?: then.canvasBefore,
+            canvasAfter = then.canvasAfter ?: first.canvasAfter
+        )
+    }
+
     private fun recordOp(op: Op) {
+        if (mergingSelectionEdit) {
+            val top = undoStack.removeLastOrNull()
+            if (top != null) {
+                undoStack.add(combined(top, op))
+                redoStack.clear()
+                return
+            }
+        }
         undoStack.add(op)
         if (undoStack.size > 200) undoStack.removeAt(0)
         redoStack.clear()

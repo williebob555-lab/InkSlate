@@ -231,27 +231,36 @@ class AcrossPagesTest {
         assertEquals(160f, sized.boxHeight, 3f)
     }
 
-    @Test fun `each drag of one selection is its own undo step`() {
+    @Test fun `everything done to one selection is one undo step back to before it was selected`() {
         val view = view(Tool.SELECT, box)
         view.selectAll()
-        drag(view, view.pageToScreen(0, 300f, 650f), view.pageToScreen(0, 300f, 600f))   // up 50
-        val first = view.strokesSnapshot().single()
-        drag(view, view.pageToScreen(0, 300f, 600f), view.pageToScreen(0, 380f, 600f))   // right 80
-        val second = view.strokesSnapshot().single()
-        assertEquals(550f, first.points[0].y, 1f)
-        assertEquals(280f, second.points[0].x, 1f)
+        drag(view, view.pageToScreen(0, 300f, 650f), view.pageToScreen(0, 300f, 600f))
+        drag(view, view.pageToScreen(0, 300f, 600f), view.pageToScreen(0, 380f, 600f))
+        val last = view.strokesSnapshot().single()
+        assertEquals(280f, last.points[0].x, 1f)
+        view.clearSelection()
         view.undo()
-        assertEquals("one undo goes back to where the first drag dropped it",
-            first.points[0].x, view.strokesSnapshot().single().points[0].x, 0.5f)
-        assertEquals(first.points[0].y, view.strokesSnapshot().single().points[0].y, 0.5f)
-        view.undo()
-        assertEquals(box.points[0].y, view.strokesSnapshot().single().points[0].y, 0.5f)
+        assertEquals(box, view.strokesSnapshot().single())
+        assertFalse("nothing older to undo", view.canUndo())
         view.redo()
-        assertEquals(first.points[0].y, view.strokesSnapshot().single().points[0].y, 0.5f)
-        assertEquals(first.points[0].x, view.strokesSnapshot().single().points[0].x, 0.5f)
+        assertEquals(last.points[0], view.strokesSnapshot().single().points[0])
     }
 
-    @Test fun `each drag of one selection is its own undo step on a note grid canvas`() {
+    @Test fun `a new selection starts a new undo step`() {
+        val view = view(Tool.SELECT, box)
+        view.selectAll()
+        drag(view, view.pageToScreen(0, 300f, 650f), view.pageToScreen(0, 300f, 600f))
+        val first = view.strokesSnapshot().single()
+        view.clearSelection()
+        view.selectAll()
+        drag(view, view.pageToScreen(0, 300f, 600f), view.pageToScreen(0, 380f, 600f))
+        view.undo()
+        assertEquals(first.points[0], view.strokesSnapshot().single().points[0])
+        view.undo()
+        assertEquals(box, view.strokesSnapshot().single())
+    }
+
+    @Test fun `panning between drops keeps the selection one undo step on a note grid canvas`() {
         val view = DrawingView(RuntimeEnvironment.getApplication()).apply {
             canvas = com.inkslate.core.InkCanvas.startingAt(600f, 800f, background = "NOTE_GRID", ownPaper = true)
                 .copy(noteGrid = com.inkslate.core.NoteGrid(rows = listOf(com.inkslate.core.NoteGridRow(400f, listOf(300f, 300f)))))
@@ -260,19 +269,48 @@ class AcrossPagesTest {
             setStrokes(listOf(box.copy(points = listOf(InkPoint(40f, 60f, 2f), InkPoint(120f, 120f, 2f)))))
             penConfig.tool = Tool.SELECT
         }
-        view.selectAll()
         val start = view.strokesSnapshot().single()
+        view.selectAll()
         drag(view, view.pageToScreen(0, 80f, 90f), view.pageToScreen(0, 80f, 150f))
         val first = view.strokesSnapshot().single()
+        pan(view, -40f, -60f)
         drag(view, view.pageToScreen(0, first.boundsBox().centerX, first.boundsBox().centerY),
             view.pageToScreen(0, first.boundsBox().centerX + 60f, first.boundsBox().centerY))
-        val second = view.strokesSnapshot().single()
-        println("start ${start.points[0]} first ${first.points[0]} second ${second.points[0]}")
-        assertNotEquals(first.points[0], second.points[0])
-        view.undo()
-        assertEquals("one undo goes back to where the first drag dropped it",
-            first.points[0], view.strokesSnapshot().single().points[0])
+        assertNotEquals(first.points[0], view.strokesSnapshot().single().points[0])
+        view.clearSelection()
         view.undo()
         assertEquals(start.points[0], view.strokesSnapshot().single().points[0])
+    }
+
+    @Test fun `dropping a selection on the toolbar deletes it and one undo restores it`() {
+        val view = view(Tool.SELECT, box)
+        val drop = com.inkslate.ink.ToolbarDrop().apply { boundsInWindow = android.graphics.RectF(0f, 1700f, 600f, 1800f) }
+        view.toolbarDrop = drop
+        view.selectAll()
+        drag(view, view.pageToScreen(0, 300f, 650f), view.pageToScreen(0, 300f, 600f))
+        drag(view, view.pageToScreen(0, 300f, 600f), PointF(300f, 1750f))
+        assertTrue(view.strokesSnapshot().isEmpty())
+        assertFalse(drop.armed)
+        view.undo()
+        assertEquals(box, view.strokesSnapshot().single())
+    }
+
+    private fun twoFingers(view: DrawingView, action: Int, a: PointF, b: PointF, at: Long) {
+        val properties = Array(2) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val coords = arrayOf(a, b).map { p -> MotionEvent.PointerCoords().apply { x = p.x; y = p.y; pressure = 1f; size = 1f } }.toTypedArray()
+        val event = MotionEvent.obtain(at, at, action, 2, properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try { view.onTouchEvent(event) } finally { event.recycle() }
+    }
+
+    private fun pan(view: DrawingView, dx: Float, dy: Float) {
+        val at = SystemClock.uptimeMillis()
+        val a = PointF(200f, 300f); val b = PointF(400f, 300f)
+        touch(view, MotionEvent.ACTION_DOWN, a, at, MotionEvent.TOOL_TYPE_FINGER)
+        twoFingers(view, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), a, b, at + 5)
+        for (i in 1..10) twoFingers(view, MotionEvent.ACTION_MOVE,
+            PointF(a.x + dx * i / 10, a.y + dy * i / 10), PointF(b.x + dx * i / 10, b.y + dy * i / 10), at + 5 + i * 10)
+        twoFingers(view, MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            PointF(a.x + dx, a.y + dy), PointF(b.x + dx, b.y + dy), at + 120)
+        touch(view, MotionEvent.ACTION_UP, PointF(a.x + dx, a.y + dy), at + 130, MotionEvent.TOOL_TYPE_FINGER)
     }
 }
