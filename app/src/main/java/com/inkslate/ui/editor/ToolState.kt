@@ -23,6 +23,7 @@ import com.inkslate.core.EraserMode
 import com.inkslate.core.StylusButtonAction
 import com.inkslate.core.ToolConfig
 import com.inkslate.core.AnnotationLayers
+import com.inkslate.editor.ToolPanel
 
 
 /**
@@ -164,7 +165,6 @@ class ToolState(private val context: Context) {
 
     var trayOpen by mutableStateOf(false)
     var traySymbols by mutableStateOf(false)
-    var libraryOpen by mutableStateOf(false)
 
     /** The kind whose settings are open for the next one placed, or null. */
     var armedSettings by mutableStateOf<com.inkslate.core.Stamps.Kind?>(null)
@@ -260,15 +260,25 @@ class ToolState(private val context: Context) {
     var lastPalette by mutableStateOf(sp.getString(K_LAST_PALETTE, null))
         private set
 
+    // Hiding the tab is a display preference. Never rewrite the user's mix or their ink.
+    var showLayerMixer by mutableStateOf(sp.getBoolean(K_SHOW_MIXER, com.inkslate.AppFlavor.musicView))
+        private set
+
+    fun showMixerTab(show: Boolean) {
+        showLayerMixer = show
+        sp.edit().putBoolean(K_SHOW_MIXER, show).apply()
+        if (!show && toolPanelState == ToolPanel.LAYERS) toolPanel = ToolPanel.BRUSH
+    }
+
     /** Which carousel panel is open. Changed only by hand, never by picking a tool. */
-    var toolPanel: com.inkslate.editor.ToolPanel
-        get() = toolPanelState
+    var toolPanel: ToolPanel
+        get() = if (!showLayerMixer && toolPanelState == ToolPanel.LAYERS) ToolPanel.BRUSH else toolPanelState
         set(value) {
             if (value == toolPanelState) return
             toolPanelState = value
             sp.edit().putString(K_TOOL_PANEL, value.name).apply()
         }
-    private var toolPanelState by mutableStateOf(com.inkslate.editor.ToolPanel.named(sp.getString(K_TOOL_PANEL, null)))
+    private var toolPanelState by mutableStateOf(ToolPanel.named(sp.getString(K_TOOL_PANEL, null)))
 
     /** Lately used from the curated palettes. Apart from [customColors], which are kept until deleted. */
     var paletteColors by mutableStateOf(loadColors(K_PALETTE_COLORS))
@@ -850,6 +860,7 @@ class ToolState(private val context: Context) {
         private const val K_COLORS = "custom_colors"
         private const val K_PALETTE_COLORS = "palette_colors"
         private const val K_LAST_PALETTE = "last_palette"
+        private const val K_SHOW_MIXER = "show_layer_mixer"
         private const val K_TOOL_PANEL = "tool_panel"
 
         /**

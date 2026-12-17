@@ -244,15 +244,10 @@ open class StrokeRenderer(private val retainGeometry: Boolean = true) {
         strokePaint.strokeWidth = max(0.05f, s.baseWidth)
         canvas.drawPath(s.toPath(), strokePaint)
 
-        if (s.cells.isNotEmpty() && s.rows > 0 && s.cols > 0) {
-            val paint = preparedTextPaint(s)
-            paint.textSize = min(s.textSize, s.rectOf().height() / s.rows * 0.55f)
-            for (r in 0 until s.rows) for (c in 0 until s.cols) {
-                val txt = s.cells.getOrNull(r * s.cols + c).orEmpty()
-                if (txt.isBlank()) continue
-                val cell = s.cellRect(r, c)
-                canvas.drawText(txt, cell.left + 3f, cell.centerY() + paint.textSize * 0.34f, paint)
-            }
+        val paint = preparedTextPaint(s)
+        com.inkslate.core.TableCells.labels(s) { text, cell, size ->
+            paint.textSize = size
+            canvas.drawText(text, cell.left + 3f, cell.centerY + size * .34f, paint)
         }
     }
 
@@ -294,9 +289,8 @@ open class StrokeRenderer(private val retainGeometry: Boolean = true) {
         strokePaint.reset()
         strokePaint.isAntiAlias = true
         strokePaint.style = Paint.Style.STROKE
-        strokePaint.strokeJoin = Paint.Join.ROUND
-        strokePaint.strokeCap = if (s.brush.flatTip) Paint.Cap.BUTT else Paint.Cap.ROUND
-        strokePaint.strokeJoin = if (s.brush.flatTip) Paint.Join.MITER else Paint.Join.ROUND
+        strokePaint.strokeCap = if (s.usesFlatTip) Paint.Cap.BUTT else Paint.Cap.ROUND
+        strokePaint.strokeJoin = if (s.usesFlatTip) Paint.Join.MITER else Paint.Join.ROUND
         strokePaint.color = s.color
         strokePaint.alpha = alphaOf(s)
         strokePaint.pathEffect = s.dash.pattern?.let { DashPathEffect(it, 0f) }

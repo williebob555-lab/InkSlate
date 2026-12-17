@@ -134,7 +134,7 @@ enum class BrushType(
         taperIn = 0.04f, taperOut = 0.14f, speedTaper = 0.35f
     ),
     PENCIL("Pencil", 0.55f, 1.25f, 0.70f, 0.30f, 0.72f, true, 2.2f, edgeSoftness = 0.6f),
-    MARKER("Marker", 1f, 1f, 1f, 0f, 0.92f, true, 7.0f, flatTip = true),
+    MARKER("Flat marker", 1f, 1f, 1f, 0f, 0.92f, true, 7.0f, flatTip = true),
     BRUSH(
         "Brush", 0.05f, 3.40f, 0.45f, 1.0f, 1f, false, 5.0f,
         dirBias = 0.30f, taperIn = 0.10f, taperOut = 0.24f, speedTaper = 0.55f
@@ -427,7 +427,9 @@ data class Stroke(
     /** Wall-clock millis of the last edit. Last-writer-wins key when two devices merge. */
     val updatedUtc: Long = 0L,
     /** What a [Kind.TEXT] stroke does with words its box has no room for. */
-    val textFit: TextFit = TextFit.SPILL_DOWN
+    val textFit: TextFit = TextFit.SPILL_DOWN,
+    /** Only new freehand Marker ink opts in. Old highlights and snapped text bars keep their edges. */
+    val roundMarker: Boolean = false
 ) {
     @Serializable
     enum class Kind { FREEHAND, LINE, ARROW, RECT, ELLIPSE, TEXT, TABLE, IMAGE }
@@ -525,6 +527,7 @@ data class Stroke(
     }
 
     val isHighlighter: Boolean get() = kind == Kind.FREEHAND && brush.isHighlighter
+    val usesFlatTip: Boolean get() = brush.flatTip && !(roundMarker && isHighlighter)
     val isFreehand: Boolean get() = kind == Kind.FREEHAND
     val isClosedShape: Boolean get() = kind == Kind.RECT || kind == Kind.ELLIPSE
     val usesMultiply: Boolean get() = isFreehand && brush.multiply
@@ -537,6 +540,22 @@ data class Stroke(
     val usesOutlineRender: Boolean
         get() = kind == Kind.FREEHAND && brush.isVariableWidth &&
             dash == DashStyle.SOLID && points.size > 1
+
+    /** The screen uses midpoint quadratics. PDF needs the equivalent pair of cubic controls. */
+    inline fun forEachMarkerCurve(emit: (Float, Float, Float, Float, Float, Float) -> Unit) {
+        var x = points.firstOrNull()?.x ?: return
+        var y = points.first().y
+        for (i in 1 until points.size) {
+            val control = points[i - 1]
+            val end = points[i]
+            val nx = (control.x + end.x) / 2f
+            val ny = (control.y + end.y) / 2f
+            emit((x + 2 * control.x) / 3f, (y + 2 * control.y) / 3f,
+                (nx + 2 * control.x) / 3f, (ny + 2 * control.y) / 3f, nx, ny)
+            x = nx
+            y = ny
+        }
+    }
 
     /** Two-corner rectangle, for shapes, tables and images. */
     fun rectBox(): Box {

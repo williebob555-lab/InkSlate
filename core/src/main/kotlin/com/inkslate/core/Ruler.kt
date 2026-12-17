@@ -103,6 +103,42 @@ data class Ruler(
         return t >= -margin && t <= 1f + margin
     }
 
+    /** The drawing edge is clear. Only the visible body on its positive side can be dragged. */
+    fun edgeGrab(x: Float, y: Float, radius: Float, edgeGap: Float, depth: Float, pen: Boolean): Grab {
+        val a = hypot(x - ax, y - ay)
+        val b = hypot(x - bx, y - by)
+        if (minOf(a, b) <= radius) return if (a <= b) Grab.END_A else Grab.END_B
+        if (pen || length < 1f || !withinSpan(x, y, 0f)) return Grab.NONE
+        val across = ((y - ay) * (bx - ax) - (x - ax) * (by - ay)) / length
+        return if (across in edgeGap..depth) Grab.BAR else Grab.NONE
+    }
+
+    fun nearSegment(x: Float, y: Float, radius: Float): Boolean =
+        minOf(hypot(x - ax, y - ay), hypot(x - bx, y - by)) <= radius ||
+            (withinSpan(x, y, 0f) && project(x, y, radius) != null)
+
+    /** Match the two contacts by a similarity transform. The ends need not be under the fingers. */
+    fun adjusted(from: Ruler, to: Ruler): Ruler {
+        val u = from.bx - from.ax
+        val v = from.by - from.ay
+        val len2 = u * u + v * v
+        if (len2 < 1f || to.length < 1f) return this
+        val dx = to.bx - to.ax
+        val dy = to.by - to.ay
+        val a = (dx * u + dy * v) / len2
+        val b = (dy * u - dx * v) / len2
+        fun x(x: Float, y: Float) = to.ax + a * (x - from.ax) - b * (y - from.ay)
+        fun y(x: Float, y: Float) = to.ay + b * (x - from.ax) + a * (y - from.ay)
+        return copy(ax = x(ax, ay), ay = y(ax, ay), bx = x(bx, by), by = y(bx, by))
+    }
+
+    fun dragged(grab: Grab, dx: Float, dy: Float): Ruler = when (grab) {
+        Grab.END_A -> withEnd(grab, ax + dx, ay + dy)
+        Grab.END_B -> withEnd(grab, bx + dx, by + dy)
+        Grab.BAR -> movedBy(dx, dy)
+        Grab.NONE -> this
+    }
+
     enum class Grab { NONE, END_A, END_B, BAR }
 
     /** Move one end, for a drag that is rotating or lengthening the bar. */

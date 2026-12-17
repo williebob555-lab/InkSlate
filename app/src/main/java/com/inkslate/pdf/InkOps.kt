@@ -94,7 +94,7 @@ internal object InkOps {
         }
 
         colour(out, s)
-        out.int(if (s.brush == BrushType.MARKER || s.isHighlighter) 2 else 1).op("J")
+        out.int(if (s.brush == BrushType.MARKER || (s.isHighlighter && s.usesFlatTip)) 2 else 1).op("J")
         out.int(1).op("j")
         s.dash.pattern?.let { pattern ->
             out.raw('['.code.toByte())
@@ -145,7 +145,9 @@ internal object InkOps {
         }
         out.num(max(0.05f, s.baseWidth)).op("w")
         out.num(s.points[0].x).num(s.points[0].y).op("m")
-        for (i in 1 until s.points.size) {
+        if (s.roundMarker && s.isHighlighter) {
+            s.forEachMarkerCurve { a, b, c, d, x, y -> out.num(a).num(b).num(c).num(d).num(x).num(y).op("c") }
+        } else for (i in 1 until s.points.size) {
             val prev = s.points[i - 1]
             val cur = s.points[i]
             // curveTo1: the current point is the first control point, so only the second control

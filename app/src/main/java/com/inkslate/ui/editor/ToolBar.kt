@@ -119,6 +119,7 @@ import com.inkslate.editor.*
 import com.inkslate.data.LocalDesignConfig
 
 private val PANELS = listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.LAYERS, ToolPanel.INPUT, ToolPanel.CLIPBOARD)
+private val STANDARD_PANELS = PANELS - ToolPanel.LAYERS
 
 /** Everything the toolbar needs to drive, gathered so the signature stays readable. */
 class ToolBarActions(
@@ -155,6 +156,7 @@ class ToolBarActions(
     /** Opens or folds the shapes tray, where the symbols also live. */
     val onToggleShapes: () -> Unit,
     /** Present only while the selection is one stamp, which can then be changed in place. */
+    val onEditTable: (() -> Unit)? = null,
     val onEditStamp: (() -> Unit)? = null,
     /** Set when the selection is one text object: opens it in the text editor. */
     val onEditText: (() -> Unit)? = null,
@@ -224,17 +226,20 @@ fun ToolBar(
     // One place for everything that is not a tool: brush, colours, layers and input, beside the pen
     // controls where there is room and under them where there is not.
     val design = LocalDesignConfig.current
-    val layout = toolCarouselLayout(windowWidthDp, screenHeight.value, density.fontScale, design.carousel, design.mixer)
+    val mixer = state.showLayerMixer
+    val badge = layerBadge(state.visibleLayerMask, state.recordLayerMask, state.layerOpacities)
+    val layout = toolCarouselLayout(windowWidthDp, screenHeight.value, density.fontScale, design.carousel, design.mixer, mixer)
     val stackPanel = layout.stacked
     val panelWidth = layout.widthDp.dp
-    val panelMinimum = toolCarouselMinimumHeightDp(density.fontScale, design.carousel, design.mixer).dp
+    val panelMinimum = toolCarouselMinimumHeightDp(density.fontScale, design.carousel, design.mixer, mixer).dp
     val windowHeightDp = screenHeight.value
     // Always these, in this order: they are reached for without looking. Everything else is in Colors.
     val swatches = ToolState.PALETTE
     val carousel: @Composable (Modifier) -> Unit = { modifier ->
         ToolCarousel(
-            panels = PANELS, selected = state.toolPanel, onSelect = { state.toolPanel = it },
-            layers = layerBadge(state.visibleLayerMask, state.recordLayerMask, state.layerOpacities),
+            panels = if (mixer) PANELS else STANDARD_PANELS,
+            selected = state.toolPanel, onSelect = { state.toolPanel = it },
+            layers = if (mixer) badge else null,
             config = design.carousel, modifier = modifier
         ) { panel ->
             when (panel) {
@@ -340,7 +345,10 @@ fun ToolBar(
         })
         // toggles, so leaving the highlighter is one tap and restores your pen
         add(ToolItem(Icons.Default.BorderColor, "Marker", cfg.brush.isHighlighter && cfg.tool == Tool.DRAW) {
-            change { state.edit { it.toggleHighlighter() } }
+            change { state.edit {
+                if (it.tool == Tool.DRAW && it.brush.isHighlighter) it.toggleHighlighter()
+                else it.selectBrush(BrushType.HIGHLIGHTER)
+            } }
         })
         add(ToolItem(Icons.Default.Remove, "Erase", cfg.tool == Tool.ERASER) { change { state.edit { it.tool = Tool.ERASER } } })
         add(ToolItem(Icons.Default.SelectAll, "Select", cfg.tool == Tool.SELECT) { change { state.edit { it.tool = Tool.SELECT } } })
@@ -379,6 +387,14 @@ fun ToolBar(
             .heightIn(min = if (beside) panelMinimum else 0.dp)) {
             if (carouselShown && stackPanel) Spacer(Modifier.height(stackedHeight))
             above()
+            if (!mixer && badge?.writingHidden == true && carouselShown) {
+                TextButton(onClick = {
+                    state.showMixerTab(true)
+                    state.toolPanel = ToolPanel.LAYERS
+                }) {
+                    Text(badge.description + " · Show Layers tab", color = MaterialTheme.colorScheme.error)
+                }
+            }
             // ---- selection actions, shown only while something is selected ----
             AnimatedVisibility(visible = selectionCount > 0 && !cropping) {
                 val properties = actions.selectionProperties ?: com.inkslate.core.SelectionProperties(
@@ -394,8 +410,12 @@ fun ToolBar(
                         done = actions.onClearSelection,
                         copy = actions.onCopySelection,
                         cut = actions.onCutSelection,
-                        edit = actions.onEditStamp ?: actions.onEditText,
-                        editLabel = if (actions.onEditText != null) "Edit text" else "Edit settings",
+                        edit = actions.onEditTable ?: actions.onEditStamp ?: actions.onEditText,
+                        editLabel = when {
+                            actions.onEditTable != null -> "Edit table"
+                            actions.onEditText != null -> "Edit text"
+                            else -> "Edit settings"
+                        },
                         crop = if (canCrop) actions.onBeginCrop else null,
                         savePicture = if (canCrop) actions.onSavePicture else null,
                         transferLayer = actions.onTransferSelectionLayer

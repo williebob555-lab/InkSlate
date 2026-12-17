@@ -1,6 +1,10 @@
 package com.inkslate.ink
 
 import com.inkslate.core.Lasso
+import com.inkslate.core.StampHandles
+import com.inkslate.core.ResizeHandle
+import com.inkslate.core.Ruler
+import com.inkslate.core.ShapeDraft
 import com.inkslate.core.Stamps
 import com.inkslate.core.Stroke.Kind as StrokeKind
 import android.annotation.SuppressLint
@@ -445,13 +449,7 @@ class DrawingView @JvmOverloads constructor(
     /**
      * Something waiting to be put on the page.
      *
-     * For a shape, a stamp or a symbol the rule is: **taps place, strokes write**. Every tap puts
-     * one down, centred where it landed, at the size that stamp was last used at, and the item
-     * stays in hand for the next. The first touch that moves is not a placement at all - it is
-     * whatever the pen does, drawn from where it started, and it puts the item away. So placing
-     * five takes five taps, and stopping takes nothing: you start writing. Moving the page with
-     * a pan keeps the item in hand, because that is looking for the next place to put one.
-     *
+     * Tap to repeat a placement or drag to draw it. Pan and eraser gestures keep the tool armed.
      * The handles of what was just placed still work while it is in hand, so it can be sized
      * before the next tap. A picture is the exception on both counts: it goes down once, and it is
      * dragged out, because a photograph fills a space you point at rather than a size you reuse.
@@ -491,20 +489,13 @@ class DrawingView @JvmOverloads constructor(
     /** A handle of the just-placed item is being dragged while something is still in hand. */
     private var placementGrab = false
 
-    /**
-     * A line being dragged out while the line is in hand: start x, y, end x, y, in page space.
-     *
-     * A line is the one shape where a drag means the shape rather than writing - the user asked
-     * for lines they draw, not lines they tap down and then aim - so it stays in hand until
-     * another tool is picked or the tray is closed.
-     */
-    private var lineDrag: FloatArray? = null
+    private var shapeDraft: ShapeDraft? = null
 
     /** How far a touch may travel and still be a tap that places, rather than a stroke. */
     private val placeTapSlopPx = 8f * resources.displayMetrics.density
 
     /** Told the width a stamp was resized to, so the next one comes out at that size. */
-    var onStampSized: ((Stamps.Kind, Float) -> Unit)? = null
+    var onStampSized: ((Stamps.Kind, Float, Float) -> Unit)? = null
 
     /** Rectangle being dragged out for the armed item, in page coordinates. */
     private var placing: RectF? = null
@@ -537,6 +528,7 @@ class DrawingView @JvmOverloads constructor(
     fun disarmPlacement() {
         if (armedPlacement == null) return
         armedPlacement = null
+        shapeDraft = null
         placing = null
         placeStart = null
         placeDown?.recycle()
@@ -711,7 +703,9 @@ class DrawingView @JvmOverloads constructor(
     private var rulerPage: Int = 0
     private var rulerA: FloatArray? = null
     private var rulerB: FloatArray? = null
-    private var rulerGrab = 0            // 0 none, 1 end A, 2 end B, 3 whole bar
+    private var rulerGrab = Ruler.Grab.NONE
+    private var rulerBeforePinch: Ruler? = null
+    private var rulerContacts: Ruler? = null
 
     /** Pointer ids driving each end during a two-finger ruler adjustment, or -1. */
     private var rulerPointerA = -1
@@ -806,77 +800,52 @@ class DrawingView @JvmOverloads constructor(
      * hands is a coarse gesture, and demanding precision from both fingers at once would make it
      * fail more often than it worked.
      */
-    private fun nearRulerForTwoFinger(vx: Float, vy: Float): Boolean {
-        if (!rulerVisible || livePage != rulerPage) return false
-        val a = rulerA ?: return false
-        val b = rulerB ?: return false
+    private fun screenRuler(): Ruler? {
+        if (!rulerVisible || livePage != rulerPage) return null
+        val r = rulerModel() ?: return null
         val o = originOf(rulerPage)
-        val pa = floatArrayOf(a[0] + o[0], a[1] + o[1])
-        val pb = floatArrayOf(b[0] + o[0], b[1] + o[1])
-        pageToView.mapPoints(pa)
-        pageToView.mapPoints(pb)
-
-        val reach = RULER_HALF_THICKNESS_PX * 2.6f
-        val vlen = hypot(pb[0] - pa[0], pb[1] - pa[1])
-        if (vlen < 1f) return hypot(vx - pa[0], vy - pa[1]) <= reach
-        val t = (((vx - pa[0]) * (pb[0] - pa[0]) + (vy - pa[1]) * (pb[1] - pa[1])) / (vlen * vlen))
-            .coerceIn(0f, 1f)
-        val cxp = pa[0] + (pb[0] - pa[0]) * t
-        val cyp = pa[1] + (pb[1] - pa[1]) * t
-        return hypot(vx - cxp, vy - cyp) <= reach
+        val points = floatArrayOf(r.ax + o[0], r.ay + o[1], r.bx + o[0], r.by + o[1])
+        pageToView.mapPoints(points)
+        return Ruler(points[0], points[1], points[2], points[3], rulerPage)
     }
 
-    /**
-     * Begin a two-finger ruler adjustment if both pointers are on it.
-     *
-     * Each finger takes the end nearest to it, so the ruler follows both hands at once: move,
-     * rotate and lengthen become the same gesture, which is how you would handle a real one.
-     */
-    private fun tryBeginRulerTwoFinger(e: MotionEvent): Boolean {
-        if (!rulerVisible || e.pointerCount < 2) return false
-        val i0 = 0
-        val i1 = 1
-        // Fingers only. A pen resting on the ruler while a hand steadies it must not be read as
-        // half of a grab, or ruling a line with your other hand on the bar moves the bar.
-        if (e.getToolType(i0) == MotionEvent.TOOL_TYPE_STYLUS ||
-            e.getToolType(i1) == MotionEvent.TOOL_TYPE_STYLUS
-        ) return false
-        if (!nearRulerForTwoFinger(e.getX(i0), e.getY(i0))) return false
-        if (!nearRulerForTwoFinger(e.getX(i1), e.getY(i1))) return false
-
-        val a = rulerA ?: return false
+    private fun contacts(e: MotionEvent, i: Int, j: Int): Ruler {
         val o = originOf(rulerPage)
-        val pa = floatArrayOf(a[0] + o[0], a[1] + o[1])
-        pageToView.mapPoints(pa)
+        toDoc(e.getX(i), e.getY(i))
+        val x = tmpPts[0] - o[0]
+        val y = tmpPts[1] - o[1]
+        toDoc(e.getX(j), e.getY(j))
+        return Ruler(x, y, tmpPts[0] - o[0], tmpPts[1] - o[1], rulerPage)
+    }
 
-        val d0 = hypot(e.getX(i0) - pa[0], e.getY(i0) - pa[1])
-        val d1 = hypot(e.getX(i1) - pa[0], e.getY(i1) - pa[1])
-        if (d0 <= d1) {
-            rulerPointerA = e.getPointerId(i0); rulerPointerB = e.getPointerId(i1)
-        } else {
-            rulerPointerA = e.getPointerId(i1); rulerPointerB = e.getPointerId(i0)
+    private fun tryBeginRulerTwoFinger(e: MotionEvent): Boolean {
+        if (e.pointerCount != 2) return false
+        val ruler = screenRuler() ?: return false
+        for (i in 0..1) {
+            if (e.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER ||
+                !ruler.nearSegment(e.getX(i), e.getY(i), RULER_HALF_THICKNESS_PX * 2.6f)) return false
         }
+        rulerPointerA = e.getPointerId(0)
+        rulerPointerB = e.getPointerId(1)
+        rulerBeforePinch = rulerModel()
+        rulerContacts = contacts(e, 0, 1)
+        rulerGrab = Ruler.Grab.NONE
         return true
     }
 
     private fun updateRulerTwoFinger(e: MotionEvent) {
-        val o = originOf(rulerPage)
-        fun setEnd(pointerId: Int, into: FloatArray?) {
-            if (pointerId < 0 || into == null) return
-            val idx = e.findPointerIndex(pointerId)
-            if (idx < 0) return
-            toDoc(e.getX(idx), e.getY(idx))
-            into[0] = tmpPts[0] - o[0]
-            into[1] = tmpPts[1] - o[1]
-        }
-        setEnd(rulerPointerA, rulerA)
-        setEnd(rulerPointerB, rulerB)
-        invalidate()
+        val i = e.findPointerIndex(rulerPointerA)
+        val j = e.findPointerIndex(rulerPointerB)
+        if (i < 0 || j < 0) return
+        val original = rulerBeforePinch ?: return
+        setRulerModel(original.adjusted(rulerContacts ?: return, contacts(e, i, j)))
     }
 
     private fun endRulerTwoFinger() {
         rulerPointerA = -1
         rulerPointerB = -1
+        rulerBeforePinch = null
+        rulerContacts = null
     }
 
     /**
@@ -893,35 +862,9 @@ class DrawingView @JvmOverloads constructor(
      * and unambiguous - but never the bar. There is then no position at all where a pen touch is
      * ambiguous between drawing and dragging.
      */
-    private fun rulerHandleAt(vx: Float, vy: Float, isStylus: Boolean): Int {
-        if (!rulerVisible || livePage != rulerPage) return 0
-        val a = rulerA ?: return 0
-        val b = rulerB ?: return 0
-        val o = originOf(rulerPage)
-        val pa = floatArrayOf(a[0] + o[0], a[1] + o[1])
-        val pb = floatArrayOf(b[0] + o[0], b[1] + o[1])
-        pageToView.mapPoints(pa)
-        pageToView.mapPoints(pb)
-        val r = handleRadiusPx * 1.6f
-        if (hypot(vx - pa[0], vy - pa[1]) <= r) return 1
-        if (hypot(vx - pb[0], vy - pb[1]) <= r) return 2
-        if (isStylus) return 0
-
-        val dx = pb[0] - pa[0]
-        val dy = pb[1] - pa[1]
-        val vlen = hypot(dx, dy)
-        if (vlen < 1f) return 0
-        val ux = dx / vlen
-        val uy = dy / vlen
-        // unit normal, pointing into the body - the same one drawRuler builds the body from
-        val nx = -uy
-        val ny = ux
-        val along = (vx - pa[0]) * ux + (vy - pa[1]) * uy
-        if (along < 0f || along > vlen) return 0
-        val across = (vx - pa[0]) * nx + (vy - pa[1]) * ny
-        // a couple of pixels in from the edge, so a touch aimed at the line still draws
-        return if (across >= 3f && across <= RULER_HALF_THICKNESS_PX * 2f) 3 else 0
-    }
+    private fun rulerHandleAt(vx: Float, vy: Float, isStylus: Boolean): Ruler.Grab =
+        screenRuler()?.edgeGrab(vx, vy, handleRadiusPx * 1.6f, 3f,
+            RULER_HALF_THICKNESS_PX * 2f, isStylus) ?: Ruler.Grab.NONE
 
     /**
      * Draw the straightedge.
@@ -1833,7 +1776,10 @@ class DrawingView @JvmOverloads constructor(
     private var lastTapY = 0f
 
     // selection interaction
-    private enum class Grab { NONE, MOVE, TL, TR, BL, BR, ROTATE, MARQUEE, END0, END1 }
+    private var stampControl = -1
+    var onBeginHandleEdit: (() -> Unit)? = null
+    private var resizeHandle = ResizeHandle.TOP_LEFT
+    private enum class Grab { PARAMETER, NONE, MOVE, RESIZE, ROTATE, MARQUEE, END0, END1 }
     private var grab = Grab.NONE
     private var marquee: RectF? = null
 
@@ -2847,6 +2793,7 @@ class DrawingView @JvmOverloads constructor(
                 fill = newFill ?: it.fill,
                 fillColor = newFillColor ?: it.fillColor,
                 brush = if (it.isFreehand) (newBrush?.stored ?: it.brush) else it.brush,
+                roundMarker = if (it.isFreehand && newBrush != null) newBrush.isHighlighter else it.roundMarker,
                 updatedUtc = now()
             )
         }
@@ -3839,9 +3786,9 @@ class DrawingView @JvmOverloads constructor(
 
         // Where the armed stamp or symbol will land, shown while it is being dragged out. Seeing
         // the space it will occupy before letting go is the whole point of dragging to place.
-        lineDrag?.let { d ->
+        shapeDraft?.let { draft ->
             (armedPlacement as? Placement.StampItem)?.let { item ->
-                val live = Stamps.buildLine(item.kind, d[0], d[1], d[2], d[3], livePage, item.options) { LIVE_ID }
+                val live = draft.build(livePage, item.options) { LIVE_ID }
                 val o = originOf(livePage)
                 val save = canvas.save()
                 canvas.concat(pageToView)
@@ -3868,6 +3815,14 @@ class DrawingView @JvmOverloads constructor(
             } else RectF(r)
 
             val o = originOf(livePage)
+            if (item is Placement.StampItem && r.width() > placeSlopPt && r.height() > placeSlopPt) {
+                val save = canvas.save()
+                canvas.concat(pageToView)
+                canvas.translate(o[0], o[1])
+                buildStamp(item.kind, box, livePage, item.options) { LIVE_ID }.forEach { StrokeRasteriser.draw(canvas, it) }
+                canvas.restoreToCount(save)
+                return@let
+            }
             val v = RectF(box); v.offset(o[0], o[1]); pageToView.mapRect(v)
             canvas.drawRect(v, placeFrame)
             if (item != null && v.width() > 40f && v.height() > 24f) {
@@ -3985,6 +3940,7 @@ class DrawingView @JvmOverloads constructor(
     private fun liveStroke(pts: MutableList<InkPoint>) = Stroke(
         id = LIVE_ID, kind = liveKind, color = color,
         baseWidth = liveWidth, points = pts, brush = brush.stored, dash = dash,
+        roundMarker = liveKind == StrokeKind.FREEHAND && brush.isHighlighter,
         fill = fillStyle, fillColor = fillColor, opacity = opacity,
         rows = newTableRows, cols = newTableCols, pageIndex = livePage,
         layerMask = liveLayerMask
@@ -4048,6 +4004,15 @@ class DrawingView @JvmOverloads constructor(
 
     /** Selection frame and handles are drawn in view space so they stay a constant size. */
     /** The ends of a lone selected line, in view coordinates, or null when that is not the selection. */
+    private fun controlsInView(): List<FloatArray> {
+        val chosen = selectedStrokes()
+        val handles = StampHandles.of(chosen) ?: return emptyList()
+        val origin = originOf(chosen.first().pageIndex)
+        return handles.points.map {
+            floatArrayOf(it.x + origin[0], it.y + origin[1]).also { p -> pageToView.mapPoints(p) }
+        }
+    }
+
     private fun lineEndsInView(): FloatArray? {
         val line = Stamps.endsOf(selectedStrokes()) ?: return null
         val o = originOf(line.pageIndex)
@@ -4095,12 +4060,18 @@ class DrawingView @JvmOverloads constructor(
         canvas.drawRect(v, selFrame)
 
         val cx = v.centerX()
-        listOf(
-            v.left to v.top, v.right to v.top,
-            v.left to v.bottom, v.right to v.bottom
-        ).forEach { (x, y) ->
+        val frame = com.inkslate.core.Box(v.left, v.top, v.right, v.bottom)
+        val handles = if (showSideHandles()) ResizeHandle.entries else ResizeHandle.corners
+        for (handle in handles) {
+            val x = handle.x(frame)
+            val y = handle.y(frame)
             canvas.drawCircle(x, y, handleRadiusPx, handleFill)
             canvas.drawCircle(x, y, handleRadiusPx, handleEdge)
+        }
+        for (point in controlsInView()) {
+            canvas.drawCircle(point[0], point[1], handleRadiusPx, handleFill)
+            canvas.drawCircle(point[0], point[1], handleRadiusPx, handleEdge)
+            canvas.drawCircle(point[0], point[1], handleRadiusPx * .45f, handleEdge)
         }
         // rotate handle above the top edge
         canvas.drawLine(cx, v.top, cx, v.top - rotateOffsetPx, handleEdge)
@@ -4234,6 +4205,7 @@ class DrawingView @JvmOverloads constructor(
                 MotionEvent.ACTION_MOVE -> updateRulerTwoFinger(event)
                 MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP,
                 MotionEvent.ACTION_CANCEL -> {
+                    if (action == MotionEvent.ACTION_CANCEL) rulerBeforePinch?.let(::setRulerModel)
                     endRulerTwoFinger()
                     gesturing = false
                     suppressDrawUntil = System.currentTimeMillis() + MULTITOUCH_GUARD_MS
@@ -4440,6 +4412,12 @@ class DrawingView @JvmOverloads constructor(
                     }
                     recordScribbleMotion(event.x, event.y, event.eventTime)
                 }
+                // A quick flick may cross the drag threshold only on the release sample.
+                if (placeStart != null && (armedPlacement as? Placement.StampItem)?.kind?.isShape == true &&
+                    ending != Tool.PAN && ending != Tool.ERASER
+                ) onMove(event, drawingIsStylus, ending)
+                if (grab == Grab.PARAMETER && hypot(event.x - grabStartView[0], event.y - grabStartView[1]) > 1f)
+                    updateSelectGesture(event)
                 if (grab == Grab.MOVE) clipboardTray?.receiving = overClipboard(event.x, event.y)
                 onUp(cancelled = false, t = ending)
                 clipboardTray?.receiving = false
@@ -4481,7 +4459,7 @@ class DrawingView @JvmOverloads constructor(
         if (beginLayerFilterGesture(e.x, e.y, isStylus)) return
 
         rulerGrab = rulerHandleAt(e.x, e.y, isStylus)
-        if (rulerGrab != 0) {
+        if (rulerGrab != Ruler.Grab.NONE) {
             toDoc(e.x, e.y)
             val o = originOf(rulerPage)
             rulerGrabOffset = floatArrayOf(tmpPts[0] - o[0], tmpPts[1] - o[1])
@@ -4594,19 +4572,6 @@ class DrawingView @JvmOverloads constructor(
             return
         }
 
-        lineDrag?.let { d ->
-            toPage(e.x, e.y)
-            var x = tmpPts[0]
-            var y = tmpPts[1]
-            if (snapShapes) {
-                val snapped = com.inkslate.core.Stroke.snapShape(StrokeKind.LINE, d[0], d[1], x, y)
-                x = snapped.first; y = snapped.second
-            }
-            d[2] = x; d[3] = y
-            invalidate()
-            return
-        }
-
         if (placementGrab) {
             updateSelectGesture(e)
             invalidate()
@@ -4616,21 +4581,9 @@ class DrawingView @JvmOverloads constructor(
         val down = placeDown
         if (down != null) {
             if (hypot(e.x - down.x, e.y - down.y) < placeTapSlopPx) return
-            // It moved, so it was never a placement. It becomes what the pen does, begun where
-            // the touch began - and unless that is moving the page, the item is put away.
             placeDown = null
             val held = armedPlacement
-            val lineKind = (held as? Placement.StampItem)?.kind?.takeIf { Stamps.isDragged(it) }
             val drags = t != Tool.PAN && t != Tool.ERASER
-            if (lineKind != null && drags) {
-                val from = placeStart ?: floatArrayOf(0f, 0f)
-                placeStart = null
-                placing = null
-                lineDrag = floatArrayOf(from[0], from[1], from[0], from[1])
-                down.recycle()
-                onMove(e, isStylus, t)
-                return
-            }
             // Anything else in hand is dragged out to the size it should be, which is the thing
             // a tap cannot say. It stays in hand either way; writing means putting it down first.
             if (held != null && drags) {
@@ -4653,6 +4606,12 @@ class DrawingView @JvmOverloads constructor(
 
         placeStart?.let { start ->
             toPage(e.x, e.y)
+            val stamp = armedPlacement as? Placement.StampItem
+            if (stamp != null && stamp.kind.isShape) {
+                shapeDraft = ShapeDraft(stamp.kind, start[0], start[1], tmpPts[0], tmpPts[1], snapShapes)
+                invalidate()
+                return
+            }
             placing = RectF(
                 min(start[0], tmpPts[0]), min(start[1], tmpPts[1]),
                 max(start[0], tmpPts[0]), max(start[1], tmpPts[1])
@@ -4662,23 +4621,15 @@ class DrawingView @JvmOverloads constructor(
         }
 
 
-        if (rulerGrab != 0) {
+        if (rulerGrab != Ruler.Grab.NONE) {
             toDoc(e.x, e.y)
             val o = originOf(rulerPage)
             val px = tmpPts[0] - o[0]
             val py = tmpPts[1] - o[1]
-            when (rulerGrab) {
-                1 -> rulerA = floatArrayOf(px, py)
-                2 -> rulerB = floatArrayOf(px, py)
-                3 -> {
-                    val dx = px - rulerGrabOffset[0]
-                    val dy = py - rulerGrabOffset[1]
-                    rulerA?.let { it[0] += dx; it[1] += dy }
-                    rulerB?.let { it[0] += dx; it[1] += dy }
-                    rulerGrabOffset = floatArrayOf(px, py)
-                }
+            rulerModel()?.let { ruler ->
+                setRulerModel(ruler.dragged(rulerGrab, px - rulerGrabOffset[0], py - rulerGrabOffset[1]))
             }
-            invalidate()
+            rulerGrabOffset = floatArrayOf(px, py)
             return
         }
 
@@ -4755,10 +4706,17 @@ class DrawingView @JvmOverloads constructor(
         placing = null
         if (item == null || start == null || box == null) { invalidate(); return }
 
+        val draft = shapeDraft
+        shapeDraft = null
         val dragged = box.width() > placeSlopPt && box.height() > placeSlopPt
 
         val rawBuilt: List<Stroke> = when (item) {
-            is Placement.StampItem -> {
+            is Placement.StampItem -> if (draft != null) {
+                if (!draft.valid || draft.kind != item.kind) { invalidate(); return }
+                val result = draft.build(livePage, item.options, ids.next()) { ids.next() }
+                onStampSized?.invoke(item.kind, draft.size, draft.height)
+                result
+            } else {
                 val aspect = Stamps.aspectFor(item.kind, item.options)
                 // The size it was last used at, or a size that suits the page it is going on.
                 var w = if (item.options.size > 0f) item.options.size else when (item.kind) {
@@ -4767,14 +4725,14 @@ class DrawingView @JvmOverloads constructor(
                     Stamps.Kind.CHECK, Stamps.Kind.CROSS, Stamps.Kind.STAR -> pageWidthPt * 0.05f
                     else -> pageWidthPt * 0.42f
                 }
-                var h = w / aspect
+                var h = ShapeDraft.tapHeight(item.kind, item.options, w, snapShapes)
                 val maxH = pageHeightPt * 0.30f
-                if (item.options.size <= 0f && h > maxH) { h = maxH; w = h * aspect }
+                if (item.options.size <= 0f && h > maxH) { w *= maxH / h; h = maxH }
                 val bounds =
                     if (dragged) fitAspect(box, aspect, start[0], start[1])
                     else RectF(start[0] - w / 2f, start[1] - h / 2f, start[0] + w / 2f, start[1] + h / 2f)
                 // A size dragged out is the size that stamp is wanted at from now on.
-                if (dragged) onStampSized?.invoke(item.kind, bounds.width())
+                if (dragged) onStampSized?.invoke(item.kind, bounds.width(), bounds.height())
                 buildStamp(item.kind, bounds, livePage, item.options, ids.next()) { ids.next() }
             }
             is Placement.ImageItem -> {
@@ -4878,31 +4836,6 @@ class DrawingView @JvmOverloads constructor(
             return
         }
 
-        lineDrag?.let { d ->
-            lineDrag = null
-            val item = armedPlacement as? Placement.StampItem
-            val length = hypot(d[2] - d[0], d[3] - d[1])
-            if (!cancelled && item != null && length > placeSlopPt) {
-                val built = Stamps.buildLine(
-                    item.kind, d[0], d[1], d[2], d[3], livePage, item.options, ids.next()
-                ) { ids.next() }.map {
-                    it.copy(layerMask = writeLayerMask(livePage, d[0], d[1]))
-                }
-                strokes.addAll(built)
-                growCanvasForAll(built)
-                pushOp(Op(built, emptyList()))
-                selection.clear(); built.forEach { selection.add(it.id) }
-                onSelectionChanged?.invoke(selection.size)
-                changed()
-                onStampSized?.invoke(item.kind, length)
-            }
-            drawingPointerId = -1
-            drawingIsStylus = false
-            parent?.requestDisallowInterceptTouchEvent(false)
-            invalidate()
-            return
-        }
-
         if (placementGrab) {
             placementGrab = false
             endSelectGesture(cancelled)
@@ -4927,8 +4860,8 @@ class DrawingView @JvmOverloads constructor(
             return
         }
 
-        if (rulerGrab != 0) {
-            rulerGrab = 0
+        if (rulerGrab != Ruler.Grab.NONE) {
+            rulerGrab = Ruler.Grab.NONE
             drawingPointerId = -1
             parent?.requestDisallowInterceptTouchEvent(false)
             return
@@ -5124,6 +5057,7 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun abandonGesture() {
+        rulerGrab = Ruler.Grab.NONE
         clipboardTray?.receiving = false
         clearNoteGridPreview()
         liveNoteGridCell = null
@@ -5140,7 +5074,7 @@ class DrawingView @JvmOverloads constructor(
         placeDown?.recycle()
         placeDown = null
         placementGrab = false
-        lineDrag = null
+        shapeDraft = null
         filterGrabIndex = -1
         filterGrabHandle = 0
         filterTransformIndex = -1
@@ -5149,7 +5083,12 @@ class DrawingView @JvmOverloads constructor(
         // An interrupted drag is a different matter. The strokes have already been moved, and
         // clearing the gesture without putting them back would leave the selection somewhere the
         // user did not choose, with no undo entry to recover from.
-        if (grab != Grab.NONE && selectionAtGrab.isNotEmpty()) {
+        if (grab == Grab.PARAMETER && selectionAtGrab.isNotEmpty()) {
+            replaceStrokes(selectedStrokes(), selectionAtGrab)
+            selection.clear()
+            selectionAtGrab.forEach { selection.add(it.id) }
+            contentMoved()
+        } else if (grab != Grab.NONE && selectionAtGrab.isNotEmpty()) {
             selectionAtGrab.forEach { orig ->
                 val i = strokes.indexOfFirst { it.id == orig.id }
                 if (i >= 0) strokes[i] = orig
@@ -5371,6 +5310,7 @@ class DrawingView @JvmOverloads constructor(
             baseWidth = if (isTable) max(0.8f, liveWidth * 0.6f) else liveWidth,
             pageIndex = livePage,
             points = l, brush = brush.stored, dash = dash,
+            roundMarker = liveKind == StrokeKind.FREEHAND && brush.isHighlighter,
             fill = fillStyle, fillColor = fillColor, opacity = opacity,
             textSize = textSize,
             rows = if (isTable) newTableRows else 0,
@@ -5412,7 +5352,7 @@ class DrawingView @JvmOverloads constructor(
         // A highlighter dragged across a line becomes clean bars over the words it crossed.
         // Falls back to the freehand stroke when there is no text layer, which is what a scanned
         // page will be - snapping to nothing would silently erase the mark.
-        if (snapHighlighterToText && finished.isHighlighter && finished.points.size > 2) {
+        if (snapHighlighterToText && com.inkslate.core.TextSearch.isHighlightSwipe(finished)) {
             val bars = textSnapper?.invoke(
                 livePage, finished.points.map { it.x to it.y }
             ).orEmpty()
@@ -5789,7 +5729,13 @@ class DrawingView @JvmOverloads constructor(
 
         // a handle grab wins over everything else
         val handle = handleAt(e.x, e.y)
-        if (handle != Grab.NONE) { grab = handle; return }
+        if (handle != Grab.NONE) {
+            onBeginHandleEdit?.invoke()
+            if (handle == Grab.RESIZE) resizeHandle = resizeAt(e.x, e.y) ?: return
+            if (handle == Grab.PARAMETER) stampControl = controlAt(e.x, e.y)
+            grab = handle
+            return
+        }
 
         // Anywhere inside the selection frame moves the whole selection, not just the pixels of
         // a drawn object. Requiring a hit on ink itself makes moving sparse handwriting fiddly.
@@ -5813,7 +5759,7 @@ class DrawingView @JvmOverloads constructor(
             return
         }
 
-        if (doubleTap) {
+        if (doubleTap && hit.stamp == null) {
             when (hit.kind) {
                 StrokeKind.TEXT -> {
                     grab = Grab.NONE
@@ -5830,8 +5776,9 @@ class DrawingView @JvmOverloads constructor(
         }
 
         if (hit.id !in selection) {
-            selection.clear(); selection.add(hit.id)
-            onSelectionChanged?.invoke(1)
+            selection.clear()
+            selection.addAll(Stamps.selectionIds(strokes, listOf(hit)))
+            onSelectionChanged?.invoke(selection.size)
             selectionAtGrab = selectedStrokes()
             selBoundsAtGrab = selectionBoundsLocal() ?: RectF()
             rememberGrabIndices()
@@ -5853,6 +5800,14 @@ class DrawingView @JvmOverloads constructor(
         toPage(e.x, e.y)
         val px = tmpPts[0]; val py = tmpPts[1]
         when (grab) {
+            Grab.PARAMETER -> {
+                val handles = StampHandles.of(selectionAtGrab) ?: return
+                val next = handles.drag(stampControl, px, py) { ids.next() } ?: return
+                replaceStrokes(selectedStrokes(), next)
+                selection.clear()
+                next.forEach { selection.add(it.id) }
+                contentMoved()
+            }
             Grab.MARQUEE -> if (lasso != null) {
                 val ring = lasso!!
                 // Only when it has moved: a ring is a path, and a hundred points on one spot is
@@ -5871,15 +5826,25 @@ class DrawingView @JvmOverloads constructor(
                 followCarried()
                 startEdgeScroll()
             }
-            Grab.TL, Grab.TR, Grab.BL, Grab.BR -> {
+            Grab.RESIZE -> {
                 val b = selBoundsAtGrab
                 if (b.width() < 0.5f || b.height() < 0.5f) return
-                val anchorX = if (grab == Grab.TL || grab == Grab.BL) b.right else b.left
-                val anchorY = if (grab == Grab.TL || grab == Grab.TR) b.bottom else b.top
+                val anchorX = if (resizeHandle.fx == 0f) b.right else b.left
+                val anchorY = if (resizeHandle.fy == 0f) b.bottom else b.top
                 selectionAtGrab.singleOrNull()?.takeIf { it.kind == StrokeKind.TEXT && it.rotation == 0f }?.let { text ->
                     val i = grabIndices.getOrElse(0) { -1 }
                     if (i in strokes.indices && strokes[i].id == text.id) {
                         strokes[i] = text.withTextFrame(anchorX, anchorY, px, py).copy(updatedUtc = now())
+                        contentMoved()
+                    }
+                    return
+                }
+                selectionAtGrab.singleOrNull()?.takeIf { (it.isClosedShape || it.kind == StrokeKind.TABLE) && it.rotation == 0f }?.let { shape ->
+                    val i = grabIndices.getOrElse(0) { -1 }
+                    if (strokes.getOrNull(i)?.id == shape.id) {
+                        strokes[i] = ShapeDraft.resize(shape, resizeHandle.fx == 0f, resizeHandle.fy == 0f,
+                            px.takeIf { resizeHandle.scalesX }, py.takeIf { resizeHandle.scalesY },
+                            shape.isClosedShape && snapShapes)
                         contentMoved()
                     }
                     return
@@ -5891,7 +5856,9 @@ class DrawingView @JvmOverloads constructor(
                 if (grabIsStamp) {
                     // A stamp is rebuilt at its new size when it is let go, so it can be made
                     // wider without being made taller - and its type and lines stay their weight.
-                    applyLiveTransform(Matrix().apply { setScale(abs(sx), abs(sy), anchorX, anchorY) })
+                    val kind = selectionAtGrab.first().stamp?.let(Stamps::kindOf)
+                    val (horizontal, vertical) = Stamps.resizeFactors(kind, abs(sx), abs(sy))
+                    applyLiveTransform(Matrix().apply { setScale(horizontal, vertical, anchorX, anchorY) })
                 } else {
                     // uniform scale keeps handwriting from being squashed into unreadable shapes
                     val u = (abs(sx) + abs(sy)) / 2f
@@ -6043,35 +6010,43 @@ class DrawingView @JvmOverloads constructor(
             Grab.MARQUEE -> {
                 marquee?.let { r ->
                     selection.clear()
-                    strokes.filter {
+                    selection.addAll(Stamps.selectionIds(strokes, strokes.filter {
                         it.pageIndex == livePage &&
                             (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0 &&
                             it.insideRect(r)
-                    }
-                        .forEach { selection.add(it.id) }
+                    }))
                     onSelectionChanged?.invoke(selection.size)
                 }
                 lasso?.let { ring ->
                     if (!cancelled && ring.size >= 6) {
                         selection.clear()
-                        strokes.filter {
+                        selection.addAll(Stamps.selectionIds(strokes, strokes.filter {
                             it.pageIndex == livePage &&
                                 (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0 &&
                                 Lasso.catches(it, ring)
-                        }
-                            .forEach { selection.add(it.id) }
+                        }))
                         onSelectionChanged?.invoke(selection.size)
                     }
                 }
                 marquee = null
                 lasso = null
             }
-            Grab.MOVE, Grab.TL, Grab.TR, Grab.BL, Grab.BR, Grab.ROTATE, Grab.END0, Grab.END1 -> {
+            Grab.PARAMETER -> {
+                val after = selectedStrokes()
+                if (after != selectionAtGrab && !cancelled) {
+                    growCanvasForAll(after)
+                    pushOp(Op(after, selectionAtGrab))
+                    onSelectionChanged?.invoke(after.size)
+                    changed()
+                    completedAction = true
+                }
+            }
+            Grab.MOVE, Grab.RESIZE, Grab.ROTATE, Grab.END0, Grab.END1 -> {
                 if (!cancelled && selectionAtGrab.isNotEmpty()) {
                     var after = selectedStrokes()
                     val moved = after.zip(selectionAtGrab).any { (a, b) -> a != b }
                     if (moved && grab == Grab.MOVE) after = settleOnPage(after)
-                    val resized = grab == Grab.TL || grab == Grab.TR || grab == Grab.BL || grab == Grab.BR
+                    val resized = grab == Grab.RESIZE
                     val tag = if (moved && resized && grabIsStamp) Stamps.stampOf(after) else null
                     val kind = tag?.let { Stamps.kindOf(it) }
                     if (tag != null && kind != null && !kind.isShape) {
@@ -6085,9 +6060,10 @@ class DrawingView @JvmOverloads constructor(
                         completedAction = true
                         pushOp(Op(after, selectionAtGrab))
                         onContentChanged?.invoke()
-                        if (resized && kind != null) {
-                            val width = Stamps.stampOf(after)?.let { Stamps.currentBox(it, after)?.width }
-                            if (width != null) onStampSized?.invoke(kind, width)
+                        if (kind == Stamps.Kind.BOX || kind == Stamps.Kind.OVAL) {
+                            after.singleOrNull()?.rectBox()?.let { onStampSized?.invoke(kind, it.width, it.height) }
+                        } else if (resized && kind != null) {
+                            Stamps.placementSize(after)?.let { onStampSized?.invoke(kind, it.first, it.second) }
                         }
                     }
                 }
@@ -6099,12 +6075,31 @@ class DrawingView @JvmOverloads constructor(
         if (completedAction) onSelectionActionFinished?.invoke()
     }
 
+    private fun controlAt(x: Float, y: Float): Int {
+        val points = controlsInView()
+        fun distance(i: Int) = hypot(points[i][0] - x, points[i][1] - y)
+        return points.indices.minByOrNull(::distance)?.takeIf { distance(it) <= handleRadiusPx * 1.8f } ?: -1
+    }
+
+    private fun showSideHandles(): Boolean = selection.size == 1 && selectedStrokes().singleOrNull()?.let {
+        it.rotation == 0f && (it.isClosedShape || it.kind == StrokeKind.TABLE)
+    } == true
+
+    private fun resizeAt(x: Float, y: Float): ResizeHandle? {
+        val frame = selectionBounds() ?: return null
+        val v = RectF(frame)
+        pageToView.mapRect(v)
+        return ResizeHandle.nearest(com.inkslate.core.Box(v.left, v.top, v.right, v.bottom),
+            x, y, handleRadiusPx * 1.5f, showSideHandles())
+    }
+
     private fun handleAt(vx: Float, vy: Float): Grab {
+        if (controlAt(vx, vy) >= 0) return Grab.PARAMETER
         lineEndsInView()?.let { ends ->
             val r = handleRadiusPx * 1.8f
-            return when {
-                hypot(vx - ends[0], vy - ends[1]) <= r -> Grab.END0
-                hypot(vx - ends[2], vy - ends[3]) <= r -> Grab.END1
+            return when (ResizeHandle.lineEnd(vx, vy, ends[0], ends[1], ends[2], ends[3], r)) {
+                0 -> Grab.END0
+                1 -> Grab.END1
                 else -> Grab.NONE
             }
         }
@@ -6113,11 +6108,7 @@ class DrawingView @JvmOverloads constructor(
         val r = handleRadiusPx * 1.5f
         fun near(hx: Float, hy: Float) = hypot(vx - hx, vy - hy) <= r
         if (near(v.centerX(), v.top - rotateOffsetPx)) return Grab.ROTATE
-        if (near(v.left, v.top)) return Grab.TL
-        if (near(v.right, v.top)) return Grab.TR
-        if (near(v.left, v.bottom)) return Grab.BL
-        if (near(v.right, v.bottom)) return Grab.BR
-        return Grab.NONE
+        return if (resizeAt(vx, vy) != null) Grab.RESIZE else Grab.NONE
     }
 
     private fun cellAt(table: Stroke, px: Float, py: Float): Pair<Int, Int>? {

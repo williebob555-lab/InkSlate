@@ -1,4 +1,7 @@
 package com.inkslate.ui.editor
+
+import com.inkslate.editor.NavigatorTab
+import com.inkslate.editor.BookmarkDialog
 import com.inkslate.editor.DocumentMenuAction as MenuAction
 import com.inkslate.editor.DocumentMenuSection as MenuSection
 import androidx.compose.material.icons.filled.*
@@ -231,8 +234,8 @@ fun EditorScreen(
     var benchReport by remember { mutableStateOf<String?>(null) }
     var showFileRules by remember { mutableStateOf(false) }
     var cellPrompt by remember { mutableStateOf<CellPromptRequest?>(null) }
-    var navOpen by remember { mutableStateOf(false) }
-    var pagesOpen by remember { mutableStateOf(false) }
+    var navigatorTab by remember { mutableStateOf<NavigatorTab?>(null) }
+    var submittedSearch by remember { mutableStateOf<String?>(null) }
     // Bumped to force a full reopen after the document's own structure changes underneath us.
     var reloadNonce by remember { mutableStateOf(0) }
     var restructuring by remember { mutableStateOf(false) }
@@ -252,7 +255,6 @@ fun EditorScreen(
     // Music shares one page colour across songs (AppFlavor.readingMode); a document has its own.
     val pageFilterState = if (com.inkslate.AppFlavor.musicView) com.inkslate.AppFlavor.readingMode else remember { mutableStateOf(PageFilter.NONE) }
     var pageFilter by pageFilterState
-    var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchHits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
@@ -288,12 +290,12 @@ fun EditorScreen(
     // workspace's, not this document's: it belongs to the one bar of tools under every document.
     var trayOpen by tools::trayOpen
     var traySymbols by tools::traySymbols
-    var libraryOpen by tools::libraryOpen
     /** The kind whose settings are open for the next one placed, or null. */
     var armedSettings by tools::armedSettings
     /** The stamp on the page whose settings are open, or null. */
     var placedSettings by remember { mutableStateOf<com.inkslate.core.StampTag?>(null) }
     var selectedStamp by remember { mutableStateOf<com.inkslate.core.StampTag?>(null) }
+    var tableSelected by remember { mutableStateOf(false) }
     var selectedText by remember { mutableStateOf<Stroke?>(null) }
     // Set just before the tray itself puts an item down, so that is not mistaken for a stroke
     // putting it away - which folds the tray.
@@ -635,9 +637,9 @@ fun EditorScreen(
      * 8824ms, spent on every open, for a list most opens never show. It is wanted at the moment
      * the navigation sheet appears and not before.
      */
-    LaunchedEffect(navOpen, doc) {
+    LaunchedEffect(navigatorTab, doc) {
         val d = doc ?: return@LaunchedEffect
-        if (!navOpen || outline != null) return@LaunchedEffect
+        if (navigatorTab != NavigatorTab.CONTENTS || outline != null) return@LaunchedEffect
         outline = if (PageSources.isPdf(d.file)) {
             withContext(Dispatchers.IO) { PdfOutline.read(d.file) }
         } else {
@@ -1856,8 +1858,8 @@ fun EditorScreen(
 
     // Nothing else reads the page while a box is still open over it: another tab, the document's
     // menu, the page list and search all see the words in the document.
-    LaunchedEffect(focused, menuOpen, pagesOpen, navOpen, searchOpen) {
-        if (!focused || menuOpen || pagesOpen || navOpen || searchOpen) finishTextBox()
+    LaunchedEffect(focused, menuOpen, navigatorTab) {
+        if (!focused || menuOpen || navigatorTab != null) finishTextBox()
     }
 
     // Where the reader is, for another tablet following this one.
@@ -1894,7 +1896,7 @@ fun EditorScreen(
                 }
             }
         }
-        com.inkslate.core.Perform.openPages = { pagesOpen = true }
+        com.inkslate.core.Perform.openPages = { navigatorTab = NavigatorTab.PAGES }
         com.inkslate.core.Perform.clearInk = { path ->
             val d = doc
             if (path != file.absolutePath || d == null || !strokesLoaded || restructuring) false else {
@@ -1963,8 +1965,8 @@ fun EditorScreen(
                 MenuAction("Export", Icons.Default.FileDownload, { menuOpen = false; exportOpen = true })
             ),
             quick = listOf(
-                MenuAction("Find in document", Icons.Default.Search, { menuOpen = false; searchOpen = true }),
-                MenuAction("Pages", Icons.Default.ViewModule, { menuOpen = false; pagesOpen = true })
+                MenuAction("Find in document", Icons.Default.Search, { menuOpen = false; navigatorTab = NavigatorTab.FIND }),
+                MenuAction("Pages", Icons.Default.ViewModule, { menuOpen = false; navigatorTab = NavigatorTab.PAGES })
             ),
             sections = listOf(
                 MenuSection("View & appearance", Icons.Default.ColorLens, listOf(
@@ -2055,7 +2057,7 @@ fun EditorScreen(
                         onClick = { drawingView.value?.redo(); dirty = true },
                         enabled = drawingView.value?.canRedo() == true
                     ) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo") }
-                    IconButton(onClick = { searchOpen = true }) {
+                    IconButton(onClick = { navigatorTab = NavigatorTab.FIND }) {
                     Icon(Icons.Default.Search, "Find in document")
                 }
                 IconButton(onClick = { immersive.toggle() }) {
@@ -2101,7 +2103,7 @@ fun EditorScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (windowWidthDp >= 360f) {
-                        IconButton(onClick = { searchOpen = true }, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = { navigatorTab = NavigatorTab.FIND }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Default.Search, "Find in document")
                         }
                     }
@@ -2150,7 +2152,9 @@ fun EditorScreen(
                 }
                 if (trayOpen && selectionCount == 0) {
                     val placement = armedItem
-                    ShapeTray(
+                    com.inkslate.editor.ShapeWorkspace(
+                        snap = tools.snapShapes,
+                        onSnap = { tools.snapShapes = !tools.snapShapes; tools.persistNow() },
                         shelf = tools.stampShelf,
                         armed = (placement as? DrawingView.Placement.StampItem)?.kind,
                         armedText = (placement as? DrawingView.Placement.TextItem)?.text,
@@ -2161,7 +2165,14 @@ fun EditorScreen(
                             drawingView.value?.disarmPlacement()
                             trayDisarming = false
                         },
-                        onOpenLibrary = { libraryOpen = true },
+                        music = com.inkslate.AppFlavor.musicView,
+                        preview = { k, o, m -> StampPreview(k, o, m) },
+                        onPreset = { preset ->
+                            val kind = com.inkslate.core.Stamps.Kind.valueOf(preset.kind)
+                            tools.editStampShelf { it.withOptions(kind, preset.options) }
+                            armKind(kind)
+                            trayOpen = false
+                        },
                         onTable = {
                             closeTray()
                             drawingView.value?.let { view ->
@@ -2172,9 +2183,12 @@ fun EditorScreen(
                         },
                         onSettingsFor = { kind ->
                             endPlacedSettings()
+                            armKind(kind)
+                            trayOpen = false
                             armedSettings = kind
                         },
                         onOpenSettings = {
+                            trayOpen = false
                             (placement as? DrawingView.Placement.StampItem)?.let {
                                 endPlacedSettings()
                                 armedSettings = it.kind
@@ -2265,7 +2279,7 @@ fun EditorScreen(
                         pageBookmarked = bookmarks.any { it.page == page },
                         onPreviousPage = { drawingView.value?.goToPage(page - 1) },
                         onNextPage = { drawingView.value?.goToPage(page + 1) },
-                        onOpenPageNavigation = { navOpen = true },
+                        onOpenPageNavigation = { navigatorTab = if (outline?.isEmpty() == true || bookmarks.isNotEmpty()) NavigatorTab.BOOKMARKS else NavigatorTab.CONTENTS },
                         onTogglePageBookmark = {
                             if (bookmarks.any { it.page == page }) {
                                 d.ink = d.ink.withBookmarkRemoved(page)
@@ -2340,11 +2354,15 @@ fun EditorScreen(
                                 }
                             }
                         },
+                        onEditTable = if (tableSelected) ({
+                            drawingView.value?.selectedStrokes()?.singleOrNull()?.takeIf { it.kind == com.inkslate.core.Stroke.Kind.TABLE }
+                                ?.let { cellPrompt = CellPromptRequest(it, 0, 0) }
+                        }) else null,
                         onEditStamp = selectedStamp?.let { tag ->
                             {
                                 armedSettings = null
                                 drawingView.value?.beginStampEdit()
-                                placedSettings = tag
+                                placedSettings = drawingView.value?.selectedStamp() ?: tag
                             }
                         },
                         onInsertPicture = {
@@ -2689,6 +2707,7 @@ fun EditorScreen(
                                 canCrop = view.croppableSelection()
                                 val stamp = view.selectedStamp()
                                 selectedStamp = stamp
+                                tableSelected = view.selectedStrokes().singleOrNull()?.kind == com.inkslate.core.Stroke.Kind.TABLE
                                 selectedText = view.selectedText()
                                 // Selecting something else closes the settings of the stamp
                                 // that was being changed, as one undo step.
@@ -2703,9 +2722,10 @@ fun EditorScreen(
                                     true
                                 } else false
                             }
-                            view.onStampSized = { kind, width ->
+                            view.onBeginHandleEdit = ::endPlacedSettings
+                            view.onStampSized = { kind, width, height ->
                                 tools.editStampShelf {
-                                    it.withOptions(kind, it.optionsFor(kind).copy(size = width))
+                                    it.withOptions(kind, it.optionsFor(kind).copy(size = width, shapeHeight = height))
                                 }
                                 val held = armedItem as? DrawingView.Placement.StampItem
                                 if (held?.kind == kind) view.armStamp(kind, tools.stampOptionsFor(kind))
@@ -2814,8 +2834,8 @@ fun EditorScreen(
                     pageBookmarked = bookmarks.any { it.page == page },
                     onPreviousPage = { drawingView.value?.goToPage(page - 1) },
                     onNextPage = { drawingView.value?.goToPage(page + 1) },
-                    onOpenPageNavigation = { navOpen = true },
-                    onOpenPages = { pagesOpen = true },
+                    onOpenPageNavigation = { navigatorTab = if (outline?.isEmpty() == true || bookmarks.isNotEmpty()) NavigatorTab.BOOKMARKS else NavigatorTab.CONTENTS },
+                    onOpenPages = { navigatorTab = NavigatorTab.PAGES },
                     onTogglePageBookmark = {
                         if (bookmarks.any { it.page == page }) {
                             d.ink = d.ink.withBookmarkRemoved(page)
@@ -2903,6 +2923,7 @@ fun EditorScreen(
                 val sidePanel = LocalConfiguration.current.screenWidthDp >= 840
                 armedSettings?.let { kind ->
                     StampSettingsPanel(
+                        shelf = tools.stampShelf, update = tools::editStampShelf,
                         kind = kind,
                         options = tools.stampOptionsFor(kind),
                         subtitle = "For the next one you place",
@@ -2926,9 +2947,11 @@ fun EditorScreen(
                     val kind = com.inkslate.core.Stamps.kindOf(tag)
                     if (kind != null) {
                         StampSettingsPanel(
+                            shelf = tools.stampShelf, update = tools::editStampShelf,
                             kind = kind,
                             options = tag.options,
-                            subtitle = "This one, on the page - and the next one you place",
+                            placedSize = com.inkslate.core.Stamps.placementSize(drawingView.value?.selectedStrokes().orEmpty()),
+                            subtitle = "Selected stamp and future placements",
                             editKey = "placed:" + tag.group,
                             preview = false,
                             recentColours = tools.customColors,
@@ -2936,7 +2959,7 @@ fun EditorScreen(
                                 drawingView.value?.previewStampEdit(o)
                                 // Keep its size: this is the look being set, not where it stands.
                                 tools.editStampShelf {
-                                    it.withOptions(kind, o.copy(size = it.optionsFor(kind).size))
+                                    it.withOptions(kind, o.copy(size = it.optionsFor(kind).size, shapeHeight = it.optionsFor(kind).shapeHeight))
                                 }
                                 dirty = true
                             },
@@ -3003,215 +3026,248 @@ fun EditorScreen(
     }
 
     cellPrompt?.let { req ->
-        TextEntryDialog(
-            initial = req.table.cells.getOrNull(req.row * req.table.cols + req.col).orEmpty(),
-            title = "Cell ${req.row + 1}, ${req.col + 1}",
-            singleLine = true,
-            onDismiss = { cellPrompt = null },
-            onConfirm = { value ->
-                val cells = req.table.cells.toMutableList()
-                val idx = req.row * req.table.cols + req.col
-                while (cells.size <= idx) cells.add("")
-                cells[idx] = value
-                drawingView.value?.replaceStroke(
-                    req.table,
-                    req.table.copy(cells = cells, updatedUtc = System.currentTimeMillis())
-                )
-                dirty = true
-                cellPrompt = null
-            }
-        )
-    }
-
-    if (navOpen) {
-        doc?.let { d ->
-            NavigationSheet(
-                pageCount = d.pageCount,
-                currentPage = page,
-                outline = outline,
-                bookmarks = bookmarks,
-                onGoToPage = { target ->
-                    navOpen = false
-                    drawingView.value?.goToPage(target)
-                },
-                onRemoveBookmark = { p ->
-                    d.ink = d.ink.withBookmarkRemoved(p)
-                    bookmarks = d.ink.bookmarks
-                    persistWorking()
-                },
-                onDismiss = { navOpen = false }
-            )
+        com.inkslate.editor.TableEditor(req.table, req.row, req.col, dismiss = { cellPrompt = null }) { edited ->
+            drawingView.value?.replaceStroke(req.table, edited)
+            dirty = true
+            undoTick++
+            cellPrompt = null
         }
     }
 
-    if (pagesOpen) {
-        doc?.let { d ->
-            val dim = pageDims.firstOrNull() ?: PageDim(612f, 792f)
-            PagesSheet(
-                pageCount = d.pageCount,
-                currentPage = page,
-                layout = layout,
-                canEditPages = PageSources.isPdf(d.file),
-                defaultPageWidth = dim.width,
-                defaultPageHeight = dim.height,
-                pageSizeAt = { index ->
-                    val d2 = pageDims.getOrNull(index) ?: dim
-                    d2.width to d2.height
-                },
-                thumbnailFor = { index ->
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            d.source.renderPage(index, 240)
-                        }.getOrNull()
-                    }
-                },
-                paperOf = { index ->
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            val wide = (pageDims.getOrNull(index) ?: dim).width
-                            d.source.renderPage(index, com.inkslate.core.PaperRecognizer.widthFor(wide))?.let { b ->
-                                val pixels = IntArray(b.width * b.height)
-                                b.getPixels(pixels, 0, b.width, 0, 0, b.width, b.height)
-                                com.inkslate.core.PaperRecognizer.recognize(
-                                    pixels, b.width, b.height, wide, com.inkslate.pdf.BlankDocumentFactory.LINE_COLORS
-                                )
-                            }
-                        }.getOrNull()
-                    }
-                },
-                importThumbnailFor = { path, index ->
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            // Opened and closed per thumbnail. Holding a renderer per imported
-                            // file open across the whole sheet would mean a file handle for
-                            // every file the user browsed past and changed their mind about.
-                            PageSources.open(java.io.File(path))?.use { it.renderPage(index, 240) }
-                        }.getOrNull()
-                    }
-                },
-                canvasPaper = d.ink.canvas?.let { c ->
-                    com.inkslate.ui.PaperStyle(
-                        background = runCatching {
-                            com.inkslate.pdf.BlankDocumentFactory.Background.valueOf(c.background)
-                        }.getOrDefault(com.inkslate.pdf.BlankDocumentFactory.Background.PLAIN),
-                        paperColor = c.paperColor,
-                        lineColor = c.lineColor,
-                        spacing = c.spacing
-                    )
-                },
-                onCanvasChange = { style ->
-                    repo.setCanvasEnabled(
-                        doc = d,
-                        enabled = style != null,
-                        background = (style?.background
-                            ?: com.inkslate.pdf.BlankDocumentFactory.Background.PLAIN).name,
-                        paperColor = style?.paperColor ?: android.graphics.Color.WHITE,
-                        lineColor = style?.lineColor
-                            ?: android.graphics.Color.parseColor("#8FA8C8"),
-                        spacing = style?.spacing ?: 24f
-                    )
-                    host.views.forEach { it.view?.canvas = d.ink.canvas }
-                    dirty = true
-                },
-                onLayoutChange = { option ->
-                    layout = option
-                    drawingView.value?.setLayout(option)
-                },
-                onGoToPage = { target -> drawingView.value?.goToPage(target) },
-                onExport = { pages ->
-                    // Through the same prompt as everything else. Picking three pages out of the
-                    // page manager and having them silently appear as a file beside the original
-                    // was the same missing question as exporting the whole document was.
-                    pagesOpen = false
-                    exportPreset = pages
-                    exportOpen = true
-                },
-                onDismiss = { pagesOpen = false },
-                pageCrops = d.ink.pageCrops,
-                onCrop = if (d.ink.canvas == null) { pages, crop ->
-                    syncPage()
-                    takeIn(d.ink.withPageCrop(pages, crop))
-                    host.views.forEach { it.view?.pageCrops = d.ink.pageCrops }
-                } else null,
-                extraActions = com.inkslate.AppFlavor.pagesActions?.let { actions ->
-                    { pages, close -> actions(d.file.absolutePath, pages, close) }
-                },
-                onApply = { plan ->
-                    pagesOpen = false
-                    scope.launch {
-                        // Rearranging writes the document, and while another device has it open
-                        // only one of the two writes. This one takes that over first; the other
-                        // carries on drawing, and its marks follow the pages to where they went.
-                        val session = link
-                        if (session != null && !session.mayRestructureNow(System.currentTimeMillis())) {
-                            session.requestSave()
-                            // Merely being paired is not a page conflict. Only explain a wait when
-                            // the other device actually has this document open.
-                            val waiting = if (session.openPeers().isNotEmpty()) launch {
-                                snackbar.showSnackbar(
-                                    "Finishing the page change with your other device...",
-                                    duration = SnackbarDuration.Indefinite
-                                )
-                            } else null
-                            val giveUpAt = System.currentTimeMillis() + REARRANGE_WAIT_MS
-                            while (link === session && System.currentTimeMillis() < giveUpAt &&
-                                !session.mayRestructureNow(System.currentTimeMillis())
-                            ) delay(250)
-                            waiting?.cancel()
-                            if (link !== session || !session.mayRestructureNow(System.currentTimeMillis())) {
-                                snackbar.showSnackbar(
-                                    "Your other device did not answer, so the pages were left " +
-                                        "as they were. Try again in a moment."
-                                )
-                                return@launch
-                            }
-                        }
-                        // The strokes on screen are the truth; get them into the document before
-                        // anything reorders the pages under them.
-                        syncPage()
-                        restructuring = true
-                        val result = writingDocument {
-                            withContext(Dispatchers.IO) {
-                                repo.saveWorking(d)
-                                repo.rearrangePages(d, plan)
-                            }
-                        }
-                        result.fold(
-                            onSuccess = {
-                                dirty = false
-                                unbaked = false
-                                // Announced like any other write, so a device with this open waits
-                                // for these bytes, and takes the new pages from them.
-                                link?.let { s ->
-                                    val rev = withContext(Dispatchers.IO) { FileRevision.of(d.file) }
-                                    val now = System.currentTimeMillis()
-                                    if (rev != null) {
-                                        s.written(rev, d.ink, now)
-                                        AppPeers.hub.wrote(d.ink.docId, s.lastWrite)
-                                    }
-                                }
-                                fileRepo.invalidateThumb(d.file)
-                                // The same page at the same zoom, wherever it has gone to.
-                                host.views.forEach { v ->
-                                    v.savedPlace = v.view?.placeOnPage()?.after(plan)
-                                    v.savedPlace?.let { v.page = it.page }
-                                }
-                                // Nothing the editor is holding survives this: page count, page
-                                // sizes and every stroke id have changed. Reopen rather than
-                                // patch.
-                                reloadNonce++
-                                snackbar.showSnackbar("Rearranged ${d.file.name}")
+
+    navigatorTab?.let { active ->
+        com.inkslate.editor.DocumentNavigator(active, { navigatorTab = it }) { section, reportChanges ->
+            when (section) {
+                NavigatorTab.CONTENTS, NavigatorTab.BOOKMARKS -> {
+                    doc?.let { d ->
+                        com.inkslate.editor.NavigationList(
+                            pageCount = d.pageCount,
+                            currentPage = page,
+                            outline = outline,
+                            bookmarks = bookmarks,
+                            onGoToPage = { target ->
+                                navigatorTab = null
+                                drawingView.value?.goToPage(target)
                             },
-                            onFailure = {
-                                restructuring = false
-                                snackbar.showSnackbar(
-                                    it.message ?: "Could not rearrange the pages"
+                            onRemoveBookmark = { p ->
+                                d.ink = d.ink.withBookmarkRemoved(p)
+                                bookmarks = d.ink.bookmarks
+                                persistWorking()
+                            },
+                            showContents = section == NavigatorTab.CONTENTS
+                        )
+                    }
+                }
+                NavigatorTab.FIND -> {
+                    doc?.let { d ->
+                        com.inkslate.editor.FindInDocument(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it; searchHits = emptyList(); submittedSearch = null },
+                            searching = searching,
+                            progressPage = searchProgress,
+                            pageCount = d.pageCount,
+                            hits = searchHits,
+                            onSearch = {
+                                submittedSearch = searchQuery
+                                searchHits = emptyList()
+                                searching = true
+                                searchProgress = 0
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        PdfText.search(
+                                            d.file, searchQuery, d.pageCount,
+                                            onProgress = { p -> searchProgress = p },
+                                            onHit = { hit -> searchHits = searchHits + hit }
+                                        )
+                                    }
+                                    searching = false
+                                    EventLog.info(
+                                        "search",
+                                        "\"" + searchQuery + "\" matched " + searchHits.size + " time(s)"
+                                    )
+                                }
+                            },
+                            onGoToHit = { hit ->
+                                navigatorTab = null
+                                drawingView.value?.goToPage(hit.page)
+                                drawingView.value?.flashHighlight(hit.page, hit.rects)
+                            },
+                            pageOf = { it.page }, snippetOf = { it.snippet }, submitted = submittedSearch == searchQuery
+                        )
+                    }
+                }
+                NavigatorTab.PAGES -> {
+                    doc?.let { d ->
+                        val dim = pageDims.firstOrNull() ?: PageDim(612f, 792f)
+                        PagesSheet(
+                            onPendingChanges = reportChanges,
+                            pageCount = d.pageCount,
+                            currentPage = page,
+                            layout = layout,
+                            canEditPages = PageSources.isPdf(d.file),
+                            defaultPageWidth = dim.width,
+                            defaultPageHeight = dim.height,
+                            pageSizeAt = { index ->
+                                val d2 = pageDims.getOrNull(index) ?: dim
+                                d2.width to d2.height
+                            },
+                            thumbnailFor = { index ->
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        d.source.renderPage(index, 240)
+                                    }.getOrNull()
+                                }
+                            },
+                            paperOf = { index ->
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val wide = (pageDims.getOrNull(index) ?: dim).width
+                                        d.source.renderPage(index, com.inkslate.core.PaperRecognizer.widthFor(wide))?.let { b ->
+                                            val pixels = IntArray(b.width * b.height)
+                                            b.getPixels(pixels, 0, b.width, 0, 0, b.width, b.height)
+                                            com.inkslate.core.PaperRecognizer.recognize(
+                                                pixels, b.width, b.height, wide, com.inkslate.pdf.BlankDocumentFactory.LINE_COLORS
+                                            )
+                                        }
+                                    }.getOrNull()
+                                }
+                            },
+                            importThumbnailFor = { path, index ->
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        // Opened and closed per thumbnail. Holding a renderer per imported
+                                        // file open across the whole sheet would mean a file handle for
+                                        // every file the user browsed past and changed their mind about.
+                                        PageSources.open(java.io.File(path))?.use { it.renderPage(index, 240) }
+                                    }.getOrNull()
+                                }
+                            },
+                            canvasPaper = d.ink.canvas?.let { c ->
+                                com.inkslate.ui.PaperStyle(
+                                    background = runCatching {
+                                        com.inkslate.pdf.BlankDocumentFactory.Background.valueOf(c.background)
+                                    }.getOrDefault(com.inkslate.pdf.BlankDocumentFactory.Background.PLAIN),
+                                    paperColor = c.paperColor,
+                                    lineColor = c.lineColor,
+                                    spacing = c.spacing
                                 )
+                            },
+                            onCanvasChange = { style ->
+                                repo.setCanvasEnabled(
+                                    doc = d,
+                                    enabled = style != null,
+                                    background = (style?.background
+                                        ?: com.inkslate.pdf.BlankDocumentFactory.Background.PLAIN).name,
+                                    paperColor = style?.paperColor ?: android.graphics.Color.WHITE,
+                                    lineColor = style?.lineColor
+                                        ?: android.graphics.Color.parseColor("#8FA8C8"),
+                                    spacing = style?.spacing ?: 24f
+                                )
+                                host.views.forEach { it.view?.canvas = d.ink.canvas }
+                                dirty = true
+                            },
+                            onLayoutChange = { option ->
+                                layout = option
+                                drawingView.value?.setLayout(option)
+                            },
+                            onGoToPage = { target -> drawingView.value?.goToPage(target) },
+                            onExport = { pages ->
+                                // Through the same prompt as everything else. Picking three pages out of the
+                                // page manager and having them silently appear as a file beside the original
+                                // was the same missing question as exporting the whole document was.
+                                navigatorTab = null
+                                exportPreset = pages
+                                exportOpen = true
+                            },
+                            onDismiss = { navigatorTab = null },
+                            pageCrops = d.ink.pageCrops,
+                            onCrop = if (d.ink.canvas == null) { pages, crop ->
+                                syncPage()
+                                takeIn(d.ink.withPageCrop(pages, crop))
+                                host.views.forEach { it.view?.pageCrops = d.ink.pageCrops }
+                            } else null,
+                            extraActions = com.inkslate.AppFlavor.pagesActions?.let { actions ->
+                                { pages, close -> actions(d.file.absolutePath, pages, close) }
+                            },
+                            onApply = { plan ->
+                                navigatorTab = null
+                                scope.launch {
+                                    // Rearranging writes the document, and while another device has it open
+                                    // only one of the two writes. This one takes that over first; the other
+                                    // carries on drawing, and its marks follow the pages to where they went.
+                                    val session = link
+                                    if (session != null && !session.mayRestructureNow(System.currentTimeMillis())) {
+                                        session.requestSave()
+                                        // Merely being paired is not a page conflict. Only explain a wait when
+                                        // the other device actually has this document open.
+                                        val waiting = if (session.openPeers().isNotEmpty()) launch {
+                                            snackbar.showSnackbar(
+                                                "Finishing the page change with your other device...",
+                                                duration = SnackbarDuration.Indefinite
+                                            )
+                                        } else null
+                                        val giveUpAt = System.currentTimeMillis() + REARRANGE_WAIT_MS
+                                        while (link === session && System.currentTimeMillis() < giveUpAt &&
+                                            !session.mayRestructureNow(System.currentTimeMillis())
+                                        ) delay(250)
+                                        waiting?.cancel()
+                                        if (link !== session || !session.mayRestructureNow(System.currentTimeMillis())) {
+                                            snackbar.showSnackbar(
+                                                "Your other device did not answer, so the pages were left " +
+                                                    "as they were. Try again in a moment."
+                                            )
+                                            return@launch
+                                        }
+                                    }
+                                    // The strokes on screen are the truth; get them into the document before
+                                    // anything reorders the pages under them.
+                                    syncPage()
+                                    restructuring = true
+                                    val result = writingDocument {
+                                        withContext(Dispatchers.IO) {
+                                            repo.saveWorking(d)
+                                            repo.rearrangePages(d, plan)
+                                        }
+                                    }
+                                    result.fold(
+                                        onSuccess = {
+                                            dirty = false
+                                            unbaked = false
+                                            // Announced like any other write, so a device with this open waits
+                                            // for these bytes, and takes the new pages from them.
+                                            link?.let { s ->
+                                                val rev = withContext(Dispatchers.IO) { FileRevision.of(d.file) }
+                                                val now = System.currentTimeMillis()
+                                                if (rev != null) {
+                                                    s.written(rev, d.ink, now)
+                                                    AppPeers.hub.wrote(d.ink.docId, s.lastWrite)
+                                                }
+                                            }
+                                            fileRepo.invalidateThumb(d.file)
+                                            // The same page at the same zoom, wherever it has gone to.
+                                            host.views.forEach { v ->
+                                                v.savedPlace = v.view?.placeOnPage()?.after(plan)
+                                                v.savedPlace?.let { v.page = it.page }
+                                            }
+                                            // Nothing the editor is holding survives this: page count, page
+                                            // sizes and every stroke id have changed. Reopen rather than
+                                            // patch.
+                                            reloadNonce++
+                                            snackbar.showSnackbar("Rearranged ${d.file.name}")
+                                        },
+                                        onFailure = {
+                                            restructuring = false
+                                            snackbar.showSnackbar(
+                                                it.message ?: "Could not rearrange the pages"
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         )
                     }
                 }
-            )
+            }
         }
     }
 
@@ -3360,61 +3416,6 @@ fun EditorScreen(
         )
     }
 
-    if (libraryOpen) {
-        StampLibraryDialog(
-            shelf = tools.stampShelf,
-            onDismiss = { libraryOpen = false },
-            onTogglePin = { kind -> tools.editStampShelf { it.togglePin(kind) } },
-            onSettings = { kind ->
-                libraryOpen = false
-                armKind(kind)
-                endPlacedSettings()
-                armedSettings = kind
-            },
-            onPick = { kind ->
-                libraryOpen = false
-                armKind(kind)
-            }
-        )
-    }
-
-    if (searchOpen) {
-        doc?.let { d ->
-            SearchSheet(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                searching = searching,
-                progressPage = searchProgress,
-                pageCount = d.pageCount,
-                hits = searchHits,
-                onSearch = {
-                    searchHits = emptyList()
-                    searching = true
-                    searchProgress = 0
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            PdfText.search(
-                                d.file, searchQuery, d.pageCount,
-                                onProgress = { p -> searchProgress = p },
-                                onHit = { hit -> searchHits = searchHits + hit }
-                            )
-                        }
-                        searching = false
-                        EventLog.info(
-                            "search",
-                            "\"" + searchQuery + "\" matched " + searchHits.size + " time(s)"
-                        )
-                    }
-                },
-                onGoToHit = { hit ->
-                    searchOpen = false
-                    drawingView.value?.goToPage(hit.page)
-                    drawingView.value?.flashHighlight(hit.page, hit.rects)
-                },
-                onDismiss = { searchOpen = false }
-            )
-        }
-    }
 
     if (pressureCurveOpen) {
         PressureCurveDialog(

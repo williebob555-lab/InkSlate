@@ -61,13 +61,15 @@ data class ToolCarouselLayout(val widthDp: Float, val stacked: Boolean)
 fun toolCarouselLayout(
     windowWidthDp: Float, windowHeightDp: Float, fontScale: Float = 1f,
     carousel: DesignConfig.Carousel = DesignConfig.current.carousel,
-    mixer: DesignConfig.Mixer = DesignConfig.current.mixer
+    mixer: DesignConfig.Mixer = DesignConfig.current.mixer,
+    includeMixer: Boolean = true
 ): ToolCarouselLayout {
     val controls = mixer.controlWidthDp * fontScale.coerceAtLeast(1f)
     val extra = controls - mixer.controlWidthDp
     val faders = 3 * (mixer.minimumChannelWidthDp + extra) + 2 * (mixer.channelGapDp + 1f) + 8f
-    val width = (windowWidthDp * carousel.widthFraction)
-        .coerceIn(carousel.minimumWidthDp, carousel.maximumWidthDp).coerceAtLeast(faders + carousel.tabWidthDp + 4f)
+    val desired = (windowWidthDp * carousel.widthFraction)
+        .coerceIn(carousel.minimumWidthDp, carousel.maximumWidthDp)
+    val width = if (includeMixer) desired.coerceAtLeast(faders + carousel.tabWidthDp + 4f) else desired
     val beside = windowWidthDp - width - 8f
     val short = windowHeightDp < SHORT_WINDOW_DP
     return ToolCarouselLayout(width, stacked = beside < if (short) LEAST_PEN_WIDTH_DP else mixer.minimumPenWidthDp)
@@ -81,9 +83,11 @@ private const val LEAST_PEN_WIDTH_DP = 220f
 fun toolCarouselMinimumHeightDp(
     fontScale: Float = 1f,
     carousel: DesignConfig.Carousel = DesignConfig.current.carousel,
-    mixer: DesignConfig.Mixer = DesignConfig.current.mixer
+    mixer: DesignConfig.Mixer = DesignConfig.current.mixer,
+    includeMixer: Boolean = true
 ): Float {
     val scale = fontScale.coerceAtLeast(1f)
+    if (!includeMixer) return carousel.contentHeightDp * scale + 8f
     val faders = maxOf((mixer.visibilityHeightDp + 2 * mixer.actionHeightDp) * scale, mixer.minimumFaderHeightDp) + 8f
     return maxOf(faders, carousel.contentHeightDp * scale) + 8f
 }

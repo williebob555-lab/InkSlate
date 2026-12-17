@@ -17,8 +17,21 @@ data class StampShelf(
     val options: Map<String, Stamps.StampOptions> = emptyMap(),
     val recent: List<String> = emptyList(),
     val pinned: List<String> = emptyList(),
-    val last: String? = null
+    val last: String? = null,
+    val presets: List<Preset> = emptyList()
 ) {
+    @Serializable
+    data class Preset(val name: String, val kind: String, val options: Stamps.StampOptions)
+
+    fun savePreset(name: String, kind: Stamps.Kind, options: Stamps.StampOptions): StampShelf {
+        val title = name.trim().take(40)
+        if (title.isBlank()) return this
+        val preset = Preset(title, kind.name, Stamps.sanitise(kind, options))
+        return copy(presets = listOf(preset) + presets.filterNot { it.name.equals(title, true) })
+    }
+
+    fun removePreset(preset: Preset) = copy(presets = presets - preset)
+
     fun optionsFor(kind: Stamps.Kind): Stamps.StampOptions =
         options[kind.name]?.let { Stamps.sanitise(kind, it) } ?: kind.defaults
 

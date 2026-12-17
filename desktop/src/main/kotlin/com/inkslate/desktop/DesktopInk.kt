@@ -76,19 +76,9 @@ fun Stroke.toComposePath(): Path {
         Stroke.Kind.TABLE -> {
             val r = rectBox()
             path.addRect(r.toRect())
-            if (cols > 1) {
-                val cw = r.width / cols
-                for (c in 1 until cols) {
-                    path.moveTo(r.left + cw * c, r.top)
-                    path.lineTo(r.left + cw * c, r.bottom)
-                }
-            }
-            if (rows > 1) {
-                val rh = r.height / rows
-                for (rr in 1 until rows) {
-                    path.moveTo(r.left, r.top + rh * rr)
-                    path.lineTo(r.right, r.top + rh * rr)
-                }
+            com.inkslate.core.TableCells.lines(this) { x, y, x2, y2 ->
+                path.moveTo(x, y)
+                path.lineTo(x2, y2)
             }
         }
         Stroke.Kind.TEXT -> Unit
@@ -157,8 +147,8 @@ fun DrawScope.drawStroke(s: Stroke, cached: Boolean = true) {
         alpha = alpha,
         style = DrawStroke(
             width = max(0.3f, s.baseWidth),
-            cap = if (s.brush.flatTip) StrokeCap.Butt else StrokeCap.Round,
-            join = if (s.brush.flatTip) StrokeJoin.Miter else StrokeJoin.Round,
+            cap = if (s.usesFlatTip) StrokeCap.Butt else StrokeCap.Round,
+            join = if (s.usesFlatTip) StrokeJoin.Miter else StrokeJoin.Round,
             pathEffect = effect
         ),
         blendMode = blend

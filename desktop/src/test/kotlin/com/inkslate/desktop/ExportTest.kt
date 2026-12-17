@@ -54,6 +54,36 @@ class ExportTest {
         bold = bold
     )
 
+    @Test fun markerExportHasRoundCapsAndDoesNotFadeTheNextPen() {
+        val marker = Stroke("marker", Stroke.Kind.FREEHAND, 0xFF000000.toInt(), 20f,
+            listOf(InkPoint(80f, 80f, 20f), InkPoint(160f, 80f, 20f)),
+            brush = BrushType.HIGHLIGHTER, roundMarker = true)
+        val pen = marker.copy(id = "pen", brush = BrushType.BALLPOINT, roundMarker = false,
+            points = marker.points.map { it.copy(y = 130f) })
+        val out = DocumentIO.exportFlattened(blankPdf(), docWith(marker, pen)).getOrThrow()
+        Loader.loadPDF(out).use { pdf ->
+            val page = org.apache.pdfbox.rendering.PDFRenderer(pdf).renderImage(0)
+            assertTrue(page.getRGB(74, 80) and 255 in 150..165)
+            assertTrue(page.getRGB(100, 80) and 255 in 150..165)
+            assertTrue(page.getRGB(100, 130) and 255 < 5)
+        }
+    }
+
+    @Test fun tableGridAndCellTextSurviveFlattening() {
+        val table = Stroke("table", Stroke.Kind.TABLE, 0xff000000.toInt(), 2f,
+            listOf(InkPoint(40f, 40f, 2f), InkPoint(240f, 120f, 2f)),
+            rows = 2, cols = 2, cells = listOf("Time", "Speed", "10", "25"))
+        val out = DocumentIO.exportFlattened(blankPdf(), docWith(table)).getOrThrow()
+        val text = textOf(out)
+        table.cells.forEach { assertTrue(text, it in text) }
+        Loader.loadPDF(out).use { pdf ->
+            val page = org.apache.pdfbox.rendering.PDFRenderer(pdf).renderImage(0)
+            assertTrue(page.getRGB(140, 50) and 255 < 10)
+            assertTrue(page.getRGB(90, 80) and 255 < 10)
+            assertTrue(page.getRGB(90, 70) and 255 > 240)
+        }
+    }
+
     private fun textOf(pdf: File): String =
         Loader.loadPDF(pdf).use { PDFTextStripper().getText(it) }
 

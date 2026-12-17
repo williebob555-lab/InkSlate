@@ -1,6 +1,7 @@
 package com.inkslate.desktop
 
 import com.inkslate.core.InkDocument
+import com.inkslate.core.InkRecovery
 import com.inkslate.core.Stroke
 import com.inkslate.core.TextFont
 import org.apache.pdfbox.Loader
@@ -8,6 +9,8 @@ import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPageContentStream
 import org.apache.pdfbox.pdmodel.font.PDType1Font
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts
+import org.apache.pdfbox.pdmodel.graphics.blend.BlendMode
+import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import org.apache.pdfbox.util.Matrix
 import java.io.File
 import java.io.FileOutputStream
@@ -56,19 +59,17 @@ object DocumentIO {
         val embedded = if (DesktopEmbedder.supports(file)) DesktopEmbedder.read(file) else null
         val legacy = read(sidecar)
 
-        var doc = embedded ?: legacy ?: InkDocument.create(
+        val (recovered, legacyConflicts) = InkRecovery.fold(
+            InkRecovery.merge(embedded, legacy), InkRecovery.conflicts(sidecar), ::read
+        )
+        var doc = recovered ?: InkDocument.create(
             sourceName = file.name,
             kind = if (DesktopSources.isPdf(file)) "pdf" else "image",
             pageCount = pageCount,
             sizeBytes = file.length(),
             fingerprint = DesktopSources.fingerprint(file)
         )
-        listOfNotNull(embedded, legacy).forEach { if (it !== doc) doc = doc.mergeWith(it) }
 
-        // Syncthing renames one side of a clash rather than merging. Left alone those are
-        // invisible lost work, so they are folded in - but nothing is deleted from here.
-        val legacyConflicts = conflictFiles(sidecar)
-        for (c in legacyConflicts) read(c)?.let { doc = doc.mergeWith(it) }
         // With the handwriting inside the document, the thing Syncthing fights over is the document
         // itself, so the clash leaves `board.sync-conflict-<date>-<time>-<device>.pdf` beside it.
         // Folded in when it is provably the same document; the tablet is the one that removes them.
@@ -100,16 +101,6 @@ object DocumentIO {
         return Loaded(doc, conflicts.size, changed)
     }
 
-    fun conflictFiles(sidecar: File): List<File> {
-        val dir = sidecar.parentFile ?: return emptyList()
-        val stem = sidecar.name.removeSuffix("." + InkDocument.EXTENSION)
-        return dir.listFiles { f ->
-            f.isFile && f.name.startsWith(stem) &&
-                f.name.contains(".sync-conflict-") &&
-                f.name.endsWith("." + InkDocument.EXTENSION)
-        }?.toList().orEmpty()
-    }
-
     /** Syncthing's conflict copies of a document that carries its handwriting inside it. */
     fun documentConflictFiles(file: File): List<File> {
         val dir = file.parentFile ?: return emptyList()
@@ -123,13 +114,7 @@ object DocumentIO {
         runCatching { if (f.isFile) InkDocument.parse(f.readText()) else null }.getOrNull()
 
     fun write(target: File, doc: InkDocument): Boolean = runCatching {
-        val tmp = File(target.parentFile, "." + target.name + ".tmp")
-        tmp.writeText(doc.compacted().serialize())
-        if (target.exists()) target.delete()
-        if (!tmp.renameTo(target)) {
-            target.writeText(doc.compacted().serialize())
-            tmp.delete()
-        }
+        InkRecovery.write(target, doc)
         true
     }.getOrDefault(false)
 
@@ -169,7 +154,7 @@ object DocumentIO {
         } else {
             read(sidecarFor(file))
         } ?: return doc
-        val merged = doc.mergeWith(onDisk)
+        val merged = doc.mergeWith(onDisk.withoutSelfContradiction())
         if (merged.totalStrokes != doc.totalStrokes) {
             EventLog.info(
                 "sync",
@@ -204,7 +189,7 @@ object DocumentIO {
         return File(workingDir, "$key.${InkDocument.EXTENSION}")
     }
 
-    fun loadWorking(file: File): InkDocument? = read(workingFileFor(file))
+    fun loadWorking(file: File): InkDocument? = read(workingFileFor(file))?.withoutSelfContradiction()
 
     fun saveWorking(file: File, doc: InkDocument): Boolean = write(workingFileFor(file), doc)
 
@@ -222,8 +207,11 @@ object DocumentIO {
         if (!old.isFile) return
         val new = workingFileFor(to)
         if (!old.renameTo(new)) {
-            runCatching { old.copyTo(new, overwrite = true) }
-            old.delete()
+            runCatching {
+                val snapshot = read(old) ?: return
+                InkRecovery.write(new, snapshot)
+                old.delete()
+            }.onFailure { EventLog.warn("working", "Kept the original working copy: " + it.message) }
         }
     }
 
@@ -293,17 +281,41 @@ object DocumentIO {
 
     /** Emit one object as PDF operators, in display coordinates. */
     internal fun drawInto(cs: PDPageContentStream, s: Stroke) {
+        if (s.isHighlighter && s.roundMarker) {
+            if (s.points.isEmpty()) return
+            cs.saveGraphicsState()
+            try {
+                cs.setGraphicsStateParameters(PDExtendedGraphicsState().apply {
+                    strokingAlphaConstant = s.effectiveAlpha.coerceIn(0f, 1f)
+                    blendMode = BlendMode.MULTIPLY
+                })
+                drawObject(cs, s)
+            } finally {
+                cs.restoreGraphicsState()
+            }
+        } else drawObject(cs, s)
+    }
+
+    private fun drawObject(cs: PDPageContentStream, s: Stroke) {
         // PDFBox 3 takes components as 0..1 floats; the 0..255 integer overloads are gone.
         val r = ((s.color shr 16) and 0xFF) / 255f
         val g = ((s.color shr 8) and 0xFF) / 255f
         val b = (s.color and 0xFF) / 255f
         cs.setStrokingColor(r, g, b)
         cs.setNonStrokingColor(r, g, b)
-        cs.setLineCapStyle(if (s.brush.flatTip) 0 else 1)
+        cs.setLineCapStyle(if (s.usesFlatTip) 0 else 1)
         cs.setLineJoinStyle(1)
 
         when (s.kind) {
             Stroke.Kind.FREEHAND -> {
+                if (s.isHighlighter && s.roundMarker) {
+                    cs.setLineWidth(max(0.3f, s.baseWidth))
+                    cs.moveTo(s.points.first().x, s.points.first().y)
+                    s.forEachMarkerCurve { a, b, c, d, x, y -> cs.curveTo(a, b, c, d, x, y) }
+                    cs.lineTo(s.points.last().x + if (s.points.size == 1) .01f else 0f, s.points.last().y)
+                    cs.stroke()
+                    return
+                }
                 if (s.points.size < 2) return
                 if (s.usesOutlineRender) {
                     // The same polygons the screen fills. PDF has no variable-width stroke, so
@@ -343,7 +355,25 @@ object DocumentIO {
                 }
             }
             Stroke.Kind.IMAGE -> drawEmbeddedImage(cs, s)
-            Stroke.Kind.RECT, Stroke.Kind.TABLE -> {
+            Stroke.Kind.TABLE -> {
+                val b = s.rectBox()
+                cs.setLineWidth(max(.3f, s.baseWidth))
+                cs.addRect(b.left, b.top, b.width, b.height)
+                com.inkslate.core.TableCells.lines(s) { x, y, x2, y2 ->
+                    cs.moveTo(x, y)
+                    cs.lineTo(x2, y2)
+                }
+                cs.stroke()
+                val font = fontFor(s)
+                com.inkslate.core.TableCells.labels(s) { text, cell, size ->
+                    cs.beginText()
+                    cs.setFont(font, size)
+                    cs.setTextMatrix(Matrix(1f, 0f, 0f, -1f, cell.left + 3f, cell.centerY + size * .34f))
+                    cs.showText(encodable(text))
+                    cs.endText()
+                }
+            }
+            Stroke.Kind.RECT -> {
                 val box = s.rectBox()
                 cs.setLineWidth(max(0.3f, s.baseWidth))
                 cs.addRect(box.left, box.top, box.width, box.height)

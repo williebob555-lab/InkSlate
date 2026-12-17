@@ -2,7 +2,7 @@
 
 The Android InkSlate test build reads `config/inkslate-test.json` from `main` on this
 repository. It checks on foreground/resume and every five minutes while resumed.
-Settings → Updates → Design updates also has a manual check.
+Settings → Updates & diagnostics → Design updates also has a manual check.
 
 A valid active configuration takes precedence over hard-coded defaults. Prefer
 editing this configuration for supported adjustments. The app's Design updates

@@ -121,6 +121,13 @@ object Stamps {
         val weight: Float = 1.5f,
         /** Width it was last placed at, in page points; 0 until it has been placed. */
         val size: Float = 0f,
+        /** Last freeform height for tap placement of boxes and ovals. */
+        val shapeHeight: Float = 0f,
+        /** Custom vertex pairs in the stamp's local unit square, in A, B, C order. */
+        val vertices: List<Float> = emptyList(),
+        val cubeDepth: Float = 0.28f,
+        val angleDegrees: Float? = null,
+        val baseDegrees: Float = 0f,
         val yFrom: Float = -5f,
         val yTo: Float = 5f,
         val yStep: Float = 1f,
@@ -718,7 +725,14 @@ object Stamps {
             yTo = yTo,
             yStep = saneStep(o.yStep, yTo - yFrom, kind.defaults.yStep),
             weight = if (o.weight.isFinite()) o.weight.coerceIn(0.3f, 12f) else kind.defaults.weight,
-            size = if (o.size.isFinite() && o.size > 0f) o.size.coerceIn(8f, 4000f) else 0f,
+            size = if (o.size.isFinite() && o.size > 0f) o.size.coerceIn(if (kind.isShape) 0.01f else 8f, 4000f) else 0f,
+            vertices = o.vertices.takeIf { kind == Kind.TRIANGLE && it.size == 6 &&
+                it.all { v -> v.isFinite() && v in 0f..1f } } ?: emptyList(),
+            cubeDepth = if (o.cubeDepth.isFinite()) o.cubeDepth.coerceIn(.05f, .75f) else .28f,
+            angleDegrees = o.angleDegrees?.takeIf { it.isFinite() }?.coerceIn(1f, 359f),
+            baseDegrees = if (o.baseDegrees.isFinite()) o.baseDegrees % 360f else 0f,
+            shapeHeight = if (kind != Kind.LINE && o.shapeHeight.isFinite())
+                o.shapeHeight.coerceIn(0f, 4000f) else 0f,
             // A name is a label, not a paragraph.
             xName = o.xName.take(24),
             yName = o.yName.take(24),
@@ -1835,52 +1849,60 @@ object Stamps {
             }
 
             Kind.TRIANGLE -> {
-                val apexX = if (o.variant == 0) cx else left
-                line(left, bottom, right, bottom)
-                line(right, bottom, apexX, top)
-                line(apexX, top, left, bottom)
-                if (o.variant == 1) {
-                    // right-angle marker in the corner it belongs to
-                    val m = min(w, h) * 0.12f
-                    line(left, bottom - m, left + m, bottom - m, thin)
-                    line(left + m, bottom - m, left + m, bottom, thin)
-                }
-                if (o.variant == 2) {
-                    dashed(cx, top, cx, bottom)
-                    val m = min(w, h) * 0.1f
-                    line(cx, bottom - m, cx + m, bottom - m, thin)
-                    line(cx + m, bottom - m, cx + m, bottom, thin)
-                }
-                if (o.labels) {
-                    label("A", apexX, top - textSize * 1.1f, textSize)
-                    label("B", left - textSize * 0.3f, bottom + 1f, textSize)
-                    label("C", right + textSize * 0.3f, bottom + 1f, textSize)
+                if (o.vertices.isNotEmpty()) {
+                    val pts = o.vertices.chunked(2).map { (x, y) -> left + x * w to top + y * h }
+                    pts.forEachIndexed { i, (x, y) ->
+                        val next = pts[(i + 1) % 3]
+                        line(x, y, next.first, next.second)
+                        if (o.labels) label(('A' + i).toString(), x, y - textSize * 1.1f, textSize)
+                    }
+                } else {
+                    val apexX = if (o.variant == 0) cx else left
+                    line(left, bottom, right, bottom)
+                    line(right, bottom, apexX, top)
+                    line(apexX, top, left, bottom)
+                    if (o.variant == 1) {
+                        // right-angle marker in the corner it belongs to
+                        val m = min(w, h) * 0.12f
+                        line(left, bottom - m, left + m, bottom - m, thin)
+                        line(left + m, bottom - m, left + m, bottom, thin)
+                    }
+                    if (o.variant == 2) {
+                        dashed(cx, top, cx, bottom)
+                        val m = min(w, h) * 0.1f
+                        line(cx, bottom - m, cx + m, bottom - m, thin)
+                        line(cx + m, bottom - m, cx + m, bottom, thin)
+                    }
+                    if (o.labels) {
+                        label("A", apexX, top - textSize * 1.1f, textSize)
+                        label("B", left - textSize * 0.3f, bottom + 1f, textSize)
+                        label("C", right + textSize * 0.3f, bottom + 1f, textSize)
+                    }
                 }
             }
 
             Kind.ANGLE -> {
-                val deg = when (o.variant) {
-                    0 -> 45f
-                    1 -> 90f
-                    2 -> 130f
-                    else -> 290f
-                }
+                val deg = StampHandles.degrees(o)
                 val vx = left + w * 0.15f
                 val vy = bottom - h * 0.15f
                 val armLength = min(w, h) * 0.82f
-                val a = Math.toRadians(-deg.toDouble())
-                line(vx, vy, vx + armLength, vy)
+                val base = Math.toRadians(-o.baseDegrees.toDouble())
+                val a = base - Math.toRadians(deg.toDouble())
+                val ux = cos(base).toFloat()
+                val uy = sin(base).toFloat()
+                line(vx, vy, vx + armLength * ux, vy + armLength * uy)
                 line(vx, vy, vx + (cos(a) * armLength).toFloat(), vy + (sin(a) * armLength).toFloat())
                 val r = armLength * 0.28f
-                if (o.variant == 1) {
-                    // a right angle is squared, not arced - that is what the notation means
-                    line(vx + r, vy, vx + r, vy - r, thin)
-                    line(vx + r, vy - r, vx, vy - r, thin)
+                if (deg == 90f) {
+                    val mx = vx + (ux + uy) * r
+                    val my = vy + (uy - ux) * r
+                    line(vx + ux * r, vy + uy * r, mx, my, thin)
+                    line(mx, my, vx + uy * r, vy - ux * r, thin)
                 } else {
-                    poly(arcPoints(vx, vy, r, r, 0f, -deg, 20), thin)
+                    poly(arcPoints(vx, vy, r, r, -o.baseDegrees, -o.baseDegrees - deg, 20), thin)
                 }
                 if (o.labels) {
-                    val mid = Math.toRadians(-deg / 2.0)
+                    val mid = base - Math.toRadians(deg / 2.0)
                     label(
                         "${deg.roundToInt()}°",
                         vx + (cos(mid) * r * 1.55f).toFloat(),
@@ -2327,7 +2349,7 @@ object Stamps {
             }
 
             Kind.CUBE -> {
-                val d = min(w, h) * 0.28f
+                val d = min(w, h) * o.cubeDepth
                 val fl = left
                 val ft = top + d
                 val fr = right - d
@@ -2372,7 +2394,7 @@ object Stamps {
         group: String? = null,
         nextId: () -> String
     ): List<Stroke> {
-        require(kind == Kind.LINE) { "Only lines are dragged out" }
+        require(kind == Kind.LINE) { "Expected a line" }
         val o = sanitise(kind, options)
         val stroke = Stroke(
             id = nextId(),
@@ -2387,9 +2409,6 @@ object Stamps {
         val corners = listOf(reach.left, reach.top, reach.right, reach.bottom)
         return listOf(stroke.copy(stamp = StampTag(group, kind.name, o, corners, corners)))
     }
-
-    /** Whether [kind] is drawn by dragging from one end to the other when it is in hand. */
-    fun isDragged(kind: Kind) = kind == Kind.LINE
 
     /** A lone, unrotated line or arrow, which gets a handle on each end instead of a frame. */
     fun endsOf(selection: Collection<Stroke>): Stroke? = selection.singleOrNull()?.takeIf {
@@ -2581,6 +2600,19 @@ object Stamps {
 
     // ---- stamps already on the page -----------------------------------------
 
+    /** Select complete objects, scoped to the hit page and layer membership. */
+    fun selectionIds(all: List<Stroke>, hits: Collection<Stroke>): Set<String> {
+        val ids = hits.mapTo(linkedSetOf()) { it.id }
+        val groups = hits.mapNotNullTo(hashSetOf()) { s ->
+            s.stamp?.let { Triple(s.pageIndex, it.group, s.layerMask) }
+        }
+        if (groups.isNotEmpty()) for (s in all) {
+            val tag = s.stamp ?: continue
+            if (Triple(s.pageIndex, tag.group, s.layerMask) in groups) ids.add(s.id)
+        }
+        return ids
+    }
+
     /**
      * The stamp [strokes] make up, when they are exactly one stamp and nothing else.
      *
@@ -2606,6 +2638,26 @@ object Stamps {
     private fun reach(strokes: Collection<Stroke>): Box? {
         val drawn = strokes.filter { it.kind != StrokeKind.TEXT }.ifEmpty { strokes.toList() }
         return drawn.map { it.rawBoundsBox() }.reduceOrNull { a, b -> a.union(b) }
+    }
+
+    /** Scale both axes together for diagrams whose angles or grid cells carry meaning. */
+    fun resizeFactors(kind: Kind?, sx: Float, sy: Float): Pair<Float, Float> = when (kind) {
+        Kind.GRID, Kind.COORD_GRID, Kind.AXES, Kind.UNIT_CIRCLE, Kind.POLAR_GRID,
+        Kind.CLOCK, Kind.PROTRACTOR, Kind.ANGLE -> {
+            val factor = if (kotlin.math.abs(sx - 1f) > kotlin.math.abs(sy - 1f)) sx else sy
+            factor to factor
+        }
+        else -> sx to sy
+    }
+
+    fun placementSize(strokes: Collection<Stroke>): Pair<Float, Float>? {
+        val tag = stampOf(strokes) ?: return null
+        endsOf(strokes)?.let {
+            val box = it.rectBox()
+            return kotlin.math.hypot(box.width, box.height) to 0f
+        }
+        val box = currentBox(tag, strokes) ?: return null
+        return box.width to box.height
     }
 
     fun kindOf(tag: StampTag): Kind? = Kind.entries.firstOrNull { it.name == tag.kind }

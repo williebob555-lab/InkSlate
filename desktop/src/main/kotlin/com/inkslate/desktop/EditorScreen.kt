@@ -1,4 +1,7 @@
 package com.inkslate.desktop
+
+import com.inkslate.editor.NavigatorTab
+import com.inkslate.editor.BookmarkDialog
 import com.inkslate.editor.DocumentMenuAction as MenuAction
 import com.inkslate.editor.DocumentMenuSection as MenuSection
 import androidx.compose.material.icons.filled.*
@@ -176,6 +179,7 @@ fun EditorScreen(
     val clipboard = remember(file, textMeasurer) {
         ClipboardTray { stroke ->
             when (stroke.kind) {
+                Stroke.Kind.TABLE -> drawTableStroke(stroke, textMeasurer)
                 Stroke.Kind.TEXT -> drawTextStroke(stroke, textMeasurer)
                 Stroke.Kind.IMAGE -> drawImageStroke(stroke) { loadedImages[it] ?: images.load(it) }
                 else -> drawStroke(stroke)
@@ -201,6 +205,7 @@ fun EditorScreen(
     val undo = remember(file) { mutableStateListOf<Op>() }
     val redo = remember(file) { mutableStateListOf<Op>() }
 
+    var editingTable by remember(file) { mutableStateOf<Stroke?>(null) }
     var selection by remember(file) { mutableStateOf<Set<String>>(emptySet()) }
     var dirty by remember(file) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -230,7 +235,6 @@ fun EditorScreen(
     // not this document's: it belongs to the one bar of tools under every document.
     var trayOpen by tools::trayOpen
     var traySymbols by tools::traySymbols
-    var libraryOpen by tools::libraryOpen
     /** The kind whose settings are open for the next one placed, or null. */
     var armedSettings by tools::armedSettings
     /** The stamp on the page whose settings are open, and the strokes it was when they opened. */
@@ -238,7 +242,8 @@ fun EditorScreen(
     var stampEditBefore by remember { mutableStateOf<List<Stroke>>(emptyList()) }
     // A symbol clicked after the last string was placed starts a new string.
     var symbolPlaced by tools::symbolPlaced
-    var pagesOpen by remember { mutableStateOf(false) }
+    var navigatorTab by remember { mutableStateOf<NavigatorTab?>(null) }
+    var submittedSearch by remember { mutableStateOf<String?>(null) }
     var versionsOpen by remember { mutableStateOf(false) }
     var exportOpen by remember { mutableStateOf(false) }
     /** Pages picked in the pages sheet, carried into the export dialog as its starting choice. */
@@ -260,8 +265,6 @@ fun EditorScreen(
             else appear.animateTo(1f, androidx.compose.animation.core.tween(120))
         }
     }
-    var navOpen by remember { mutableStateOf(false) }
-    var searchOpen by remember { mutableStateOf(false) }
     var controlsOpen by remember { mutableStateOf(false) }
     var bookmarkPrompt by remember { mutableStateOf<Int?>(null) }
     // Null while the outline is still being read, so the sheet can tell "none" from "not yet".
@@ -372,6 +375,7 @@ fun EditorScreen(
         }
         val (src, doc, merged) = loaded
         source = src
+        outline = null
         ink = merged
         strokes.clear()
         strokes.addAll((0 until src.pageCount).flatMap { p ->
@@ -434,9 +438,9 @@ fun EditorScreen(
         }
     }
 
-    // The table of contents is read off the file rather than held in the ink, so it is fetched
-    // once the document is open and never again for that file.
-    LaunchedEffect(file.absolutePath) {
+    // Defer opening the PDF a second time until the reader asks for its contents.
+    LaunchedEffect(file.absolutePath, navigatorTab, loadCount) {
+        if (navigatorTab != NavigatorTab.CONTENTS || outline != null) return@LaunchedEffect
         outline = withContext(Dispatchers.IO) {
             if (DesktopSources.isPdf(file)) DocumentText.outline(file) else emptyList()
         }
@@ -1361,7 +1365,7 @@ fun EditorScreen(
                 paper.top + box.centerY - viewport.viewSize.height / (2f * viewport.scale)
             )
         }
-        searchOpen = false
+        navigatorTab = null
     }
 
     /** Drop a picture onto a page as a movable, resizable object. */
@@ -1627,7 +1631,7 @@ fun EditorScreen(
                 }
             }
         }
-        com.inkslate.core.Perform.openPages = { pagesOpen = true }
+        com.inkslate.core.Perform.openPages = { navigatorTab = NavigatorTab.PAGES }
         com.inkslate.core.Perform.clearInk = { path ->
             if (path != file.absolutePath) false else {
                 strokes.clear()
@@ -1772,7 +1776,7 @@ fun EditorScreen(
                 IconButton(onClick = ::redoOnce, enabled = redo.isNotEmpty()) {
                     Icon(Icons.AutoMirrored.Filled.Redo, "Redo")
                 }
-                IconButton(onClick = { searchOpen = true }) {
+                IconButton(onClick = { navigatorTab = NavigatorTab.FIND }) {
                     Icon(Icons.Default.Search, "Find in document")
                 }
                 // In the document, not behind the settings: what a button does is something
@@ -1795,8 +1799,8 @@ fun EditorScreen(
                             MenuAction("Export", Icons.Default.FileDownload, { menuOpen = false; exportOpen = true })
                         ),
                         quick = listOf(
-                            MenuAction("Find in document", Icons.Default.Search, { menuOpen = false; searchOpen = true }),
-                            MenuAction("Pages", Icons.Default.ViewModule, { menuOpen = false; pagesOpen = true })
+                            MenuAction("Find in document", Icons.Default.Search, { menuOpen = false; navigatorTab = NavigatorTab.FIND }),
+                            MenuAction("Pages", Icons.Default.ViewModule, { menuOpen = false; navigatorTab = NavigatorTab.PAGES })
                         ),
                         sections = listOf(
                             MenuSection("View & appearance", Icons.Default.ColorLens, listOf(
@@ -1857,8 +1861,8 @@ fun EditorScreen(
 
     // Nothing else reads the page while a box is still open over it: another tab, the document's
     // menu, the page list and search all see the words in the document.
-    LaunchedEffect(focused, menuOpen, pagesOpen, navOpen, searchOpen) {
-        if (!focused || menuOpen || pagesOpen || navOpen || searchOpen) finishTextBox()
+    LaunchedEffect(focused, menuOpen, navigatorTab) {
+        if (!focused || menuOpen || navigatorTab != null) finishTextBox()
     }
 
     val bottomBar: @Composable () -> Unit = {
@@ -1873,8 +1877,8 @@ fun EditorScreen(
                     bookmarked = bookmarks.any { it.page == page },
                     onPrev = { goToPage(page - 1) },
                     onNext = { goToPage(page + 1) },
-                    onOpenNavigation = { navOpen = true },
-                    onOpenPages = { pagesOpen = true },
+                    onOpenNavigation = { navigatorTab = if (outline?.isEmpty() == true || bookmarks.isNotEmpty()) NavigatorTab.BOOKMARKS else NavigatorTab.CONTENTS },
+                    onOpenPages = { navigatorTab = NavigatorTab.PAGES },
                     onToggleBookmark = ::toggleBookmark
                 )
             }
@@ -1897,14 +1901,23 @@ fun EditorScreen(
             if (trayOpen && selection.isEmpty()) {
                 // Read so the tray follows what is in hand, which is not itself Compose state.
                 @Suppress("UNUSED_VARIABLE") val tick = tools.armedTick
-                ShapeTray(
+                com.inkslate.editor.ShapeWorkspace(
+                    snap = tools.snapShapes,
+                    onSnap = { tools.snapShapes = !tools.snapShapes },
                     shelf = tools.stampShelf,
                     armed = tools.armedStamp?.first,
                     armedText = tools.armedText,
                     symbols = traySymbols,
                     onArm = { kind -> armKind(kind); trayOpen = false },
                     onDisarm = { tools.disarm() },
-                    onOpenLibrary = { libraryOpen = true },
+                    music = AppFlavor.musicView,
+                    preview = { k, o, m -> StampPreview(k, o, m) },
+                    onPreset = { preset ->
+                        val kind = com.inkslate.core.Stamps.Kind.valueOf(preset.kind)
+                        tools.editStampShelf { it.withOptions(kind, preset.options) }
+                        armKind(kind)
+                        trayOpen = false
+                    },
                     onTable = {
                         closeTray()
                         tools.edit { it.tool = Tool.TABLE }
@@ -1912,9 +1925,12 @@ fun EditorScreen(
                     },
                     onSettingsFor = { kind ->
                         endPlacedSettings()
+                        armKind(kind)
+                        trayOpen = false
                         armedSettings = kind
                     },
                     onOpenSettings = {
+                        trayOpen = false
                         tools.armedStamp?.first?.let { kind ->
                             endPlacedSettings()
                             armedSettings = kind
@@ -2018,6 +2034,9 @@ fun EditorScreen(
                     // One text box selected: Edit opens it in the text editor - its words,
                     // look and link.
                     onEditText = selected().singleOrNull()?.takeIf { it.kind == Stroke.Kind.TEXT }?.let { t -> { openTextBox(TextBox.of(t), host.activeView) } },
+                    onEditTable = selected().singleOrNull()?.takeIf { it.kind == Stroke.Kind.TABLE }?.let { table ->
+                        { editingTable = table }
+                    },
                     onEditStamp = com.inkslate.core.Stamps.stampOf(selected())?.let { tag ->
                         {
                             armedSettings = null
@@ -2147,6 +2166,7 @@ fun EditorScreen(
                     onUndo = ::undoOnce,
                     onRedo = ::redoOnce,
                     onStampPlaced = { symbolPlaced = true },
+                    onBeginHandleEdit = ::endPlacedSettings,
                     onDrew = { drawn ->
                         // Growth is free while drawing: the extra room is a rectangle in memory
                         // and the paper outside the page is painted rather than written. It
@@ -2221,6 +2241,7 @@ fun EditorScreen(
                 if (inFocus) {
                     armedSettings?.let { kind ->
                         StampSettingsPanel(
+                            shelf = tools.stampShelf, update = tools::editStampShelf,
                             kind = kind,
                             options = tools.stampShelf.optionsFor(kind),
                             subtitle = "For the next one you place",
@@ -2238,16 +2259,18 @@ fun EditorScreen(
                     placedSettings?.let { tag ->
                         com.inkslate.core.Stamps.kindOf(tag)?.let { kind ->
                             StampSettingsPanel(
+                                shelf = tools.stampShelf, update = tools::editStampShelf,
                                 kind = kind,
                                 options = tag.options,
-                                subtitle = "This one, on the page - and the next one you place",
+                                placedSize = com.inkslate.core.Stamps.placementSize(selected()),
+                                subtitle = "Selected stamp and future placements",
                                 editKey = "placed:" + tag.group,
                                 preview = false,
                                 recentColours = tools.customColors,
                                 onChange = { o ->
                                     previewStampEdit(o)
                                     tools.editStampShelf {
-                                        it.withOptions(kind, o.copy(size = it.optionsFor(kind).size))
+                                        it.withOptions(kind, o.copy(size = it.optionsFor(kind).size, shapeHeight = it.optionsFor(kind).shapeHeight))
                                     }
                                     dirty = true
                                 },
@@ -2363,24 +2386,6 @@ fun EditorScreen(
         )
     }
 
-    if (libraryOpen) {
-        StampLibrary(
-            shelf = tools.stampShelf,
-            onDismiss = { libraryOpen = false },
-            onTogglePin = { kind -> tools.editStampShelf { it.togglePin(kind) } },
-            onSettings = { kind ->
-                libraryOpen = false
-                armKind(kind)
-                endPlacedSettings()
-                armedSettings = kind
-            },
-            onPick = { kind ->
-                libraryOpen = false
-                armKind(kind)
-            }
-        )
-    }
-
     if (askMode) {
         AlertDialog(
             onDismissRequest = { askMode = false; takeAfterSave() },
@@ -2471,130 +2476,153 @@ fun EditorScreen(
 
     if (controlsOpen) ControlsSheet(onDismiss = { controlsOpen = false })
 
-    // Page management: also written, also never shown. Rearranging rewrites the document, so it
-    // saves what is in hand first and then reopens - the file on disk is a different document
-    // afterwards, and every page picture on screen belongs to the one before it.
-    if (pagesOpen) {
-        source?.let { src ->
-            PagesSheet(
-                source = src,
-                currentPage = page,
-                layout = layout,
-                onLayoutChange = { layout = it },
-                thumbnailFor = { index -> src.render(index, 180) },
-                canvasPaper = ink.canvas?.let { com.inkslate.core.PaperSpec(it.background, it.paperColor, it.lineColor, it.spacing) },
-                onApply = { plan ->
-                    pagesOpen = false
-                    scope.launch {
-                        // Rearranging writes the document, and while another device has it open
-                        // only one of the two writes. This one takes that over first; the other
-                        // carries on drawing, and its marks follow the pages to where they went.
-                        val session = link
-                        if (session != null && !session.mayRestructureNow(System.currentTimeMillis())) {
-                            session.requestSave()
-                            // A paired device is not itself a problem. Only put up a wait message
-                            // when that device actually has this same document open.
-                            val waiting = if (session.openPeers().isNotEmpty()) launch {
-                                snackbar.showSnackbar(
-                                    "Finishing the page change with your other device...",
-                                    duration = SnackbarDuration.Indefinite
-                                )
-                            } else null
-                            val giveUpAt = System.currentTimeMillis() + REARRANGE_WAIT_MS
-                            while (link === session && System.currentTimeMillis() < giveUpAt &&
-                                !session.mayRestructureNow(System.currentTimeMillis())
-                            ) delay(250)
-                            waiting?.cancel()
-                            if (link !== session || !session.mayRestructureNow(System.currentTimeMillis())) {
-                                snackbar.showSnackbar(
-                                    "Your other device did not answer, so the pages were left " +
-                                        "as they were. Try again in a moment."
-                                )
-                                return@launch
-                            }
-                        }
-                        busy = true
-                        restructuring = true
-                        val toArrange = currentInk()
-                        ink = toArrange
-                        // Taken before the pages move, and said in terms of where they will be.
-                        val kept = host.views.mapNotNull { v ->
-                            paperBox(v.page)?.let { paper ->
-                                val at = v.viewport
-                                v to com.inkslate.core.PagePlace(v.page, at.scale, at.offset.x - paper.left, at.offset.y - paper.top).after(plan)
-                            }
-                        }
-                        val done = withContext(Dispatchers.IO) {
-                            DocumentIO.saveWorking(file, toArrange)
-                            DocumentPages.rearrange(file, toArrange, plan)
-                        }
-                        busy = false
-                        done.onSuccess { rearranged ->
-                            DocumentIO.saveWorking(file, rearranged)
-                            // Announced like any other write, so a device with this open waits for
-                            // these bytes, and takes the new pages from them.
-                            link?.let { s ->
-                                val rev = withContext(Dispatchers.IO) { FileRevision.of(file) }
-                                if (rev != null) {
-                                    s.written(rev, rearranged, System.currentTimeMillis())
-                                    DesktopPeers.hub.wrote(rearranged.docId, s.lastWrite)
-                                }
-                            }
-                            diskStamp = DocumentIO.stampOf(file)
-                            positionRestored = true
-                            // The same page at the same zoom, wherever it has gone to.
-                            placesKept = kept
-                            reopenTick++
-                            snackbar.showSnackbar("Pages rearranged")
-                        }.onFailure {
-                            restructuring = false
-                            snackbar.showSnackbar(
-                                it.message ?: "The pages could not be rearranged"
-                            )
-                        }
-                    }
-                },
-                onGoToPage = { target ->
-                    pagesOpen = false
-                    goToPage(target)
-                },
-                onExport = { pages ->
-                    // Through the same dialog as the menu's Export, starting from these pages,
-                    // because where it goes and whether it is flattened are still questions.
-                    pagesOpen = false
-                    exportPreset = pages
-                    exportOpen = true
-                },
-                onDismiss = { pagesOpen = false },
-                pageCrops = ink.pageCrops,
-                onCrop = if (ink.canvas == null) { pages, crop ->
-                    ink = currentInk().withPageCrop(pages, crop)
-                    dirty = true
-                    goToPage(page)
-                } else null,
-                extraActions = AppFlavor.pagesActions?.let { actions ->
-                    { pages, close -> actions(file.absolutePath, pages, close) }
-                }
-            )
+    editingTable?.let { table ->
+        com.inkslate.editor.TableEditor(table, dismiss = { editingTable = null }) { edited ->
+            if (selected().singleOrNull() == table) replaceSelection { edited }
+            editingTable = null
         }
     }
 
-    // The page indicator's sheet and the bookmark prompt. Both went missing along with the stamp
-    // picker's arrival, leaving the page bar's middle button and its bookmark button doing nothing.
-    if (navOpen) {
-        NavigationSheet(
-            pageCount = source?.pageCount ?: 1,
-            currentPage = page,
-            outline = outline,
-            bookmarks = bookmarks,
-            onGoToPage = { navOpen = false; goToPage(it) },
-            onRemoveBookmark = { p ->
-                ink = ink.withBookmarkRemoved(p)
-                bookmarks = ink.bookmarks
-                dirty = true
-            },
-            onDismiss = { navOpen = false }
-        )
+    navigatorTab?.let { active ->
+        com.inkslate.editor.DocumentNavigator(active, { navigatorTab = it }) { section, reportChanges ->
+            when (section) {
+                NavigatorTab.CONTENTS, NavigatorTab.BOOKMARKS -> {
+                    com.inkslate.editor.NavigationList(
+                        pageCount = source?.pageCount ?: 1,
+                        currentPage = page,
+                        outline = outline,
+                        bookmarks = bookmarks,
+                        onGoToPage = { navigatorTab = null; goToPage(it) },
+                        onRemoveBookmark = { p ->
+                            ink = ink.withBookmarkRemoved(p)
+                            bookmarks = ink.bookmarks
+                            dirty = true
+                        },
+                        showContents = section == NavigatorTab.CONTENTS
+                    )
+                }
+                NavigatorTab.FIND -> {
+                    source?.let {
+                        com.inkslate.editor.FindInDocument(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it; searchHits = emptyList(); submittedSearch = null },
+                            onSearch = { submittedSearch = searchQuery; runSearch() },
+                            hits = searchHits,
+                            searching = searching,
+                            progressPage = searchProgress,
+                            pageCount = it.pageCount,
+                            onGoToHit = ::goToHit,
+                            pageOf = { it.page }, snippetOf = { it.snippet }, submitted = submittedSearch == searchQuery
+                        )
+                    }
+                }
+                NavigatorTab.PAGES -> {
+                    source?.let { src ->
+                        PagesSheet(
+                            onPendingChanges = reportChanges,
+                            source = src,
+                            currentPage = page,
+                            layout = layout,
+                            onLayoutChange = { layout = it },
+                            thumbnailFor = { index -> src.render(index, 180) },
+                            canvasPaper = ink.canvas?.let { com.inkslate.core.PaperSpec(it.background, it.paperColor, it.lineColor, it.spacing) },
+                            onApply = { plan ->
+                                navigatorTab = null
+                                scope.launch {
+                                    // Rearranging writes the document, and while another device has it open
+                                    // only one of the two writes. This one takes that over first; the other
+                                    // carries on drawing, and its marks follow the pages to where they went.
+                                    val session = link
+                                    if (session != null && !session.mayRestructureNow(System.currentTimeMillis())) {
+                                        session.requestSave()
+                                        // A paired device is not itself a problem. Only put up a wait message
+                                        // when that device actually has this same document open.
+                                        val waiting = if (session.openPeers().isNotEmpty()) launch {
+                                            snackbar.showSnackbar(
+                                                "Finishing the page change with your other device...",
+                                                duration = SnackbarDuration.Indefinite
+                                            )
+                                        } else null
+                                        val giveUpAt = System.currentTimeMillis() + REARRANGE_WAIT_MS
+                                        while (link === session && System.currentTimeMillis() < giveUpAt &&
+                                            !session.mayRestructureNow(System.currentTimeMillis())
+                                        ) delay(250)
+                                        waiting?.cancel()
+                                        if (link !== session || !session.mayRestructureNow(System.currentTimeMillis())) {
+                                            snackbar.showSnackbar(
+                                                "Your other device did not answer, so the pages were left " +
+                                                    "as they were. Try again in a moment."
+                                            )
+                                            return@launch
+                                        }
+                                    }
+                                    busy = true
+                                    restructuring = true
+                                    val toArrange = currentInk()
+                                    ink = toArrange
+                                    // Taken before the pages move, and said in terms of where they will be.
+                                    val kept = host.views.mapNotNull { v ->
+                                        paperBox(v.page)?.let { paper ->
+                                            val at = v.viewport
+                                            v to com.inkslate.core.PagePlace(v.page, at.scale, at.offset.x - paper.left, at.offset.y - paper.top).after(plan)
+                                        }
+                                    }
+                                    val done = withContext(Dispatchers.IO) {
+                                        DocumentIO.saveWorking(file, toArrange)
+                                        DocumentPages.rearrange(file, toArrange, plan)
+                                    }
+                                    busy = false
+                                    done.onSuccess { rearranged ->
+                                        DocumentIO.saveWorking(file, rearranged)
+                                        // Announced like any other write, so a device with this open waits for
+                                        // these bytes, and takes the new pages from them.
+                                        link?.let { s ->
+                                            val rev = withContext(Dispatchers.IO) { FileRevision.of(file) }
+                                            if (rev != null) {
+                                                s.written(rev, rearranged, System.currentTimeMillis())
+                                                DesktopPeers.hub.wrote(rearranged.docId, s.lastWrite)
+                                            }
+                                        }
+                                        diskStamp = DocumentIO.stampOf(file)
+                                        positionRestored = true
+                                        // The same page at the same zoom, wherever it has gone to.
+                                        placesKept = kept
+                                        reopenTick++
+                                        snackbar.showSnackbar("Pages rearranged")
+                                    }.onFailure {
+                                        restructuring = false
+                                        snackbar.showSnackbar(
+                                            it.message ?: "The pages could not be rearranged"
+                                        )
+                                    }
+                                }
+                            },
+                            onGoToPage = { target ->
+                                navigatorTab = null
+                                goToPage(target)
+                            },
+                            onExport = { pages ->
+                                // Through the same dialog as the menu's Export, starting from these pages,
+                                // because where it goes and whether it is flattened are still questions.
+                                navigatorTab = null
+                                exportPreset = pages
+                                exportOpen = true
+                            },
+                            onDismiss = { navigatorTab = null },
+                            pageCrops = ink.pageCrops,
+                            onCrop = if (ink.canvas == null) { pages, crop ->
+                                ink = currentInk().withPageCrop(pages, crop)
+                                dirty = true
+                                goToPage(page)
+                            } else null,
+                            extraActions = AppFlavor.pagesActions?.let { actions ->
+                                { pages, close -> actions(file.absolutePath, pages, close) }
+                            }
+                        )
+                    }
+                }
+            }
+        }
     }
 
     bookmarkPrompt?.let { target ->
@@ -2608,24 +2636,6 @@ fun EditorScreen(
                 bookmarkPrompt = null
             }
         )
-    }
-
-    // The button for this has been in the toolbar all along with nothing behind it: the sheet was
-    // written, the search was written, and the two were never introduced.
-    if (searchOpen) {
-        source?.let {
-            SearchSheet(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                onSearch = ::runSearch,
-                hits = searchHits,
-                searching = searching,
-                progressPage = searchProgress,
-                pageCount = it.pageCount,
-                onGoToHit = ::goToHit,
-                onDismiss = { searchOpen = false }
-            )
-        }
     }
 
     if (versionsOpen) {

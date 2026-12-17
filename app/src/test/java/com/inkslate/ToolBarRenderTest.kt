@@ -42,7 +42,10 @@ class ToolBarRenderTest {
         for (panel in listOf(ToolPanel.BRUSH, ToolPanel.COLORS, ToolPanel.LAYERS, ToolPanel.INPUT, ToolPanel.CLIPBOARD)) {
             val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
             val activity = controller.get()
-            val state = ToolState(activity).also { it.toolPanel = panel }
+            val state = ToolState(activity).also {
+                it.showMixerTab(panel == ToolPanel.LAYERS)
+                it.toolPanel = panel
+            }
             activity.setContent {
                 InkSlateTheme {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {

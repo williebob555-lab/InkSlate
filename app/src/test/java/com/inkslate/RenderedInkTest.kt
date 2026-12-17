@@ -37,6 +37,22 @@ class RenderedInkTest {
         id, Stroke.Kind.FREEHAND, if (brush == BrushType.HIGHLIGHTER) Color.YELLOW else Color.BLUE,
         12f, listOf(InkPoint(440f, y, 12f), InkPoint(580f, y + 25f, 12f)), brush = brush)
 
+    @Test fun roundMarkerUsesSameTranslucentStrokeWhileDrawingAndAfterRelease() {
+        val marker = stroke("round", 0f, BrushType.HIGHLIGHTER).copy(
+            points = listOf(InkPoint(20f, 30f, 12f), InkPoint(100f, 30f, 12f),
+                InkPoint(20f, 30f, 12f), InkPoint(100f, 30f, 12f)), roundMarker = true)
+        val renderer = StrokeRenderer(false)
+        val live = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        val done = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        renderer.drawLive(Canvas(live), marker)
+        renderer.draw(Canvas(done), marker)
+        assertTrue(live.sameAs(done))
+        assertTrue(Color.alpha(done.getPixel(16, 30)) in 94..98)
+        assertTrue(Color.alpha(done.getPixel(55, 30)) in 94..98)
+        assertEquals(0, Color.alpha(done.getPixel(14, 24)))
+        assertEquals(0, Color.alpha(done.getPixel(107, 30)))
+    }
+
     private fun image() = Bitmap.createBitmap(512, 80, Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.rgb(185, 210, 220)) }
 
     @Test fun `rendered chunks preserve crossing strokes and multiply paint order`() {

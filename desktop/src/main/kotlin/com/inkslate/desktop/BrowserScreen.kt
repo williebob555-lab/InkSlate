@@ -209,49 +209,14 @@ fun BrowserScreen(
             )
         }
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-
-            RootsRow(roots.map { it.label to it.path }) { dir = it; onDirChanged(it) }
-
-            if (recents.isNotEmpty()) {
-                SectionLabel("Recent")
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(recents, key = { it.absolutePath }) { f ->
-                        RecentChip(f) { repo.noteOpened(it); onOpenFile(it) }
-                    }
-                }
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-
-            when {
-                loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-                entries.isEmpty() -> EmptyFolder()
-                else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 132.dp),
-                    contentPadding = PaddingValues(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(entries, key = { it.file.absolutePath }) { entry ->
-                        EntryTile(
-                            entry = entry,
-                            repo = repo,
-                            pinned = repo.isPinned(entry.file),
-                            onClick = {
-                                if (entry.isDirectory) { dir = entry.file; onDirChanged(entry.file) }
-                                else { repo.noteOpened(entry.file); onOpenFile(entry.file) }
-                            },
-                            onMenu = { contextTarget = entry }
-                        )
-                    }
-                }
-            }
+        com.inkslate.library.FolderContents(
+            dir, roots.map { it.label to it.path }, recents, entries, loading,
+            fileOf = { it.file },
+            openFolder = { dir = it; onDirChanged(it) },
+            openDocument = { repo.noteOpened(it); onOpenFile(it) },
+            modifier = Modifier.padding(pad)
+        ) { entry, open ->
+            EntryTile(entry, repo, repo.isPinned(entry.file), open) { contextTarget = entry }
         }
     }
 
@@ -395,88 +360,6 @@ fun BrowserScreen(
 }
 
 // ---- pieces ------------------------------------------------------------------
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 4.dp)
-    )
-}
-
-@Composable
-private fun RootsRow(roots: List<Pair<String, File>>, onPick: (File) -> Unit) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(roots) { (label, path) ->
-            Card(
-                onClick = { onPick(path) },
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Default.Folder, null, Modifier.size(16.dp))
-                    Text(label, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecentChip(file: File, onClick: (File) -> Unit) {
-    Card(onClick = { onClick(file) }, modifier = Modifier.height(40.dp)) {
-        Row(
-            Modifier.padding(horizontal = 10.dp).fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                if (file.extension.equals("pdf", true)) Icons.Default.PictureAsPdf
-                else Icons.Default.Image,
-                null, Modifier.size(15.dp)
-            )
-            Text(
-                file.name, style = MaterialTheme.typography.labelMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 150.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun EmptyFolder() {
-    Box(Modifier.fillMaxSize(), Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                Icons.Default.Folder, null,
-                Modifier.size(48.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                "Nothing to open here",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            Text(
-                "PDFs and images only",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

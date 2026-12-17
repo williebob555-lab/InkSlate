@@ -99,25 +99,10 @@ fun List<Stroke>.unionBounds(): Box? {
     return box
 }
 
-/** The eight resize handles, clockwise from the top-left. */
-enum class Handle(val fx: Float, val fy: Float) {
-    TOP_LEFT(0f, 0f), TOP(0.5f, 0f), TOP_RIGHT(1f, 0f), RIGHT(1f, 0.5f),
-    BOTTOM_RIGHT(1f, 1f), BOTTOM(0.5f, 1f), BOTTOM_LEFT(0f, 1f), LEFT(0f, 0.5f);
+typealias Handle = com.inkslate.core.ResizeHandle
 
-    fun x(b: Box) = b.left + b.width * fx
-    fun y(b: Box) = b.top + b.height * fy
-
-    /** The point that stays put while this handle is dragged. */
-    fun anchorX(b: Box) = b.left + b.width * (1f - fx)
-    fun anchorY(b: Box) = b.top + b.height * (1f - fy)
-
-    val scalesX: Boolean get() = fx != 0.5f
-    val scalesY: Boolean get() = fy != 0.5f
-}
-
-/** Which handle, if any, is within [radius] of a point. */
 fun handleAt(box: Box, px: Float, py: Float, radius: Float): Handle? =
-    Handle.entries.firstOrNull { hypot(it.x(box) - px, it.y(box) - py) <= radius }
+    Handle.nearest(box, px, py, radius)
 
 // ---- erasing -----------------------------------------------------------------
 

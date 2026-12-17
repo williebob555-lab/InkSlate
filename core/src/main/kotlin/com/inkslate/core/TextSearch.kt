@@ -18,6 +18,24 @@ data class SearchHit(val page: Int, val snippet: String, val boxes: List<Box>)
  */
 object TextSearch {
 
+    /** A text swipe travels along a line. Allow nib-sized wobble, but keep loops and backtracking as ink. */
+    fun isHighlightSwipe(stroke: Stroke): Boolean {
+        val points = stroke.points
+        if (!stroke.isHighlighter || points.size < 3) return false
+        val start = points.first()
+        val dx = points.last().x - start.x
+        val span = abs(dx)
+        if (span == 0f) return false
+        val radius = stroke.baseWidth / 2f
+        var furthest = 0f
+        for (point in points) {
+            val progress = if (dx > 0f) point.x - start.x else start.x - point.x
+            if (progress < furthest - radius || abs(point.y - start.y) > radius) return false
+            furthest = maxOf(furthest, progress)
+        }
+        return true
+    }
+
     /** One page rarely needs more than this many results to be useful. */
     private const val MAX_HITS_PER_PAGE = 40
 

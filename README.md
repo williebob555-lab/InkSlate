@@ -36,10 +36,10 @@ two-finger pan and zoom work under the normal (Wayland) session.
 
 ### Updating
 
-**Settings → Updates → Check for updates**, on either build. It downloads the new version and
+**Settings → Updates & diagnostics → Check for updates**, on either build. It downloads the new version and
 hands it to the installer; nothing has to be uninstalled first.
 
-**Settings → Updates → Test builds** switches to a faster channel that also sees the builds
+**Settings → Updates & diagnostics → Test builds** switches to a faster channel that also sees the builds
 published between releases. Those carry fixes earlier and are less proven; turning the switch back
 off and taking the next stable release puts you back on the ordinary channel.
 
@@ -52,8 +52,9 @@ off and taking the next stable release puts you back on the ordinary channel.
   marker, brush, highlighter, and calligraphy with a chisel nib whose width follows direction
 - Stylus pressure with a curve you can tune, and velocity tapering as the fallback for a finger
   or a mouse
-- Use the colored tabs on top of the panel to switch between Brush, Colors, Clipboard, Input and
-  Layers (Android) or View (desktop). Brush includes smoothing and ink opacity.
+- The toolbar tabs include Brush, Colors, Input and Clipboard. Desktop also has View.
+  On Android, enable **Settings → Reading & annotation → Advanced → Show Layers tab** to access the mixer.
+  Hiding it preserves the current writing layer, visibility and opacity.
 - Try a palette in Colors, or swipe there for your own Custom colors. The pin saves the
   current color to Custom; the main color bar always stays the same.
 - Palm rejection on the tablet: once a stylus is on the glass, skin contacts are ignored
@@ -62,9 +63,12 @@ off and taking the next stable release puts you back on the ordinary channel.
 - A ruler with a protractor readout that ink snaps to
 
 **Objects**
-- A shapes tray over the toolbar: pick a shape and every tap places one; start writing and it
-  puts itself away. Line, arrow, box and oval, your pinned and recent stamps, and the symbols
-- Tables with editable cells, from the end of the shapes tray
+- Drag a line between its endpoints or draw a box or oval from corner to corner.
+  Snap constrains lines to 15° steps and makes squares and circles. On desktop you can
+  also hold Shift while dragging. Tap to repeat the size, or switch back to the pen to write.
+  The tray also holds pinned and recent stamps and symbols.
+- Insert a table from Shapes. Select it and choose **Edit table** to change cells, add rows
+  or columns, or remove empty trailing rows and columns. Apply groups the edits into one undo.
 - Text boxes written straight onto the page: tap or drag one out, size it by its handles, and have
   words that do not fit spill down, spill sideways or shrink. Font, size, colour, alignment,
   background and border take the toolbar's place while you write
@@ -87,9 +91,11 @@ off and taking the next stable release puts you back on the ordinary channel.
 
 **Reading**
 - Vertical, horizontal, grid, two-page spread or single-page layouts
-- The PDF's own table of contents, your own bookmarks, go-to-page, and reopening where you left
+- The page indicator opens Pages, Contents, Bookmarks and Find in one panel. Use Contents or
+  Bookmarks to jump to a page by number. The document can reopen where you left it.
 - Full-text search, with results arriving as the pages are scanned
-- A highlighter that snaps to the document's own lines of text
+- Marker uses a translucent round tip. With text snapping on, a straight swipe highlights
+  words while back-and-forth scribbles stay freehand. Flat marker is a separate brush.
 - Night, sepia, greyscale and high-contrast reading
 - Automatic trimming of a scanned page's margins
 
@@ -105,7 +111,7 @@ off and taking the next stable release puts you back on the ordinary channel.
   Each half has its own place and zoom; they are one document, so ink written in either appears
   in both, and one undo takes back the last change made in either
 - On Android the split needs a tablet-sized screen; tabs work everywhere
-- Browses your storage directly, with thumbnails that already show your ink
+- Browse storage directly, with a file and folder name filter for the current directory.
 
 **Home**
 - Built from the folders you add. Add just one - Classwork, say - and Home *is* that folder: its
@@ -201,7 +207,7 @@ File sync is what makes a document arrive on a device that was switched off. Whe
 devices are both awake, they can also talk to each other directly, and then a mark made on one
 appears on the other as it is drawn.
 
-**Settings -> Your devices** on each. On one, press **Pair a device to this one** and it shows a
+**Settings → Devices → Your devices** on each. On one, press **Pair a device to this one** and it shows a
 six-digit code; on the other, press **Add by address**, enter the first device's address and the
 code. An address that works from anywhere - a tailnet name, say - is the reliable one; devices on
 the same wifi also announce themselves, and appear in the list to be tapped instead.
@@ -237,7 +243,7 @@ the other one, if you have two open side by side, is untouched.
 
 ## If something goes wrong
 
-**Settings → Diagnostics** holds an activity log of opens, saves, exports and merges, the frame
+**Settings → Updates & diagnostics → Diagnostics** holds an activity log of opens, saves, exports and merges, the frame
 times and memory the drawing surface is using, and any crash reports. On Windows those are also
 written to `%LOCALAPPDATA%\InkSlate`; on Android, to the app's folder under
 `Android/data/com.inkslate/files`.

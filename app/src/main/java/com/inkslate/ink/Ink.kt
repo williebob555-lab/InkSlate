@@ -111,17 +111,9 @@ fun Stroke.toPath(): Path {
         StrokeKind.TABLE -> {
             val r = rectOf()
             path.addRect(r, Path.Direction.CW)
-            if (cols > 1) {
-                val cw = r.width() / cols
-                for (c in 1 until cols) {
-                    path.moveTo(r.left + cw * c, r.top); path.lineTo(r.left + cw * c, r.bottom)
-                }
-            }
-            if (rows > 1) {
-                val rh = r.height() / rows
-                for (rr in 1 until rows) {
-                    path.moveTo(r.left, r.top + rh * rr); path.lineTo(r.right, r.top + rh * rr)
-                }
+            com.inkslate.core.TableCells.lines(this) { x, y, x2, y2 ->
+                path.moveTo(x, y)
+                path.lineTo(x2, y2)
             }
         }
         StrokeKind.TEXT -> Unit

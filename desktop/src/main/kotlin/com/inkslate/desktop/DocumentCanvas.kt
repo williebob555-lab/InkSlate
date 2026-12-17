@@ -181,6 +181,7 @@ fun DocumentCanvas(
     onEditText: (Stroke) -> Unit,
     onPlaceText: (Float, Float, Int, InkBox?) -> Unit,
     onStampPlaced: () -> Unit = {},
+    onBeginHandleEdit: () -> Unit = {},
     onDrew: (InkBox) -> Unit = {},
     /** For inputs bound to undo and redo - a thumb button, by default. See InputBindings. */
     onUndo: () -> Unit = {},
@@ -371,6 +372,7 @@ fun DocumentCanvas(
 
     /** And what is selected, for the same reason: the gesture outlives any change to it. */
     val chosen = rememberUpdatedState(selection)
+    val beginHandleEdit = rememberUpdatedState(onBeginHandleEdit)
 
     /** Which page a document point belongs to: the one under it, or the nearest. */
     fun slotAt(x: Float, y: Float): PageSlot? = pages.value.let { current ->
@@ -386,7 +388,7 @@ fun DocumentCanvas(
         val p = slot.toInk(doc.x, doc.y)
         var n = 0
         return com.inkslate.core.Stamps.build(
-            kind, placementBox(kind, o, p.x, p.y, slot.width, slot.height), slot.index, o
+            kind, placementBox(kind, o, p.x, p.y, slot.width, slot.height, tools.snapShapes), slot.index, o
         ) { "ghost-${n++}" }.map { it.copy(opacity = 0.35f) }
     }
 
@@ -850,6 +852,7 @@ fun DocumentCanvas(
                         onLasso = { lasso = it },
                         onPendingStamp = { pendingStamp = it },
                         onStampPlaced = onStampPlaced,
+                        onBeginHandleEdit = beginHandleEdit.value,
                         onDrew = onDrew,
                         onCaptureRegion = onCaptureRegion,
                         wordsUnder = wordsUnder,
@@ -939,6 +942,7 @@ fun DocumentCanvas(
                             ) {
                                 translate(from.originX - from.inkLeft, from.originY - from.inkTop) {
                                     for (s in byPage[held.page].orEmpty()) if (s.id in held.ids) when (s.kind) {
+                                        Stroke.Kind.TABLE -> drawTableStroke(s, textMeasurer)
                                         Stroke.Kind.TEXT -> drawTextStroke(s, textMeasurer)
                                         Stroke.Kind.IMAGE -> drawImageStroke(s, images)
                                         else -> drawStroke(s)
@@ -1250,6 +1254,7 @@ private fun DrawScope.drawPage(
         val inkAt = System.nanoTime()
         for (s in visibleStrokes) {
             when (s.kind) {
+                Stroke.Kind.TABLE -> drawTableStroke(s, textMeasurer)
                 Stroke.Kind.TEXT -> drawTextStroke(s, textMeasurer)
                 Stroke.Kind.IMAGE -> drawImageStroke(s, images)
                 else -> drawStroke(s)
@@ -1264,9 +1269,10 @@ private fun DrawScope.drawPage(
                     id = "live",
                     kind = Stroke.Kind.FREEHAND,
                     color = cfg.color,
-                    baseWidth = cfg.strokeWidth,
+                    baseWidth = if (cfg.brush.isHighlighter) live.first().width else cfg.strokeWidth,
                     points = live,
                     brush = cfg.brush.stored,
+                    roundMarker = cfg.brush.isHighlighter,
                     dash = cfg.dash,
                     opacity = cfg.opacity,
                     pageIndex = slot.index
@@ -1326,6 +1332,12 @@ private fun DrawScope.drawPage(
             }
         } else {
             selected.unionBounds()?.let { drawSelection(it, scale) }
+            com.inkslate.core.StampHandles.of(selected)?.points?.forEach {
+                val centre = Offset(it.x, it.y)
+                drawCircle(Color.White, HANDLE_DRAW / scale, centre)
+                drawCircle(Color(0xFF3B82F6), HANDLE_DRAW / scale, centre, style = DrawStroke(1.4f / scale))
+                drawCircle(Color(0xFF3B82F6), HANDLE_DRAW * .48f / scale, centre)
+            }
         }
         RenderStats.addInk(System.nanoTime() - inkAt)
     }
@@ -1361,13 +1373,13 @@ private fun DrawScope.drawRuler(
     val len = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
     val nx = -dy / len
     val ny = dx / len
-    val half = RULER_BAND / scale
+    val depth = RULER_BAND * 2f / scale
 
     val band = androidx.compose.ui.graphics.Path().apply {
-        moveTo(ruler.ax + nx * half, ruler.ay + ny * half)
-        lineTo(ruler.bx + nx * half, ruler.by + ny * half)
-        lineTo(ruler.bx - nx * half, ruler.by - ny * half)
-        lineTo(ruler.ax - nx * half, ruler.ay - ny * half)
+        moveTo(ruler.ax + nx * depth, ruler.ay + ny * depth)
+        lineTo(ruler.bx + nx * depth, ruler.by + ny * depth)
+        lineTo(ruler.bx, ruler.by)
+        lineTo(ruler.ax, ruler.ay)
         close()
     }
     drawPath(band, body)
@@ -1390,7 +1402,7 @@ private fun DrawScope.drawRuler(
         )
     )
     val cx = ruler.centerX - measured.size.width / 2f
-    val cy = ruler.centerY - half - measured.size.height - 4f / scale
+    val cy = ruler.centerY - depth / 2f - measured.size.height - 4f / scale
     drawRect(
         Color(0xCC_1B1F24),
         topLeft = Offset(cx - 4f / scale, cy - 2f / scale),
@@ -1629,7 +1641,7 @@ internal const val HANDLE_DRAW = 4.5f
 internal const val TAP_SLOP = 9f
 
 /** Half the width of the ruler's band, and the size of its end handles, in screen pixels. */
-private const val RULER_BAND = 17f
+internal const val RULER_BAND = 17f
 private const val RULER_HANDLE = 6f
 
 /**

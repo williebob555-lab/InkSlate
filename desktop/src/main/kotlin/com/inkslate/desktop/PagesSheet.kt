@@ -93,6 +93,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PagesSheet(
+    onPendingChanges: (Boolean) -> Unit = {},
     source: DesktopSource,
     currentPage: Int,
     layout: PageLayout,
@@ -111,7 +112,6 @@ fun PagesSheet(
     extraActions: (@androidx.compose.runtime.Composable (pages: List<Int>, close: () -> Unit) -> Unit)? = null
 ) {
     var cropPages by remember { mutableStateOf<List<Int>?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val pageSize = remember(source) { source.pageDim(0) }
     var plan by remember { mutableStateOf(PagePlan.identity(source.pageCount)) }
     var nextUid by remember { mutableStateOf(source.pageCount.toLong() + 1000L) }
@@ -262,187 +262,184 @@ fun PagesSheet(
         )
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
+    androidx.compose.runtime.SideEffect { onPendingChanges(changed) }
+    Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
 
-            val count = if (pickedAt.size > 1) {
-                "${pickedAt.size} of ${plan.size} pages picked"
-            } else {
-                "${plan.size} page${if (plan.size == 1) "" else "s"}"
-            }
-            PanelTop(
-                "Pages",
-                onDismiss,
-                if (changed) "$count - nothing is written until you apply" else count
-            ) {
-                if (changed) {
-                    TextButton(onClick = { plan = PagePlan.identity(source.pageCount) }) {
-                        Text("Undo all")
-                    }
-                }
-                TextButton(enabled = changed, onClick = { confirmApply = true }) { Text("Apply") }
-            }
-
-            // ---- how the pages sit on screen ----
-            // Here rather than in the view menu, as on the tablet: the arrangement and the pages
-            // answer the same question, which is what the document looks like.
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PageLayout.entries.forEach { option ->
-                    FilterChip(
-                        selected = layout == option,
-                        onClick = { onLayoutChange(option) },
-                        label = { Text(option.label) }
-                    )
+        val count = if (pickedAt.size > 1) {
+            "${pickedAt.size} of ${plan.size} pages picked"
+        } else {
+            "${plan.size} page${if (plan.size == 1) "" else "s"}"
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (changed) "$count · Unapplied changes" else count,
+                Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            if (changed) {
+                TextButton(onClick = { plan = PagePlan.identity(source.pageCount) }) {
+                    Text("Undo all")
                 }
             }
+            TextButton(enabled = changed, onClick = { confirmApply = true }) { Text("Apply") }
+        }
 
-            // ---- what can be done to the picked pages ----
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+        // ---- how the pages sit on screen ----
+        // Here rather than in the view menu, as on the tablet: the arrangement and the pages
+        // answer the same question, which is what the document looks like.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            PageLayout.entries.forEach { option ->
+                FilterChip(
+                    selected = layout == option,
+                    onClick = { onLayoutChange(option) },
+                    label = { Text(option.label) }
+                )
+            }
+        }
+
+        // ---- what can be done to the picked pages ----
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            val earlier = PagePlan.movedAll(plan, picked, -1)
+            val later = PagePlan.movedAll(plan, picked, 1)
+            IconButton(onClick = { plan = earlier }, enabled = earlier != plan) {
+                Icon(Icons.Default.ArrowBack, "Move earlier")
+            }
+            IconButton(onClick = { plan = later }, enabled = later != plan) {
+                Icon(Icons.Default.ArrowForward, "Move later")
+            }
+            IconButton(
+                onClick = { plan = PagePlan.turnedAll(plan, picked, -1) },
+                enabled = pickedAt.isNotEmpty()
+            ) { Icon(Icons.Default.RotateLeft, "Turn left") }
+            IconButton(
+                onClick = { plan = PagePlan.turnedAll(plan, picked, 1) },
+                enabled = pickedAt.isNotEmpty()
+            ) { Icon(Icons.Default.RotateRight, "Turn right") }
+            IconButton(
+                onClick = {
+                    val (copied, copies) = PagePlan.duplicatedAll(plan, picked) { nextUid++ }
+                    plan = copied
+                    // Onto the copies, so a second press copies the copies rather than
+                    // stacking another set of the originals in between.
+                    pickOnly(copies)
+                },
+                enabled = pickedAt.isNotEmpty()
+            ) { Icon(Icons.Default.Layers, "Copy") }
+            TextButton(
+                onClick = { insertOpen = true }
             ) {
-                val earlier = PagePlan.movedAll(plan, picked, -1)
-                val later = PagePlan.movedAll(plan, picked, 1)
-                IconButton(onClick = { plan = earlier }, enabled = earlier != plan) {
-                    Icon(Icons.Default.ArrowBack, "Move earlier")
-                }
-                IconButton(onClick = { plan = later }, enabled = later != plan) {
-                    Icon(Icons.Default.ArrowForward, "Move later")
-                }
-                IconButton(
-                    onClick = { plan = PagePlan.turnedAll(plan, picked, -1) },
-                    enabled = pickedAt.isNotEmpty()
-                ) { Icon(Icons.Default.RotateLeft, "Turn left") }
-                IconButton(
-                    onClick = { plan = PagePlan.turnedAll(plan, picked, 1) },
-                    enabled = pickedAt.isNotEmpty()
-                ) { Icon(Icons.Default.RotateRight, "Turn right") }
-                IconButton(
-                    onClick = {
-                        val (copied, copies) = PagePlan.duplicatedAll(plan, picked) { nextUid++ }
-                        plan = copied
-                        // Onto the copies, so a second press copies the copies rather than
-                        // stacking another set of the originals in between.
-                        pickOnly(copies)
-                    },
-                    enabled = pickedAt.isNotEmpty()
-                ) { Icon(Icons.Default.Layers, "Copy") }
+                Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                Text("New page", Modifier.padding(start = 4.dp))
+            }
+            TextButton(onClick = { pickFilesToImport() }) {
+                Icon(Icons.Default.LibraryAdd, null, Modifier.size(18.dp))
+                Text("From file", Modifier.padding(start = 4.dp))
+            }
+            IconButton(
+                // Exports the document as it is on disk, so an unapplied plan would export
+                // something other than what is on screen. Better impossible than explained.
+                enabled = !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew },
+                onClick = { onExport(pickedAt.map { plan[it].source }.sorted()) }
+            ) { Icon(Icons.Default.Share, "Export") }
+            if (onCrop != null) {
                 TextButton(
-                    onClick = { insertOpen = true }
-                ) {
-                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                    Text("New page", Modifier.padding(start = 4.dp))
-                }
-                TextButton(onClick = { pickFilesToImport() }) {
-                    Icon(Icons.Default.LibraryAdd, null, Modifier.size(18.dp))
-                    Text("From file", Modifier.padding(start = 4.dp))
-                }
-                IconButton(
-                    // Exports the document as it is on disk, so an unapplied plan would export
-                    // something other than what is on screen. Better impossible than explained.
                     enabled = !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew },
-                    onClick = { onExport(pickedAt.map { plan[it].source }.sorted()) }
-                ) { Icon(Icons.Default.Share, "Export") }
-                if (onCrop != null) {
-                    TextButton(
-                        enabled = !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew },
-                        onClick = { cropPages = pickedAt.map { plan[it].source }.sorted() }
-                    ) { Text("Crop pages") }
-                }
-
-                if (extraActions != null && !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew }) {
-                    extraActions(pickedAt.map { plan[it].source }.sorted(), onDismiss)
-                }
-                IconButton(
-                    onClick = {
-                        if (pickedAt.size == plan.size) {
-                            pickOnly(setOf(plan[pickedAt.firstOrNull() ?: 0].uid))
-                        } else {
-                            picked = plan.map { it.uid }.toSet()
-                        }
-                    }
-                ) {
-                    Icon(
-                        Icons.Default.SelectAll,
-                        if (pickedAt.size == plan.size) "Pick one page" else "Pick every page",
-                        tint = if (pickedAt.size == plan.size && plan.size > 1) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-                Box(Modifier.weight(1f))
-                val canRemove = pickedAt.isNotEmpty() && pickedAt.size < plan.size
-                IconButton(
-                    onClick = {
-                        val at = pickedAt.first()
-                        plan = PagePlan.removedAll(plan, picked)
-                        pickOnly(setOf(plan[at.coerceAtMost(plan.lastIndex)].uid))
-                    },
-                    enabled = canRemove
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        if (pickedAt.size > 1) "Remove ${pickedAt.size} pages" else "Remove",
-                        tint = if (canRemove) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                    )
-                }
+                    onClick = { cropPages = pickedAt.map { plan[it].source }.sorted() }
+                ) { Text("Crop pages") }
             }
 
-            HorizontalDivider()
-
-            LazyVerticalGrid(
-                // Opens at the page being read. In a long document the beginning is a long way from it.
-                state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(initialFirstVisibleItemIndex = firstPick.toInt()),
-                modifier = Modifier.testTag("pages-grid"),
-                columns = GridCells.Adaptive(minSize = 118.dp),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                itemsIndexed(plan, key = { _, p -> p.uid }) { index, p ->
-                    val key = pageThumbKey(p)
-                    val imported = p.import
-                    LaunchedEffect(key) {
-                        if (imported == null || key == null || thumbs.containsKey(key)) {
-                            return@LaunchedEffect
-                        }
-                        withContext(Dispatchers.IO) {
-                            DesktopSources.open(java.io.File(imported.path))?.use { opened ->
-                                opened.render(imported.pageIndex, 180)
-                            }
-                        }?.let { thumbs[key] = it }
+            if (extraActions != null && !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew }) {
+                extraActions(pickedAt.map { plan[it].source }.sorted(), onDismiss)
+            }
+            IconButton(
+                onClick = {
+                    if (pickedAt.size == plan.size) {
+                        pickOnly(setOf(plan[pickedAt.firstOrNull() ?: 0].uid))
+                    } else {
+                        picked = plan.map { it.uid }.toSet()
                     }
-                    PageTile(
-                        planned = p,
-                        position = index,
-                        thumb = key?.let { thumbs[it] },
-                        selected = p.uid in picked,
-                        onClick = { ctrl, shift ->
-                            when {
-                                shift -> picked = PagePlan.rangeBetween(plan, anchor, p.uid)
-                                ctrl -> toggle(p.uid)
-                                else -> pickOnly(setOf(p.uid))
-                            }
-                        },
-                        onToggle = { toggle(p.uid) },
-                        onDoubleClick = {
-                            // Only meaningful for a page that is still where it was; a planned
-                            // page has no place in the document to jump to yet.
-                            if (!changed && !p.isNew) onGoToPage(p.source)
-                        }
-                    )
                 }
+            ) {
+                Icon(
+                    Icons.Default.SelectAll,
+                    if (pickedAt.size == plan.size) "Pick one page" else "Pick every page",
+                    tint = if (pickedAt.size == plan.size && plan.size > 1) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            Box(Modifier.weight(1f))
+            val canRemove = pickedAt.isNotEmpty() && pickedAt.size < plan.size
+            IconButton(
+                onClick = {
+                    val at = pickedAt.first()
+                    plan = PagePlan.removedAll(plan, picked)
+                    pickOnly(setOf(plan[at.coerceAtMost(plan.lastIndex)].uid))
+                },
+                enabled = canRemove
+            ) {
+                Icon(
+                    Icons.Default.Delete,
+                    if (pickedAt.size > 1) "Remove ${pickedAt.size} pages" else "Remove",
+                    tint = if (canRemove) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                )
+            }
+        }
+
+        HorizontalDivider()
+
+        LazyVerticalGrid(
+            // Opens at the page being read. In a long document the beginning is a long way from it.
+            state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(initialFirstVisibleItemIndex = firstPick.toInt()),
+            modifier = Modifier.testTag("pages-grid"),
+            columns = GridCells.Adaptive(minSize = 118.dp),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            itemsIndexed(plan, key = { _, p -> p.uid }) { index, p ->
+                val key = pageThumbKey(p)
+                val imported = p.import
+                LaunchedEffect(key) {
+                    if (imported == null || key == null || thumbs.containsKey(key)) {
+                        return@LaunchedEffect
+                    }
+                    withContext(Dispatchers.IO) {
+                        DesktopSources.open(java.io.File(imported.path))?.use { opened ->
+                            opened.render(imported.pageIndex, 180)
+                        }
+                    }?.let { thumbs[key] = it }
+                }
+                PageTile(
+                    planned = p,
+                    position = index,
+                    thumb = key?.let { thumbs[it] },
+                    selected = p.uid in picked,
+                    onClick = { ctrl, shift ->
+                        when {
+                            shift -> picked = PagePlan.rangeBetween(plan, anchor, p.uid)
+                            ctrl -> toggle(p.uid)
+                            else -> pickOnly(setOf(p.uid))
+                        }
+                    },
+                    onToggle = { toggle(p.uid) },
+                    onDoubleClick = {
+                        // Only meaningful for a page that is still where it was; a planned
+                        // page has no place in the document to jump to yet.
+                        if (!changed && !p.isNew) onGoToPage(p.source)
+                    }
+                )
             }
         }
     }

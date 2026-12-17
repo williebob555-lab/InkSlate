@@ -83,17 +83,56 @@ class ToolCarouselTest {
         }
     }
 
+    @Test fun `browse geometry and reuse a named stamp without opening a dialog`() =
+        runDesktopComposeUiTest(width = 1080, height = 240) {
+            val kind = com.inkslate.core.Stamps.Kind.TRIANGLE
+            val shelf = StampShelf().savePreset("Right triangle", kind, kind.defaults.copy(variant = 1))
+            var picked: StampShelf.Preset? = null
+            setContent { InkSlateTheme {
+                ShapeWorkspace(shelf, null, null, false, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                    false, {}, false, { picked = it }) { k, o, m -> StampPreview(k, o, m) }
+            } }
+            onNodeWithText("Geometry").performClick()
+            onNodeWithTag("shape-TRIANGLE").assertIsDisplayed()
+            shot("shape-geometry")
+            onNodeWithText("My Shapes").performClick()
+            onNodeWithText("Right triangle").performClick()
+            assertEquals(1, picked?.options?.variant)
+        }
+
+    @Test fun `settings are contextual and opening them does not rewrite a stamp`() =
+        runDesktopComposeUiTest(width = 420, height = 640) {
+            val kind = com.inkslate.core.Stamps.Kind.COORD_GRID
+            var edits = 0
+            setContent { InkSlateTheme {
+                StampSettingsPanel(shelf = StampShelf(), update = {}, kind = kind, options = kind.defaults,
+                    subtitle = "Selected stamp", editKey = "test", preview = false, recentColours = emptyList(),
+                    onChange = { edits++ }, onDone = {})
+            } }
+            onNodeWithText("Axes").assertIsDisplayed()
+            onNodeWithText("Function").assertDoesNotExist()
+            onNodeWithText("Labels").performClick()
+            onNodeWithText("Axis names").assertIsDisplayed()
+            shot("shape-labels")
+            onNodeWithText("Presets").performClick()
+            onNodeWithText("Preset name").assertIsDisplayed()
+            assertEquals(0, edits)
+        }
+
     @Test fun `narrow tray keeps whole tiles and page arrows beside fixed actions`() {
         for (w in listOf(320, 360, 390)) runDesktopComposeUiTest(width = w, height = 180) {
             var symbols by mutableStateOf(false)
             setContent { InkSlateTheme {
-                ShapeTray(StampShelf(), null, "1234567890".repeat(5), symbols, {}, {}, {}, {}, {}, {},
-                    { symbols = it }, {}, {}, {})
+                com.inkslate.editor.ShapeWorkspace(
+                    StampShelf(), null, "1234567890".repeat(5), symbols, {}, {}, {}, {}, {},
+                    { symbols = it }, {}, {}, {}, false, {}, false, {},
+                    preview = { k, o, m -> StampPreview(k, o, m) }
+                )
             } }
             for (kind in listOf("LINE", "BOX", "OVAL")) {
                 val tile = onNodeWithTag("shape-$kind").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                assertEquals(48f, tile.width, 1f)
-                assertEquals(48f, tile.height, 1f)
+                assertEquals(94f, tile.width, 1f)
+                assertEquals(82f, tile.height, 1f)
                 if (kind != "OVAL" && onAllNodesWithTag("shape-" + if (kind == "LINE") "BOX" else "OVAL").fetchSemanticsNodes().isEmpty())
                     onNodeWithContentDescription("More shapes", substring = true).performClick()
             }

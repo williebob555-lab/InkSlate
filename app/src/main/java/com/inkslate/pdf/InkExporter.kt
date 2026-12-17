@@ -625,7 +625,7 @@ object InkExporter {
         }
 
         setColor(cs, s)
-        cs.setLineCapStyle(if (s.brush == BrushType.MARKER || s.isHighlighter) 2 else 1)
+        cs.setLineCapStyle(if (s.brush == BrushType.MARKER || (s.isHighlighter && s.usesFlatTip)) 2 else 1)
         cs.setLineJoinStyle(1)
         s.dash.pattern?.let { cs.setLineDashPattern(it, 0f) }
 
@@ -665,7 +665,9 @@ object InkExporter {
 
         cs.setLineWidth(max(0.05f, s.baseWidth))
         cs.moveTo(s.points[0].x, s.points[0].y)
-        for (i in 1 until s.points.size) {
+        if (s.roundMarker && s.isHighlighter) {
+            s.forEachMarkerCurve { a, b, c, d, x, y -> cs.curveTo(a, b, c, d, x, y) }
+        } else for (i in 1 until s.points.size) {
             val prev = s.points[i - 1]; val cur = s.points[i]
             cs.curveTo1(prev.x, prev.y, (prev.x + cur.x) / 2f, (prev.y + cur.y) / 2f)
         }
@@ -783,27 +785,14 @@ object InkExporter {
         }
         cs.addRect(r.left, r.top, r.width(), r.height())
         cs.stroke()
-        if (s.cols > 1) {
-            val cw = r.width() / s.cols
-            for (c in 1 until s.cols) {
-                cs.moveTo(r.left + cw * c, r.top); cs.lineTo(r.left + cw * c, r.bottom); cs.stroke()
-            }
+        com.inkslate.core.TableCells.lines(s) { x, y, x2, y2 ->
+            cs.moveTo(x, y)
+            cs.lineTo(x2, y2)
+            cs.stroke()
         }
-        if (s.rows > 1) {
-            val rh = r.height() / s.rows
-            for (rr in 1 until s.rows) {
-                cs.moveTo(r.left, r.top + rh * rr); cs.lineTo(r.right, r.top + rh * rr); cs.stroke()
-            }
-        }
-        if (s.cells.isNotEmpty()) {
-            val size = min(s.textSize, r.height() / max(1, s.rows) * 0.55f)
-            for (row in 0 until s.rows) for (col in 0 until s.cols) {
-                val txt = s.cells.getOrNull(row * s.cols + col).orEmpty()
-                if (txt.isBlank()) continue
-                val cell = s.cellRect(row, col)
-                showText(cs, PDType1Font.HELVETICA, size, s.color,
-                    cell.left + 3f, cell.centerY() + size * 0.34f, txt)
-            }
+        com.inkslate.core.TableCells.labels(s) { text, cell, size ->
+            showText(cs, PDType1Font.HELVETICA, size, s.color,
+                cell.left + 3f, cell.centerY + size * .34f, text)
         }
     }
 

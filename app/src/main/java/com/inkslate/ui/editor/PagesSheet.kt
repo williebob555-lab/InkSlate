@@ -118,6 +118,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PagesSheet(
+    onPendingChanges: (Boolean) -> Unit = {},
     pageCount: Int,
     currentPage: Int,
     layout: PageLayout,
@@ -146,7 +147,6 @@ fun PagesSheet(
     extraActions: (@Composable (pages: List<Int>, close: () -> Unit) -> Unit)? = null
 ) {
     var cropPages by remember { mutableStateOf<List<Int>?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var plan by remember(pageCount) { mutableStateOf(PageArrangement.identity(pageCount)) }
     // The pages in hand, by uid rather than position, as on Windows. Copying or moving them
     // changes every position, and the selection has to follow the pages that were picked; the
@@ -231,285 +231,282 @@ fun PagesSheet(
     // made the old dialog feel like leaving the document.
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
+    androidx.compose.runtime.SideEffect { onPendingChanges(changed || staging) }
+    Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
 
-            // ---- header ----
-            val count = if (picking) {
-                "${pickedAt.size} of ${plan.size} pages picked"
-            } else {
-                "${plan.size} page${if (plan.size == 1) "" else "s"}"
+        // ---- header ----
+        val count = if (picking) {
+            "${pickedAt.size} of ${plan.size} pages picked"
+        } else {
+            "${plan.size} page${if (plan.size == 1) "" else "s"}"
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (changed) "$count · Unapplied changes" else count,
+                Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            if (changed) {
+                TextButton(onClick = { plan = PageArrangement.identity(pageCount) }) {
+                    Text("Undo all")
+                }
             }
-            PanelTop(
-                "Pages",
-                onDismiss,
-                if (changed) "$count - nothing is written until you apply" else count
+            if (canEditPages) {
+                TextButton(enabled = changed, onClick = { confirmApply = true }) {
+                    Text("Apply")
+                }
+            }
+        }
+
+        // ---- canvas ----
+        // A canvas has one page that grows, so arranging pages is meaningless for it and the
+        // arrangement row below is hidden rather than left there doing nothing.
+        if (canEditPages && (pageCount == 1 || canvasPaper != null)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (changed) {
-                    TextButton(onClick = { plan = PageArrangement.identity(pageCount) }) {
-                        Text("Undo all")
-                    }
-                }
-                if (canEditPages) {
-                    TextButton(enabled = changed, onClick = { confirmApply = true }) {
-                        Text("Apply")
-                    }
-                }
-            }
-
-            // ---- canvas ----
-            // A canvas has one page that grows, so arranging pages is meaningless for it and the
-            // arrangement row below is hidden rather than left there doing nothing.
-            if (canEditPages && (pageCount == 1 || canvasPaper != null)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Canvas", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            if (canvasPaper != null) "This page grows as you write near an edge"
-                            else "Let this page grow as you write",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = canvasPaper != null,
-                        onCheckedChange = { on ->
-                            onCanvasChange(if (on) canvasPaper ?: PaperStyle() else null)
-                        }
+                Column(Modifier.weight(1f)) {
+                    Text("Canvas", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (canvasPaper != null) "This page grows as you write near an edge"
+                        else "Let this page grow as you write",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (canvasPaper != null) {
-                    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp)) {
-                        BlankPaperOptions(
-                            style = canvasPaper,
-                            onChange = { onCanvasChange(it) },
-                            onPickColour = { target, _ -> canvasPicking = target }
-                        )
+                Switch(
+                    checked = canvasPaper != null,
+                    onCheckedChange = { on ->
+                        onCanvasChange(if (on) canvasPaper ?: PaperStyle() else null)
                     }
-                }
-            }
-
-            // ---- arrangement ----
-            if (canvasPaper == null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PageLayout.entries.forEach { option ->
-                        FilterChip(
-                            selected = layout == option,
-                            onClick = { onLayoutChange(option) },
-                            label = { Text(option.label) }
-                        )
-                    }
-                }
-            }
-
-            // ---- what can be done to the page in hand ----
-            if (canEditPages) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    val earlier = PagePlan.movedAll(plan, picked, -1)
-                    val later = PagePlan.movedAll(plan, picked, 1)
-                    IconButton(onClick = { plan = earlier }, enabled = earlier != plan) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Move earlier")
-                    }
-                    IconButton(onClick = { plan = later }, enabled = later != plan) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, "Move later")
-                    }
-                    IconButton(
-                        onClick = { plan = PagePlan.turnedAll(plan, picked, -1) },
-                        enabled = pickedAt.isNotEmpty()
-                    ) { Icon(Icons.Default.RotateLeft, "Turn left") }
-                    IconButton(
-                        onClick = { plan = PagePlan.turnedAll(plan, picked, 1) },
-                        enabled = pickedAt.isNotEmpty()
-                    ) { Icon(Icons.Default.RotateRight, "Turn right") }
-                    IconButton(
-                        onClick = {
-                            val (copied, copies) = PagePlan.duplicatedAll(plan, picked) { nextUid++ }
-                            plan = copied
-                            // Onto the copies, so a second tap copies the copies rather than
-                            // stacking another set of the originals in between.
-                            picked = copies
-                        },
-                        enabled = pickedAt.isNotEmpty()
-                    ) { Icon(Icons.Default.Layers, "Copy") }
-                    // Not a plain white page on one tap, as on Windows: the paper is half of what a
-                    // blank page is, so this asks - pattern, both colours, spacing, size, how many.
-                    TextButton(onClick = { insertOpen = true }) {
-                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                        Text("New page", Modifier.padding(start = 4.dp))
-                    }
-                    TextButton(
-                        enabled = !staging,
-                        // PDFs and pictures in one picker: from here they are the same thing,
-                        // which is a page this document is about to gain.
-                        onClick = { picker.launch(arrayOf("application/pdf", "image/*")) }
-                    ) {
-                        if (staging) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Default.LibraryAdd, null, Modifier.size(18.dp))
-                        Text("From file", Modifier.padding(start = 4.dp))
-                    }
-                    IconButton(
-                        // Exports the document as it is on disk, so an unapplied plan would export
-                        // something other than what is on screen. Better impossible than explained.
-                        enabled = !changed && pickedAt.isNotEmpty() &&
-                            pickedAt.none { plan[it].isNew },
-                        onClick = { onExport(pickedAt.map { plan[it].source }.sorted()) }
-                    ) { Icon(Icons.Default.Share, "Export") }
-                    if (onCrop != null) {
-                        TextButton(
-                            enabled = !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew },
-                            onClick = { cropPages = pickedAt.map { plan[it].source }.sorted() }
-                        ) { Text("Crop pages") }
-                    }
-
-                    if (extraActions != null && !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew }) {
-                        extraActions(pickedAt.map { plan[it].source }.sorted(), onDismiss)
-                    }
-                    val everything = pickedAt.size == plan.size
-                    IconButton(
-                        onClick = {
-                            picked = if (everything) {
-                                setOfNotNull(plan.getOrNull(pickedAt.firstOrNull() ?: 0)?.uid)
-                            } else {
-                                plan.map { it.uid }.toSet()
-                            }
-                        }
-                    ) {
-                        Icon(
-                            Icons.Default.SelectAll,
-                            if (everything) "Pick one page" else "Pick every page",
-                            tint = if (everything && plan.size > 1) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Box(Modifier.weight(1f))
-                    val canRemove = pickedAt.isNotEmpty() && pickedAt.size < plan.size
-                    IconButton(
-                        onClick = {
-                            val at = pickedAt.first()
-                            plan = PagePlan.removedAll(plan, picked)
-                            picked = setOf(plan[at.coerceAtMost(plan.lastIndex)].uid)
-                        },
-                        enabled = canRemove
-                    ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            if (picking) "Remove ${pickedAt.size} pages" else "Remove",
-                            tint = if (canRemove) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                        )
-                    }
-                }
-            } else {
-                Text(
-                    "This document is a single picture, so it has no pages to rearrange.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
             }
-
-            HorizontalDivider()
-
-            // ---- the pages ----
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = 118.dp),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .then(
-                        if (!canEditPages) Modifier
-                        else Modifier.pointerInput(plan.size) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { at ->
-                                    pointer = at
-                                    dragIndex = indexAt(gridState, at)
-                                    dragIndex?.let { i -> plan.getOrNull(i)?.let { picked = setOf(it.uid) } }
-                                },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    pointer += amount
-                                    val from = dragIndex ?: return@detectDragGesturesAfterLongPress
-                                    val to = indexAt(gridState, pointer)
-                                    if (to != null && to != from && to in plan.indices) {
-                                        plan = PagePlan.moved(plan, from, to)
-                                        dragIndex = to
-                                    }
-                                    // Creep the grid when the finger reaches an edge, so a page
-                                    // can be dragged further than one screenful.
-                                    val h = size.height
-                                    if (pointer.y < h * 0.12f) {
-                                        scope.launch { gridState.creepBy(-24f) }
-                                    } else if (pointer.y > h * 0.88f) {
-                                        scope.launch { gridState.creepBy(24f) }
-                                    }
-                                },
-                                onDragEnd = { dragIndex = null },
-                                onDragCancel = { dragIndex = null }
-                            )
-                        }
-                    )
-            ) {
-                itemsIndexed(plan, key = { _, p -> p.uid }) { index, p ->
-                    val key = thumbKey(p)
-                    LaunchedEffect(key) {
-                        if (key == null || thumbs.containsKey(key)) return@LaunchedEffect
-                        val imported = p.import
-                        val raw = when {
-                            imported != null -> importThumbnailFor(imported.path, imported.pageIndex)
-                            else -> thumbnailFor(p.source)
-                        }
-                        thumbs[key] = turned(raw, p.quarterTurns)
-                    }
-                    PageTile(
-                        planned = p,
-                        position = index,
-                        bitmap = key?.let { thumbs[it] },
-                        selected = canEditPages && p.uid in picked,
-                        tick = if (canEditPages) {
-                            { toggle(p.uid) }
-                        } else {
-                            null
-                        },
-                        dragging = dragIndex == index,
-                        isCurrent = !p.isNew && p.source == currentPage && !changed,
-                        modifier = Modifier.animateItem(),
-                        onClick = {
-                            // Tapping the page already in hand opens it - the touch version of
-                            // the double-click on Windows. A planned page has nowhere to open to,
-                            // and neither does any page once the order has changed.
-                            // A blank page just added has nothing to open, so tapping it again
-                            // brings back its paper instead: what was picked is still changeable.
-                            val open = !canEditPages || (!picking && p.uid in picked)
-                            if (canEditPages && picking) {
-                                toggle(p.uid)
-                            } else if (open && canEditPages && p.isNew && !p.isImported) {
-                                restyling = p.uid
-                            } else if (open) {
-                                if (!changed && !p.isNew) { onGoToPage(p.source); onDismiss() }
-                            } else {
-                                picked = setOf(p.uid)
-                            }
-                        }
+            if (canvasPaper != null) {
+                Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp)) {
+                    BlankPaperOptions(
+                        style = canvasPaper,
+                        onChange = { onCanvasChange(it) },
+                        onPickColour = { target, _ -> canvasPicking = target }
                     )
                 }
+            }
+        }
+
+        // ---- arrangement ----
+        if (canvasPaper == null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PageLayout.entries.forEach { option ->
+                    FilterChip(
+                        selected = layout == option,
+                        onClick = { onLayoutChange(option) },
+                        label = { Text(option.label) }
+                    )
+                }
+            }
+        }
+
+        // ---- what can be done to the page in hand ----
+        if (canEditPages) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val earlier = PagePlan.movedAll(plan, picked, -1)
+                val later = PagePlan.movedAll(plan, picked, 1)
+                IconButton(onClick = { plan = earlier }, enabled = earlier != plan) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Move earlier")
+                }
+                IconButton(onClick = { plan = later }, enabled = later != plan) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "Move later")
+                }
+                IconButton(
+                    onClick = { plan = PagePlan.turnedAll(plan, picked, -1) },
+                    enabled = pickedAt.isNotEmpty()
+                ) { Icon(Icons.Default.RotateLeft, "Turn left") }
+                IconButton(
+                    onClick = { plan = PagePlan.turnedAll(plan, picked, 1) },
+                    enabled = pickedAt.isNotEmpty()
+                ) { Icon(Icons.Default.RotateRight, "Turn right") }
+                IconButton(
+                    onClick = {
+                        val (copied, copies) = PagePlan.duplicatedAll(plan, picked) { nextUid++ }
+                        plan = copied
+                        // Onto the copies, so a second tap copies the copies rather than
+                        // stacking another set of the originals in between.
+                        picked = copies
+                    },
+                    enabled = pickedAt.isNotEmpty()
+                ) { Icon(Icons.Default.Layers, "Copy") }
+                // Not a plain white page on one tap, as on Windows: the paper is half of what a
+                // blank page is, so this asks - pattern, both colours, spacing, size, how many.
+                TextButton(onClick = { insertOpen = true }) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                    Text("New page", Modifier.padding(start = 4.dp))
+                }
+                TextButton(
+                    enabled = !staging,
+                    // PDFs and pictures in one picker: from here they are the same thing,
+                    // which is a page this document is about to gain.
+                    onClick = { picker.launch(arrayOf("application/pdf", "image/*")) }
+                ) {
+                    if (staging) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.LibraryAdd, null, Modifier.size(18.dp))
+                    Text("From file", Modifier.padding(start = 4.dp))
+                }
+                IconButton(
+                    // Exports the document as it is on disk, so an unapplied plan would export
+                    // something other than what is on screen. Better impossible than explained.
+                    enabled = !changed && pickedAt.isNotEmpty() &&
+                        pickedAt.none { plan[it].isNew },
+                    onClick = { onExport(pickedAt.map { plan[it].source }.sorted()) }
+                ) { Icon(Icons.Default.Share, "Export") }
+                if (onCrop != null) {
+                    TextButton(
+                        enabled = !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew },
+                        onClick = { cropPages = pickedAt.map { plan[it].source }.sorted() }
+                    ) { Text("Crop pages") }
+                }
+
+                if (extraActions != null && !changed && pickedAt.isNotEmpty() && pickedAt.none { plan[it].isNew }) {
+                    extraActions(pickedAt.map { plan[it].source }.sorted(), onDismiss)
+                }
+                val everything = pickedAt.size == plan.size
+                IconButton(
+                    onClick = {
+                        picked = if (everything) {
+                            setOfNotNull(plan.getOrNull(pickedAt.firstOrNull() ?: 0)?.uid)
+                        } else {
+                            plan.map { it.uid }.toSet()
+                        }
+                    }
+                ) {
+                    Icon(
+                        Icons.Default.SelectAll,
+                        if (everything) "Pick one page" else "Pick every page",
+                        tint = if (everything && plan.size > 1) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box(Modifier.weight(1f))
+                val canRemove = pickedAt.isNotEmpty() && pickedAt.size < plan.size
+                IconButton(
+                    onClick = {
+                        val at = pickedAt.first()
+                        plan = PagePlan.removedAll(plan, picked)
+                        picked = setOf(plan[at.coerceAtMost(plan.lastIndex)].uid)
+                    },
+                    enabled = canRemove
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        if (picking) "Remove ${pickedAt.size} pages" else "Remove",
+                        tint = if (canRemove) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    )
+                }
+            }
+        } else {
+            Text(
+                "This document is a single picture, so it has no pages to rearrange.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+        }
+
+        HorizontalDivider()
+
+        // ---- the pages ----
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = 118.dp),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .then(
+                    if (!canEditPages) Modifier
+                    else Modifier.pointerInput(plan.size) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { at ->
+                                pointer = at
+                                dragIndex = indexAt(gridState, at)
+                                dragIndex?.let { i -> plan.getOrNull(i)?.let { picked = setOf(it.uid) } }
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                pointer += amount
+                                val from = dragIndex ?: return@detectDragGesturesAfterLongPress
+                                val to = indexAt(gridState, pointer)
+                                if (to != null && to != from && to in plan.indices) {
+                                    plan = PagePlan.moved(plan, from, to)
+                                    dragIndex = to
+                                }
+                                // Creep the grid when the finger reaches an edge, so a page
+                                // can be dragged further than one screenful.
+                                val h = size.height
+                                if (pointer.y < h * 0.12f) {
+                                    scope.launch { gridState.creepBy(-24f) }
+                                } else if (pointer.y > h * 0.88f) {
+                                    scope.launch { gridState.creepBy(24f) }
+                                }
+                            },
+                            onDragEnd = { dragIndex = null },
+                            onDragCancel = { dragIndex = null }
+                        )
+                    }
+                )
+        ) {
+            itemsIndexed(plan, key = { _, p -> p.uid }) { index, p ->
+                val key = thumbKey(p)
+                LaunchedEffect(key) {
+                    if (key == null || thumbs.containsKey(key)) return@LaunchedEffect
+                    val imported = p.import
+                    val raw = when {
+                        imported != null -> importThumbnailFor(imported.path, imported.pageIndex)
+                        else -> thumbnailFor(p.source)
+                    }
+                    thumbs[key] = turned(raw, p.quarterTurns)
+                }
+                PageTile(
+                    planned = p,
+                    position = index,
+                    bitmap = key?.let { thumbs[it] },
+                    selected = canEditPages && p.uid in picked,
+                    tick = if (canEditPages) {
+                        { toggle(p.uid) }
+                    } else {
+                        null
+                    },
+                    dragging = dragIndex == index,
+                    isCurrent = !p.isNew && p.source == currentPage && !changed,
+                    modifier = Modifier.animateItem(),
+                    onClick = {
+                        // Tapping the page already in hand opens it - the touch version of
+                        // the double-click on Windows. A planned page has nowhere to open to,
+                        // and neither does any page once the order has changed.
+                        // A blank page just added has nothing to open, so tapping it again
+                        // brings back its paper instead: what was picked is still changeable.
+                        val open = !canEditPages || (!picking && p.uid in picked)
+                        if (canEditPages && picking) {
+                            toggle(p.uid)
+                        } else if (open && canEditPages && p.isNew && !p.isImported) {
+                            restyling = p.uid
+                        } else if (open) {
+                            if (!changed && !p.isNew) { onGoToPage(p.source); onDismiss() }
+                        } else {
+                            picked = setOf(p.uid)
+                        }
+                    }
+                )
             }
         }
     }

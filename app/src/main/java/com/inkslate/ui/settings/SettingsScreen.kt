@@ -84,7 +84,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
     val musicSettings = com.inkslate.AppFlavor.musicView
-    val categories = listOf("Music & library", "Appearance", "Saving", "Reading & annotation", "Devices", "Storage & files", "Updates & diagnostics")
+    val categories = com.inkslate.library.settingsCategories(musicSettings)
     var category by remember { mutableStateOf(categories.first()) }
     val context = LocalContext.current
     val prefs = remember { SavePrefs(context) }
@@ -135,10 +135,10 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     ) { pad ->
         val body: @Composable () -> Unit = {
-            if (!musicSettings || category == "Music & library") {
+            if (category == "Music & library") {
             com.inkslate.AppFlavor.settingsSection?.let { it(); HorizontalDivider(Modifier.padding(top = 14.dp)) }
             }
-            if (!musicSettings || category == "Appearance") {
+            if (category == "Appearance") {
                 SectionHeader("Appearance")
                 ChoiceRow(
                     title = "Theme",
@@ -148,7 +148,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 ) { com.inkslate.ui.theme.Appearance.choose(context, it) }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
             }
-            if (!musicSettings || category == "Saving") {
+            if (category == "Saving") {
             SectionHeader("Saving")
 
             ChoiceRow(
@@ -210,12 +210,6 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            // Anything deleted from Home, to put back - kept 30 days.
-            com.inkslate.library.RecentlyDeletedSection(
-                remember { com.inkslate.ui.home.AndroidLibrary(FileRepo(context), prefs) }
-            )
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionHeader("Autosave")
 
             SwitchRow(
@@ -241,12 +235,12 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             }
-            if (!musicSettings || category == "Devices") {
+            if (category == "Devices") {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 YourDevicesSection()
             }
 
-            if (!musicSettings || category == "Reading & annotation") {
+            if (category == "Reading & annotation") {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionHeader("While a document is open")
 
@@ -314,6 +308,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionHeader("Advanced")
+            SwitchRow(
+                title = "Show Layers tab",
+                subtitle = "Adjust layer visibility, opacity and where you write. Hiding the tab keeps your current settings.",
+                checked = tools.showLayerMixer
+            ) { tools.showMixerTab(it) }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionHeader("Stylus")
@@ -430,7 +432,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
 
             }
-            if (!musicSettings || category == "Devices") {
+            if (category == "Devices") {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionHeader("This device")
 
@@ -454,7 +456,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
 
             }
-            if ((!musicSettings || category == "Saving") && overrides.isNotEmpty()) {
+            if (category == "Saving" && overrides.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 SectionHeader("Files with their own rules")
                 Text(
@@ -504,7 +506,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 ) { Text("Reset all to defaults") }
             }
 
-            if (!musicSettings || category == "Updates & diagnostics") {
+            if (category == "Updates & diagnostics") {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionHeader("Diagnostics")
 
@@ -550,20 +552,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                     )
                     TextButton(onClick = { RenderStats.reset(); statsTick++ }) {
                         Text("Reset counters")
-                    }
-                }
-            }
-
-            // ---- storage ----
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("Storage", style = MaterialTheme.typography.labelLarge)
-                    storageLines.forEach { line ->
-                        Text(
-                            line,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -660,7 +648,29 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             }
-            if (!musicSettings) {
+            if (category == "Storage & files") {
+            // ---- storage ----
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Storage", style = MaterialTheme.typography.labelLarge)
+                    storageLines.forEach { line ->
+                        Text(
+                            line,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            // Anything deleted from Home, to put back - kept 30 days.
+            com.inkslate.library.RecentlyDeletedSection(
+                remember { com.inkslate.ui.home.AndroidLibrary(FileRepo(context), prefs) }
+            )
+
+            }
+            if (!musicSettings && category == "Storage & files") {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionHeader("Companion files")
 
@@ -714,23 +724,19 @@ fun SettingsScreen(onBack: () -> Unit) {
 
 
             }
-            if (!musicSettings || category == "Devices") {
+            if (category == "Devices") {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 PedalSection()
             }
 
-            if (!musicSettings || category == "Updates & diagnostics") {
+            if (category == "Updates & diagnostics") {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             UpdateSection()
             }
 
             Box(Modifier.padding(24.dp))
         }
-        if (musicSettings) {
-            com.inkslate.library.SettingsWorkspace(categories, category, { category = it }, Modifier.padding(pad), content = body)
-        } else {
-            Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState())) { body() }
-        }
+        com.inkslate.library.SettingsWorkspace(categories, category, { category = it }, Modifier.padding(pad), content = body)
     }
 
     if (confirmAbsorb) {

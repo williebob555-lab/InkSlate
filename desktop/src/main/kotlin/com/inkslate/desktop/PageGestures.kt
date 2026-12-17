@@ -13,6 +13,8 @@ import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.PointerType
 import com.inkslate.core.Box as InkBox
+import com.inkslate.core.Stamps
+import com.inkslate.core.ShapeDraft
 import com.inkslate.core.DynamicWidth
 import com.inkslate.core.EraserMode
 import com.inkslate.core.InkPoint
@@ -24,7 +26,6 @@ import kotlin.math.abs
 
 /** How close a click has to be to the ruler's ends and to its bar, in screen pixels. */
 private const val RULER_END_TOUCH = 16f
-private const val RULER_BAR_TOUCH = 12f
 
 /** How far inside the page area something being dragged stays, in screen pixels. */
 private const val HELD_INSIDE = 28f
@@ -151,6 +152,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
     /** The stamp being dragged out, drawn where it will land. */
     onPendingStamp: (List<Stroke>) -> Unit = {},
     onStampPlaced: () -> Unit,
+    onBeginHandleEdit: () -> Unit = {},
     /** Told the bounds of whatever was just drawn, so a canvas can grow to fit it. */
     onDrew: (InkBox) -> Unit = {},
     /** A region of the page has been boxed, to be captured as a movable picture. */
@@ -227,20 +229,14 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
     // resting on the page, and reaching for it should not depend on which pen is in hand.
     val ruler = tools.ruler?.takeIf { tools.rulerOwner === rulerOwner }
     if (tools.rulerVisible && ruler != null && ruler.page == index) {
-        val grab = ruler.grabAt(
-            px, py,
-            endRadius = RULER_END_TOUCH / scale,
-            barTolerance = RULER_BAR_TOUCH / scale
-        )
+        val grab = ruler.edgeGrab(px, py, RULER_END_TOUCH / scale, 3f / scale, 2f * RULER_BAND / scale,
+            down.type == PointerType.Stylus || PenInput.active && PenInput.device == PenInput.Device.PEN)
         if (grab != com.inkslate.core.Ruler.Grab.NONE) {
             var last = start
             dragUntilRelease(down.position) { change, _ ->
                 val n = toPage(change.position)
                 val current = tools.ruler ?: return@dragUntilRelease
-                tools.ruler = when (grab) {
-                    com.inkslate.core.Ruler.Grab.BAR -> current.movedBy(n.x - last.x, n.y - last.y)
-                    else -> current.withEnd(grab, n.x, n.y)
-                }
+                tools.ruler = current.dragged(grab, n.x - last.x, n.y - last.y)
                 last = n
             }
             return
@@ -255,10 +251,19 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
      * that stamp is placed at.
      */
     suspend fun AwaitPointerEventScope.dragHandle(frame: InkBox, handle: Handle, chosen: List<Stroke>) {
+        onBeginHandleEdit()
         var current = chosen
         val text = chosen.singleOrNull()?.takeIf { it.kind == Stroke.Kind.TEXT && it.rotation == 0f }
-        dragUntilRelease(down.position) { change, _ ->
+        val shape = chosen.singleOrNull()?.takeIf { (it.isClosedShape || it.kind == Stroke.Kind.TABLE) && it.rotation == 0f }
+        dragUntilRelease(down.position) { change, modifiers ->
             val n = toPage(change.position)
+            if (shape != null) {
+                current = listOf(ShapeDraft.resize(shape, handle.fx == 0f, handle.fy == 0f,
+                    n.x.takeIf { handle.scalesX }, n.y.takeIf { handle.scalesY },
+                    shape.isClosedShape && (tools.snapShapes || modifiers.isShiftPressed)))
+                strokes.applyEdit(chosen, current)
+                return@dragUntilRelease
+            }
             if (text != null) {
                 // A text box is made wider or taller; its words are set again, not stretched.
                 val next = text.withTextFrame(
@@ -284,12 +289,19 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             } else 1f
             if (abs(sx) < 0.02f || abs(sy) < 0.02f) return@dragUntilRelease
             val now = System.currentTimeMillis()
-            current = chosen.map { it.scaledAbout(ax, ay, sx, sy, now) }
+            val kind = Stamps.stampOf(chosen)?.let(Stamps::kindOf)
+            val (horizontal, vertical) = Stamps.resizeFactors(kind, sx, sy)
+            current = chosen.map { it.scaledAbout(ax, ay, horizontal, vertical, now) }
             strokes.applyEdit(chosen, current)
         }
         if (current === chosen) return
         val tag = com.inkslate.core.Stamps.stampOf(current)
         val kind = tag?.let { com.inkslate.core.Stamps.kindOf(it) }
+        if (shape != null && kind != null && kind.isShape) {
+            val box = current.single().rectBox()
+            tools.editStampShelf { it.withOptions(kind, it.optionsFor(kind).copy(size = box.width, shapeHeight = box.height)) }
+            if (tools.armedStamp?.first == kind) tools.arm(kind, tools.stampShelf.optionsFor(kind))
+        }
         if (tag != null && kind != null && !kind.isShape && current.all { it.rotation == 0f }) {
             val rebuilt = com.inkslate.core.Stamps.rebuild(current, tag.options, newId)
             strokes.applyEdit(current, rebuilt)
@@ -298,7 +310,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             com.inkslate.core.Stamps.stampOf(rebuilt)
                 ?.let { com.inkslate.core.Stamps.currentBox(it, rebuilt) }
                 ?.let { box ->
-                    tools.editStampShelf { it.withOptions(kind, it.optionsFor(kind).copy(size = box.width)) }
+                    tools.editStampShelf { it.withOptions(kind, it.optionsFor(kind).copy(size = box.width, shapeHeight = box.height)) }
                     if (tools.armedStamp?.first == kind) tools.arm(kind, tools.stampShelf.optionsFor(kind))
                 }
         }
@@ -311,6 +323,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
      * A frame around a diagonal line is mostly empty space, and aiming a line is moving its ends.
      */
     suspend fun AwaitPointerEventScope.dragEnd(line: Stroke, index: Int) {
+        onBeginHandleEdit()
         var current = line
         val fixed = line.points[1 - index]
         dragUntilRelease(down.position) { change, modifiers ->
@@ -407,15 +420,51 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
     fun endUnderPress(chosen: List<Stroke>): Pair<Stroke, Int>? {
         val line = com.inkslate.core.Stamps.endsOf(chosen) ?: return null
         val reach = HANDLE_TOUCH * 1.4f / scale
-        return (0..1).firstOrNull { i ->
-            kotlin.math.hypot(line.points[i].x - px, line.points[i].y - py) <= reach
-        }?.let { line to it }
+        val a = line.points.first()
+        val b = line.points.last()
+        return com.inkslate.core.ResizeHandle.lineEnd(px, py, a.x, a.y, b.x, b.y, reach)?.let { line to it }
     }
 
-    // Something in hand gets first say over the press - but only first say. A press that lets go
-    // where it landed places one; a press that moves is whatever the pen does, and unless that is
-    // moving the page it puts the item away. So placing five is five clicks, and stopping is just
-    // starting to write. The handles of what was just placed still work in between.
+    // Parameter handles take priority over frame corners, including a first-quadrant origin.
+    if ((tools.hasArmed || inHand == Tool.SELECT) && inHand != Tool.PAN && inHand != Tool.ERASER) {
+        val original = strokes.filter { it.id in selection && it.pageIndex == index }
+        val handles = com.inkslate.core.StampHandles.of(original)
+        val control = handles?.hit(px, py, HANDLE_TOUCH / scale)
+        if (handles != null && control != null && original.size == selection.size) {
+            onBeginHandleEdit()
+            var current = original
+            var committed = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull() ?: return
+                    val held = change.pressed || event.buttons.isPrimaryPressed || event.buttons.isSecondaryPressed
+                    if (current !== original || (change.position - down.position).getDistance() > PLACE_SLOP) {
+                        val n = toPage(change.position)
+                        handles.drag(control, n.x, n.y, newId)?.let { next ->
+                            strokes.applyEdit(current, next)
+                            current = next
+                            onSelection(next.map { it.id }.toSet())
+                        }
+                    }
+                    if (!held) break
+                }
+                if (current !== original) {
+                    onCommitted(Op(original, current))
+                    committed = true
+                    current.unionBounds()?.let(onDrew)
+                }
+            } finally {
+                if (!committed && current !== original) {
+                    strokes.applyEdit(current, original)
+                    onSelection(selection)
+                }
+            }
+            return
+        }
+    }
+
+    // Keep the previous placement editable while the next one is armed.
     if (tools.hasArmed) {
         val chosen = strokes.filter { it.id in selection }
         endUnderPress(chosen)?.let { (line, i) ->
@@ -429,60 +478,43 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             return
         }
 
+        val shape = tools.armedStamp?.takeIf { it.first.isShape && inHand != Tool.PAN && inHand != Tool.ERASER }
         var moved = false
+        var tapSnap = tools.snapShapes
         while (true) {
             val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull() ?: break
-            if ((change.position - down.position).getDistance() > PLACE_SLOP) {
-                moved = true
-                break
-            }
-            val held = change.pressed ||
-                event.buttons.isPrimaryPressed ||
-                event.buttons.isSecondaryPressed
-            if (!held) break
-        }
-
-        // A line in hand is the one shape a drag draws: from where the press landed to where it
-        // lets go, and it stays in hand for the next. Moving the page and erasing still do that.
-        val lineKind = tools.armedStamp?.first?.takeIf { com.inkslate.core.Stamps.isDragged(it) }
-        if (moved && lineKind != null && inHand != Tool.PAN && inHand != Tool.ERASER) {
-            val o = tools.armedStamp!!.second
-            var endX = px
-            var endY = py
-            dragUntilRelease(down.position) { change, modifiers ->
+            val change = event.changes.firstOrNull() ?: return
+            val held = change.pressed || event.buttons.isPrimaryPressed || event.buttons.isSecondaryPressed
+            tapSnap = tools.snapShapes || event.keyboardModifiers.isShiftPressed
+            if ((change.position - down.position).getDistance() > PLACE_SLOP) moved = true
+            if (moved && shape != null) {
+                val (kind, options) = shape
                 val n = toPage(change.position)
-                val (x, y) = if (modifiers.isShiftPressed || tools.snapShapes) {
-                    Stroke.snapShape(Stroke.Kind.LINE, px, py, n.x, n.y)
-                } else {
-                    n.x to n.y
+                val draft = ShapeDraft(kind, px, py, n.x, n.y, tapSnap)
+                if (held) {
+                    onPending(draft.build(index, options) { "live" }.firstOrNull())
+                    continue
                 }
-                endX = x
-                endY = y
-                onPending(
-                    com.inkslate.core.Stamps.buildLine(lineKind, px, py, x, y, index, o) { "live" }.first()
-                )
-            }
-            onPending(null)
-            val length = kotlin.math.hypot(endX - px, endY - py)
-            if (length > 2f) {
-                val built = com.inkslate.core.Stamps.buildLine(
-                    lineKind, px, py, endX, endY, index, o, group = newId(), nextId = newId
-                )
+                onPending(null)
+                if (!draft.valid) return
+                val built = draft.build(index, options, newId(), newId)
                 strokes.addAll(built)
                 onCommitted(Op.added(built))
                 onSelection(built.map { it.id }.toSet())
-                built.first().boundsBox().let(onDrew)
-                tools.editStampShelf { it.withOptions(lineKind, it.optionsFor(lineKind).copy(size = length)) }
-                tools.arm(lineKind, tools.stampShelf.optionsFor(lineKind))
+                onDrew(built.single().boundsBox())
+                tools.editStampShelf {
+                    it.withOptions(kind, it.optionsFor(kind).copy(size = draft.size, shapeHeight = draft.height))
+                }
+                tools.arm(kind, tools.stampShelf.optionsFor(kind))
+                return
             }
-            return
+            if (moved || !held) break
         }
 
         // Anything else in hand is dragged out to the size it should be, which is the thing a
         // click cannot say. It stays in hand either way; writing means putting it down first.
         val draggedStamp = tools.armedStamp
-        if (moved && draggedStamp != null && lineKind == null &&
+        if (moved && draggedStamp != null &&
             inHand != Tool.PAN && inHand != Tool.ERASER
         ) {
             val (kind, o) = draggedStamp
@@ -513,7 +545,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                 onSelection(placed.map { it.id }.toSet())
                 box.let(onDrew)
                 // A size dragged out is the size that stamp is wanted at from now on.
-                tools.editStampShelf { it.withOptions(kind, it.optionsFor(kind).copy(size = box.width)) }
+                tools.editStampShelf { it.withOptions(kind, it.optionsFor(kind).copy(size = box.width, shapeHeight = box.height)) }
                 tools.arm(kind, tools.stampShelf.optionsFor(kind))
             }
             return
@@ -526,7 +558,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                 stamp != null -> {
                     val (kind, o) = stamp
                     com.inkslate.core.Stamps.build(
-                        kind, placementBox(kind, o, px, py, slot.width, slot.height),
+                        kind, placementBox(kind, o, px, py, slot.width, slot.height, tapSnap),
                         index, o, group = newId(), nextId = newId
                     )
                 }
@@ -553,7 +585,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             return
         }
 
-        if (inHand != Tool.PAN && !(lineKind != null && inHand == Tool.ERASER)) {
+        if (inHand != Tool.PAN && inHand != Tool.ERASER) {
             tools.disarm()
             tools.onPutAway?.invoke()
             onSelection(emptySet())
@@ -657,9 +689,9 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                     if (dragged && tools.lassoSelect) {
                         onSelection(
                             if (ring.size >= 6) {
-                                strokes.filter {
+                                Stamps.selectionIds(strokes, strokes.filter {
                                     it.pageIndex == index && com.inkslate.core.Lasso.catches(it, ring)
-                                }.map { it.id }.toSet()
+                                })
                             } else {
                                 emptySet()
                             }
@@ -668,14 +700,13 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                         val n = toPage(end)
                         val area = InkBox.of(px, py, n.x, n.y)
                         onSelection(
-                            strokes.filter { it.pageIndex == index && it.insideBox(area) }
-                                .map { it.id }.toSet()
+                            Stamps.selectionIds(strokes, strokes.filter { it.pageIndex == index && it.insideBox(area) })
                         )
                     } else {
                         val hit = strokes.lastOrNull {
                             it.pageIndex == index && it.hitTest(px, py, TAP_SLOP / scale)
                         }
-                        onSelection(hit?.let { setOf(it.id) } ?: emptySet())
+                        onSelection(Stamps.selectionIds(strokes, listOfNotNull(hit)))
                     }
                     onMarquee(null)
                     onLasso(null)
@@ -879,6 +910,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                     baseWidth = nominal,
                     points = collected,
                     brush = brush.stored,
+                    roundMarker = brush.isHighlighter,
                     dash = cfg.dash,
                     opacity = cfg.opacity,
                     pageIndex = index,
@@ -892,7 +924,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                 // crossed. Falls back to the freehand mark when there is no text layer, which is
                 // what a scanned page is - snapping to nothing would silently erase the mark.
                 val bars =
-                    if (tools.snapHighlighterToText && s.isHighlighter && s.points.size > 2) {
+                    if (tools.snapHighlighterToText && com.inkslate.core.TextSearch.isHighlightSwipe(s)) {
                         wordsUnder?.invoke(index, s.points.map { it.x to it.y }).orEmpty()
                     } else {
                         emptyList()
@@ -942,9 +974,9 @@ internal fun placementBox(
     x: Float,
     y: Float,
     pageWidth: Float,
-    pageHeight: Float
+    pageHeight: Float,
+    snap: Boolean = false
 ): InkBox {
-    val aspect = com.inkslate.core.Stamps.aspectFor(kind, o)
     var w = if (o.size > 0f) o.size else when (kind) {
         com.inkslate.core.Stamps.Kind.LINE -> pageWidth * 0.2f
         com.inkslate.core.Stamps.Kind.BOX, com.inkslate.core.Stamps.Kind.OVAL -> pageWidth * 0.16f
@@ -952,7 +984,7 @@ internal fun placementBox(
         com.inkslate.core.Stamps.Kind.STAR -> pageWidth * 0.05f
         else -> pageWidth * 0.42f
     }
-    var h = w / aspect
-    if (o.size <= 0f && h > pageHeight * 0.3f) { h = pageHeight * 0.3f; w = h * aspect }
+    var h = ShapeDraft.tapHeight(kind, o, w, snap)
+    if (o.size <= 0f && h > pageHeight * 0.3f) { w *= pageHeight * 0.3f / h; h = pageHeight * 0.3f }
     return InkBox(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f)
 }

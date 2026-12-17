@@ -71,7 +71,7 @@ import java.io.File
 @Composable
 fun SettingsScreen(onBack: () -> Unit, navigation: NavigationHooks) {
     navigation.back = onBack
-    val categories = listOf("Music & library", "Appearance", "Saving", "Reading & annotation", "Devices", "Storage & files", "Updates & diagnostics")
+    val categories = com.inkslate.library.settingsCategories(AppFlavor.musicView)
     var category by remember { mutableStateOf(categories.first()) }
 
     Scaffold(
@@ -86,48 +86,20 @@ fun SettingsScreen(onBack: () -> Unit, navigation: NavigationHooks) {
             )
         }
     ) { pad ->
-        if (AppFlavor.musicView) {
-            com.inkslate.library.SettingsWorkspace(categories, category, { category = it }, Modifier.padding(pad)) {
-                when (category) {
-                    "Music & library" -> AppFlavor.settingsSection?.invoke()
-                    "Appearance" -> { ThemeSection(); SizeSection() }
-                    "Saving" -> SavingSection()
-                    "Reading & annotation" -> { WhileOpenSection(); StylusSection() }
-                    "Devices" -> { YourDevicesSection(); DeviceSection() }
-                    "Storage & files" -> {
-                        StorageSection()
-                        com.inkslate.library.RecentlyDeletedSection(remember { DesktopLibrary(FileRepo()) })
-                    }
-                    "Updates & diagnostics" -> { UpdateSection(); DiagnosticsSection() }
+        com.inkslate.library.SettingsWorkspace(categories, category, { category = it }, Modifier.padding(pad)) {
+            when (category) {
+                "Music & library" -> AppFlavor.settingsSection?.invoke()
+                "Appearance" -> { ThemeSection(); SizeSection() }
+                "Saving" -> SavingSection()
+                "Reading & annotation" -> { WhileOpenSection(); StylusSection() }
+                "Devices" -> { YourDevicesSection(); DeviceSection() }
+                "Storage & files" -> {
+                    StorageSection()
+                    if (!AppFlavor.musicView) CompanionFilesSection()
+                    com.inkslate.library.RecentlyDeletedSection(remember { DesktopLibrary(FileRepo()) })
                 }
+                "Updates & diagnostics" -> { UpdateSection(); DiagnosticsSection() }
             }
-        } else {
-        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState())) {
-            ThemeSection()
-            SizeSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            AppFlavor.settingsSection?.let { it(); HorizontalDivider(Modifier.padding(top = 14.dp)) }
-            SavingSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            // Anything deleted from Home, to put back - kept 30 days.
-            com.inkslate.library.RecentlyDeletedSection(remember { DesktopLibrary(FileRepo()) })
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            YourDevicesSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            WhileOpenSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            StylusSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            DeviceSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            StorageSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            DiagnosticsSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            CompanionFilesSection()
-            HorizontalDivider(Modifier.padding(top = 14.dp))
-            UpdateSection()
-        }
         }
     }
 }

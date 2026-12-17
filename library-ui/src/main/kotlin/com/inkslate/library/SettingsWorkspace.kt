@@ -34,7 +34,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/** One category selection, one scrollable body. Shared by desktop and Android InkSheets. */
+fun settingsCategories(music: Boolean) = buildList {
+    if (music) add("Music & library")
+    addAll(listOf("Appearance", "Saving", "Reading & annotation", "Devices", "Storage & files", "Updates & diagnostics"))
+}
+
+/** One category selection, one scrollable body on desktop and Android. */
 @Composable
 fun SettingsWorkspace(
     categories: List<String>, selected: String, onSelected: (String) -> Unit,

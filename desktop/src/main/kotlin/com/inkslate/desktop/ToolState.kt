@@ -254,7 +254,6 @@ class ToolState {
 
     var trayOpen by mutableStateOf(false)
     var traySymbols by mutableStateOf(false)
-    var libraryOpen by mutableStateOf(false)
 
     /** The kind whose settings are open for the next one placed, or null. */
     var armedSettings by mutableStateOf<com.inkslate.core.Stamps.Kind?>(null)

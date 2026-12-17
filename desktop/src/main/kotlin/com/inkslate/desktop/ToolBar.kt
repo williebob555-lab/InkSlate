@@ -110,6 +110,7 @@ class ToolBarActions(
     /** Opens or folds the shapes tray, where the symbols also live. */
     val onToggleShapes: () -> Unit = {},
     /** Present only while the selection is one stamp, which can then be changed in place. */
+    val onEditTable: (() -> Unit)? = null,
     val onEditStamp: (() -> Unit)? = null,
     /** Set when the selection is one text box: opens it in the text editor. */
     val onEditText: (() -> Unit)? = null,
@@ -277,7 +278,10 @@ fun ToolBar(
         })
         // toggles, so leaving the highlighter is one tap and restores your pen
         add(ToolItem(Icons.Default.BorderColor, "Marker", cfg.brush.isHighlighter && cfg.tool == Tool.DRAW) {
-            change { state.edit { it.toggleHighlighter() } }
+            change { state.edit {
+                if (it.tool == Tool.DRAW && it.brush.isHighlighter) it.toggleHighlighter()
+                else it.selectBrush(BrushType.HIGHLIGHTER)
+            } }
         })
         add(ToolItem(Icons.Default.Remove, "Erase", cfg.tool == Tool.ERASER) { change { state.edit { it.tool = Tool.ERASER } } })
         add(ToolItem(Icons.Default.SelectAll, "Select", cfg.tool == Tool.SELECT) { change { state.edit { it.tool = Tool.SELECT } } })
@@ -326,8 +330,12 @@ fun ToolBar(
                         done = actions.onClearSelection,
                         copy = actions.onCopySelection,
                         cut = actions.onCutSelection,
-                        edit = actions.onEditStamp ?: actions.onEditText,
-                        editLabel = if (actions.onEditText != null) "Edit text" else "Edit settings",
+                        edit = actions.onEditTable ?: actions.onEditStamp ?: actions.onEditText,
+                        editLabel = when {
+                            actions.onEditTable != null -> "Edit table"
+                            actions.onEditText != null -> "Edit text"
+                            else -> "Edit settings"
+                        },
                         crop = if (actions.canCrop) actions.onBeginCrop else null,
                         savePicture = if (actions.canCrop) actions.onSavePicture else null,
                         transferLayer = actions.onTransferSelectionLayer

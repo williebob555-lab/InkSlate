@@ -5,6 +5,7 @@ import com.inkslate.core.AnnotationLayers
 import com.inkslate.core.BrushType
 import com.inkslate.core.DesignConfig
 import com.inkslate.core.Tool
+import com.inkslate.editor.ToolPanel
 import com.inkslate.ui.editor.QuickWheelAction
 import com.inkslate.ui.editor.ToolState
 import org.junit.After
@@ -34,6 +35,32 @@ class LayerDrawStateTest {
     @After fun restore() {
         preferences.edit().clear().commit()
         DesignConfig.install(originalDesign)
+    }
+
+    @Test fun hidingMixerPreservesPreferencesAndReturnsToBrush() {
+        preferences.edit().putString("tool_panel", "LAYERS").commit()
+        val state = ToolState(context)
+        assertFalse(state.showLayerMixer)
+        assertEquals(ToolPanel.BRUSH, state.toolPanel)
+        state.showMixerTab(true)
+        state.toolPanel = ToolPanel.LAYERS
+        state.selectDrawLayer(AnnotationLayers.TWO)
+        state.setLayerOpacity(AnnotationLayers.TWO, .45f)
+        val opened = ToolState(context)
+        assertTrue(opened.showLayerMixer)
+        assertEquals(ToolPanel.LAYERS, opened.toolPanel)
+        opened.showMixerTab(false)
+        assertEquals(ToolPanel.BRUSH, opened.toolPanel)
+        val restored = ToolState(context)
+        assertFalse(restored.showLayerMixer)
+        assertEquals(ToolPanel.BRUSH, restored.toolPanel)
+        assertEquals(state.visibleLayerMask, restored.visibleLayerMask)
+        assertEquals(state.recordLayerMask, restored.recordLayerMask)
+        assertEquals(state.layerOpacities, restored.layerOpacities)
+        restored.toolPanel = ToolPanel.CLIPBOARD
+        restored.showMixerTab(true)
+        restored.showMixerTab(false)
+        assertEquals(ToolPanel.CLIPBOARD, restored.toolPanel)
     }
 
     @Test fun `selecting a recording layer disarms the previous layer without changing visibility`() {

@@ -1,5 +1,7 @@
 package com.inkslate.data
 
+import com.inkslate.core.InkRecovery
+
 import android.content.Context
 import com.inkslate.ink.*
 import com.inkslate.ink.Stroke
@@ -349,11 +351,8 @@ class DocumentRepo(private val context: Context) {
         }
         sourceAt = System.currentTimeMillis()
 
-        val sidecar = File(InkDocument.sidecarPathFor(file.absolutePath))
-        val conflictsBefore = findConflictFiles(sidecar)
-        val conflictDevices = conflictsBefore.mapNotNull { describeConflict(it) }
-
-        val ink = loadInk(file, source, inspected.ink, inspected.inkStamp, ourOwnOutput)
+        val (ink, mergedSidecars) = loadInk(file, source, inspected.ink, inspected.inkStamp, ourOwnOutput)
+        val conflictDevices = mergedSidecars.mapNotNull { describeConflict(it) }
 
         // Has the page layout underneath the annotations actually changed?
         //
@@ -393,7 +392,7 @@ class DocumentRepo(private val context: Context) {
         )
         val opened = OpenDocument(
             file, source, stamped, deviceTag,
-            mergedConflicts = conflictsBefore.size + copies.folded.size,
+            mergedConflicts = mergedSidecars.size + copies.folded.size,
             mergedFrom = conflictDevices + copies.folded.mapNotNull { describeConflict(it) },
             sourceChanged = changed
         )
@@ -484,8 +483,8 @@ class DocumentRepo(private val context: Context) {
         embeddedRaw: InkDocument?,
         embeddedStamp: String?,
         ourOwnOutput: Boolean
-    ): InkDocument {
-        val embedded = embeddedRaw?.withoutSelfContradiction()
+    ): Pair<InkDocument, List<File>> {
+        val embedded = embeddedRaw
         val sidecar = File(InkDocument.sidecarPathFor(file.absolutePath))
 
         // Everything we can find, merged. Merging is commutative and drops nothing, so when the
@@ -511,17 +510,16 @@ class DocumentRepo(private val context: Context) {
         // what proves it belongs here when the document itself was never asked.
         val working = if (inSync) null else journal.load(file)
             ?.takeIf { journal.belongsTo(file, embedded?.docId, it, ourOwnOutput) }
-            ?.withoutSelfContradiction()
-        val legacy = readSidecar(sidecar)?.withoutSelfContradiction()
-
-        var doc = embedded ?: working ?: legacy ?: InkDocument.create(
+        val legacy = readSidecar(sidecar)
+        val base = InkRecovery.merge(embedded, working, legacy)
+        val (recovered, conflicts) = InkRecovery.fold(base, InkRecovery.conflicts(sidecar), ::readSidecar)
+        var doc = recovered ?: InkDocument.create(
             sourceName = file.name,
             kind = source.kind,
             pageCount = source.pageCount,
             sizeBytes = file.length(),
             fingerprint = PageSources.fingerprint(file)
         )
-        listOfNotNull(embedded, working, legacy).forEach { if (it !== doc) doc = doc.mergeWith(it) }
 
         if (legacy != null) {
             EventLog.info(
@@ -531,17 +529,17 @@ class DocumentRepo(private val context: Context) {
             )
         }
 
-        val conflicts = findConflictFiles(sidecar)
         if (conflicts.isNotEmpty()) {
-            for (c in conflicts) {
-                readSidecar(c)?.let { doc = doc.mergeWith(it.withoutSelfContradiction()) }
+            EventLog.warn("sync", "Merged ${conflicts.size} sync-conflict file(s) into ${file.name}")
+            // Never replace an unreadable companion or discard a changed conflict.
+            if ((!sidecar.exists() || legacy != null) && writeSidecar(sidecar, doc)) {
+                val written = readSidecar(sidecar)
+                if (written != null) for (fileCopy in conflicts) {
+                    val copy = readSidecar(fileCopy) ?: continue
+                    if (copy.docId == written.docId && com.inkslate.core.peer.PeerSync.holdsEverythingIn(written, copy))
+                        fileCopy.delete()
+                }
             }
-            // only remove a conflict file once its content is safely folded in and written back
-            EventLog.warn(
-                "sync",
-                "Merged ${conflicts.size} sync-conflict file(s) into ${file.name}"
-            )
-            if (writeSidecar(sidecar, doc)) conflicts.forEach { it.delete() }
         }
 
         // record page geometry so a device that cannot open the source still lays ink out right
@@ -553,17 +551,7 @@ class DocumentRepo(private val context: Context) {
                 }
             )
         }
-        return doc
-    }
-
-    fun findConflictFiles(sidecar: File): List<File> {
-        val dir = sidecar.parentFile ?: return emptyList()
-        val stem = sidecar.name.removeSuffix(".${InkDocument.EXTENSION}")
-        return dir.listFiles { f ->
-            f.isFile && f.name.startsWith(stem) &&
-                f.name.contains(".sync-conflict-") &&
-                f.name.endsWith(".${InkDocument.EXTENSION}")
-        }?.toList().orEmpty()
+        return doc to conflicts
     }
 
     private class FoldedCopies(
@@ -873,7 +861,10 @@ class DocumentRepo(private val context: Context) {
             // A legacy companion is only removed once its contents are provably inside the
             // document. Until then it stays exactly where it is.
             val legacy = File(InkDocument.sidecarPathFor(doc.file.absolutePath))
-            if (legacy.isFile && legacy.delete()) {
+            val previous = readSidecar(legacy)
+            if (previous != null && previous.docId == ink.docId &&
+                com.inkslate.core.peer.PeerSync.holdsEverythingIn(ink, previous) && legacy.delete()
+            ) {
                 EventLog.info("embed", "Removed the old ${legacy.name} companion file")
             }
         }
@@ -1009,13 +1000,13 @@ class DocumentRepo(private val context: Context) {
 
         val legacy = readSidecar(sidecar) ?: error("Could not read ${sidecar.name}")
         val embedded = InkEmbedder.read(file)
-        val merged = if (embedded == null) legacy else embedded.mergeWith(legacy)
+        val merged = requireNotNull(InkRecovery.merge(embedded, legacy))
 
         journal.record(file, merged)
         InkEmbedder.write(file, merged).getOrThrow()
 
-        if (!sidecar.delete()) {
-            EventLog.warn("migrate", "${file.name}: absorbed, but ${sidecar.name} would not delete")
+        if (readSidecar(sidecar) != legacy || !sidecar.delete()) {
+            EventLog.warn("migrate", "${file.name}: retained ${sidecar.name} after migration")
         }
         EventLog.info("migrate", "${file.name}: took in ${merged.totalStrokes} stroke(s)")
         merged.totalStrokes
@@ -1150,17 +1141,8 @@ class DocumentRepo(private val context: Context) {
     }.onFailure { EventLog.error("journal", "Recovery failed: ${it.message}") }
 
     private fun writeSidecar(target: File, doc: InkDocument): Boolean = runCatching {
-        // Serialise once and reuse it. This used to build the whole JSON up to three times for a
-        // single write: once to measure it for the log, once for the file, once for the fallback.
-        val text = doc.compacted().serialize()
-        val tmp = File(target.parentFile, ".${target.name}.tmp")
-        tmp.writeText(text)
-        if (target.exists()) target.delete()
-        if (!tmp.renameTo(target)) {
-            target.writeText(text)
-            tmp.delete()
-        }
-        EventLog.info("sidecar", "Wrote ${target.name} (${text.length / 1024}KB)")
+        val bytes = InkRecovery.write(target, doc)
+        EventLog.info("sidecar", "Wrote ${target.name} (${bytes / 1024}KB)")
         true
     }.onFailure { EventLog.error("sidecar", "Failed writing ${target.name}: ${it.message}") }
         .getOrDefault(false)

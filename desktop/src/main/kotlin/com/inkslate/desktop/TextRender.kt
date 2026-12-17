@@ -96,3 +96,12 @@ fun DrawScope.drawTextStroke(s: Stroke, measurer: TextMeasurer) {
         y += set.size * s.lineSpacing
     }
 }
+
+fun DrawScope.drawTableStroke(s: Stroke, measurer: TextMeasurer) {
+    drawStroke(s)
+    com.inkslate.core.TableCells.labels(s) { text, cell, size ->
+        val style = s.textStyle().copy(fontSize = TextUnit(size, TextUnitType.Sp))
+        val layout = measurer.measure(text, style, softWrap = false)
+        drawText(layout, topLeft = Offset(cell.left + 3f, cell.centerY + size * .34f - layout.firstBaseline))
+    }
+}
