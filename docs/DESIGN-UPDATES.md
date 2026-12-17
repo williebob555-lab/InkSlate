@@ -113,6 +113,11 @@ by builds after 1.2.2-test.366. Older builds refuse a design with a setting they
 neither is in the published file: the app uses its own defaults. Add them, with a new revision, once
 no device is on 366 or earlier.
 
+`noteGrid.newTopicEdgeDp` (8-96, default 28) is understood by builds that can move Note Grid
+sections with the select tool: let go of dragged sections within this distance of a row's top
+or bottom edge and they become a topic row of their own. Publish it with a new revision once
+no device runs an older build.
+
 ## Revision 6 - notebook tabs
 
 Install the matching build for the new panel controls. Earlier versions reject the

@@ -234,6 +234,109 @@ data class NoteGrid(
         return copy(rows = working, manualSections = true)
     }
 
+    /** Where a set of dragged sections is put down. Indices refer to the grid before the move. */
+    sealed interface Drop {
+        /** Into [row], before its column [before]; the row's column count means its end. */
+        data class InRow(val row: Int, val before: Int) : Drop
+        /** As a new topic row of their own, before row [before]; the row count means the end. */
+        data class NewRow(val before: Int) : Drop
+    }
+
+    /**
+     * Sections carried to new places: the new layout, and where each section of the old one went.
+     * Every section moves whole - its ink travels by `origin(new) - origin(old)` - so handwriting
+     * is only ever translated, never re-laid out.
+     */
+    data class Moved(val grid: NoteGrid, private val before: NoteGrid, val cells: Map<Cell, Cell>) {
+        fun shiftFor(cell: Cell): Pair<Float, Float> {
+            val resolved = before.clampCell(cell)
+            val to = cells[resolved] ?: return 0f to 0f
+            val a = before.originOf(resolved)
+            val b = grid.originOf(to)
+            return b.first - a.first to b.second - a.second
+        }
+    }
+
+    /**
+     * The place a drag let go at ([x], [y]) is asking for.
+     *
+     * Near a row's top or bottom edge - within [rowEdge], at most a quarter of the row - the
+     * sections become a row of their own there; anywhere else in a row they join it, before
+     * whichever section's middle they are left of. Above or below the grid is a new first or last
+     * row.
+     */
+    fun dropAt(x: Float, y: Float, rowEdge: Float): Drop {
+        requireValidDimensions()
+        val working = explicitRows()
+        if (y < 0f) return Drop.NewRow(0)
+        var top = 0f
+        for ((index, row) in working.withIndex()) {
+            val bottom = top + row.height
+            if (y < bottom) {
+                val band = minOf(rowEdge, row.height / 4f)
+                if (y < top + band) return Drop.NewRow(index)
+                if (y > bottom - band) return Drop.NewRow(index + 1)
+                var left = 0f
+                for ((column, w) in row.columns.withIndex()) {
+                    if (x < left + w / 2f) return Drop.InRow(index, column)
+                    left += w
+                }
+                return Drop.InRow(index, row.columns.size)
+            }
+            top = bottom
+        }
+        return Drop.NewRow(working.size)
+    }
+
+    /**
+     * Carry [moving] sections to [drop], keeping their widths and order (top to bottom, left to
+     * right). A row left with no sections closes up. Rows are made at least as tall as anything
+     * now in them, so no ink can land outside its section; fitting to content afterwards tidies
+     * the sizes. Null when the drop would change nothing.
+     */
+    fun moveCells(moving: Collection<Cell>, drop: Drop): Moved? {
+        requireValidDimensions()
+        val working = explicitRows()
+        val chosen = moving.filter { it.row in working.indices && it.column in working[it.row].columns.indices }
+            .toSortedSet(compareBy<Cell>({ it.row }, { it.column }))
+        if (chosen.isEmpty()) return null
+        class Entry(val cell: Cell, val width: Float, val height: Float)
+        val rowsOfEntries = working.mapIndexed { r, row ->
+            row.columns.mapIndexed { c, w -> Entry(Cell(r, c), w, row.height) }.toMutableList()
+        }
+        val carried = chosen.map { cell -> rowsOfEntries[cell.row][cell.column] }
+        val left = rowsOfEntries.map { entries -> entries.filter { it.cell !in chosen }.toMutableList() }
+        val result = ArrayList<MutableList<Entry>>()
+        when (drop) {
+            is Drop.InRow -> {
+                require(drop.row in working.indices)
+                for ((r, entries) in left.withIndex()) {
+                    if (r == drop.row) {
+                        val at = entries.count { it.cell.column < drop.before }
+                        entries.addAll(at, carried)
+                    }
+                    if (entries.isNotEmpty()) result += entries
+                }
+            }
+            is Drop.NewRow -> {
+                val before = drop.before.coerceIn(0, working.size)
+                for ((r, entries) in left.withIndex()) {
+                    if (r == before) result += carried.toMutableList()
+                    if (entries.isNotEmpty()) result += entries
+                }
+                if (before == working.size) result += carried.toMutableList()
+            }
+        }
+        val rowsAfter = result.map { entries ->
+            NoteGridRow(entries.maxOf { it.height }, entries.map { it.width })
+        }
+        val cells = HashMap<Cell, Cell>()
+        result.forEachIndexed { r, entries -> entries.forEachIndexed { c, e -> cells[e.cell] = Cell(r, c) } }
+        if (cells.all { (from, to) -> from == to } && rowsAfter == working) return null
+        val before = copy(rows = working)
+        return Moved(copy(rows = rowsAfter, manualSections = true), before, cells)
+    }
+
     fun originOf(cell: Cell): Pair<Float, Float> {
         var top = 0f
         for (row in 0 until cell.row) top += rows.getOrNull(row)?.height ?: newRowHeight

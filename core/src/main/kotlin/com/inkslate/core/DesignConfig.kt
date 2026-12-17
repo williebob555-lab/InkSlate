@@ -90,7 +90,9 @@ data class DesignConfig(
     @Serializable data class NoteGridControls(
         val controlSizeDp: Float = 28f,
         val touchTargetSizeDp: Float = 40f,
-        val edgeOffsetDp: Float = 20f
+        val edgeOffsetDp: Float = 20f,
+        /** How close to a row's edge a dragged section must be let go to become a topic of its own. */
+        val newTopicEdgeDp: Float = 28f
     )
 
     /** Reject a whole candidate instead of silently installing a partly broken design. */
@@ -145,6 +147,7 @@ data class DesignConfig(
             range(controlSizeDp, 20f, 48f)
             range(touchTargetSizeDp, controlSizeDp, 64f)
             range(edgeOffsetDp, controlSizeDp / 2f, 48f)
+            range(newTopicEdgeDp, 8f, 96f)
         }
     }
 

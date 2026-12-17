@@ -2098,7 +2098,7 @@ class DrawingView @JvmOverloads constructor(
         }
         return s.sections()
     }
-    private enum class GridControlKind { ADD_COLUMN, ADD_ROW, REMOVE }
+    private enum class GridControlKind { ADD_COLUMN, ADD_ROW, REMOVE, BOX, ROW }
     private data class GridControl(val kind: GridControlKind, val cell: NoteGrid.Cell, val x: Float, val y: Float)
     private var pressedGridControl: GridControl? = null
     private val gridControlPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -2123,8 +2123,23 @@ class DrawingView @JvmOverloads constructor(
             }
         }
         val removable = grid.rows.size > 1 || grid.rows.any { it.columns.size > 1 }
+        // With the select tool every section has a grip at its top-left, and every topic row one
+        // at its left edge: tap to choose the section or the whole topic, drag to move it.
+        val grips = tool == Tool.SELECT
         var top = 0f
         grid.rows.forEachIndexed { rowIndex, row ->
+            if (grips) {
+                control(GridControlKind.ROW, NoteGrid.Cell(rowIndex, 0), 0f, top + row.height / 2f, -offset, 0f)
+                if (row.height * currentScale() >= radius * 3f) {
+                    var left = 0f
+                    row.columns.forEachIndexed { column, w ->
+                        if (w * currentScale() >= radius * 3f) {
+                            control(GridControlKind.BOX, NoteGrid.Cell(rowIndex, column), left, top, offset, offset)
+                        }
+                        left += w
+                    }
+                }
+            }
             val rowWidth = row.columns.sum()
             control(GridControlKind.ADD_COLUMN, NoteGrid.Cell(rowIndex, row.columns.lastIndex),
                 rowWidth, top + row.height / 2f, offset, 0f)
@@ -2156,7 +2171,15 @@ class DrawingView @JvmOverloads constructor(
         if (controls.isEmpty()) return
         val radius = com.inkslate.core.DesignConfig.current.noteGrid.controlSizeDp * resources.displayMetrics.density / 2f
         val accent = com.inkslate.core.DesignConfig.argb(com.inkslate.core.DesignConfig.current.theme.lightAccent)
+        val chosen = liveBoxSelection()
         controls.forEach { control ->
+            if (control.kind == GridControlKind.BOX || control.kind == GridControlKind.ROW) {
+                val on = if (control.kind == GridControlKind.BOX) control.cell in chosen
+                    else displayedNoteGrid()?.rows?.getOrNull(control.cell.row)?.columns?.indices
+                        ?.all { NoteGrid.Cell(control.cell.row, it) in chosen } == true
+                drawGrip(target, control.x, control.y, radius, accent, on)
+                return@forEach
+            }
             gridControlPaint.style = Paint.Style.FILL
             gridControlPaint.color = Color.WHITE
             target.drawCircle(control.x, control.y, radius, gridControlPaint)
@@ -2186,6 +2209,253 @@ class DrawingView @JvmOverloads constructor(
     internal fun removeNoteGridSection(cell: NoteGrid.Cell) {
         val grid = displayedNoteGrid() ?: return
         editNoteGrid(grid.removeCell(cell))
+    }
+
+    // ---- moving whole sections -----------------------------------------------
+
+    /**
+     * Sections of the Note Grid chosen with the select tool, as cells of the layout they were
+     * chosen in. Any change to that layout - an edit, an undo, another device - lets them go, so
+     * a cell can never come to mean a different section than the one that was picked.
+     */
+    private val selectedBoxes = LinkedHashSet<NoteGrid.Cell>()
+    private var selectedBoxesLayout: NoteGrid? = null
+
+    private class BoxPress(val startX: Float, val startY: Float, val grip: GridControl?) {
+        var x = startX; var y = startY
+        var dragging = false
+        /** The ink inside the carried sections, page-local, drawn under the hand while dragging. */
+        var carried: List<Stroke> = emptyList()
+    }
+    private var boxPress: BoxPress? = null
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun liveBoxSelection(): Set<NoteGrid.Cell> {
+        if (selectedBoxes.isEmpty()) return selectedBoxes
+        val grid = displayedNoteGrid()
+        if (grid == null || tool != Tool.SELECT || grid.copy(modifiedAt = 0L) != selectedBoxesLayout) {
+            selectedBoxes.clear(); selectedBoxesLayout = null
+        }
+        return selectedBoxes
+    }
+
+    private fun clearBoxSelection() {
+        if (selectedBoxes.isEmpty()) return
+        selectedBoxes.clear(); selectedBoxesLayout = null
+        invalidate()
+    }
+
+    private fun gripCells(grip: GridControl): List<NoteGrid.Cell> {
+        if (grip.kind == GridControlKind.BOX) return listOf(grip.cell)
+        val row = displayedNoteGrid()?.rows?.getOrNull(grip.cell.row) ?: return emptyList()
+        return row.columns.indices.map { NoteGrid.Cell(grip.cell.row, it) }
+    }
+
+    /** View point to the grid's page coordinates. */
+    private fun gridPoint(vx: Float, vy: Float): FloatArray {
+        toDoc(vx, vy)
+        val o = originOf(slots.firstOrNull()?.index ?: 0)
+        return floatArrayOf(tmpPts[0] - o[0], tmpPts[1] - o[1])
+    }
+
+    /** The section under a view point, only when the point is really inside the grid. */
+    private fun boxAt(vx: Float, vy: Float): NoteGrid.Cell? {
+        val grid = displayedNoteGrid() ?: return null
+        val p = gridPoint(vx, vy)
+        val cell = grid.cellAt(p[0], p[1])
+        return cell.takeIf { cellRect(grid, it).contains(p[0], p[1]) }
+    }
+
+    private fun cellRect(grid: NoteGrid, cell: NoteGrid.Cell): RectF {
+        val (x, y) = grid.originOf(cell)
+        val row = grid.rows[cell.row]
+        return RectF(x, y, x + row.columns[cell.column], y + row.height)
+    }
+
+    private fun handleBoxPress(event: MotionEvent, press: BoxPress) {
+        if (event.pointerCount >= 2 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            boxPress = null; invalidate(); return
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                press.x = event.x; press.y = event.y
+                if (!press.dragging && hypot(press.x - press.startX, press.y - press.startY) >
+                    android.view.ViewConfiguration.get(context).scaledTouchSlop
+                ) {
+                    press.grip?.let { grip ->
+                        val cells = gripCells(grip)
+                        if (!liveBoxSelection().containsAll(cells)) chooseBoxes(cells, add = false)
+                    }
+                    press.dragging = liveBoxSelection().isNotEmpty()
+                    if (press.dragging) {
+                        val grid = displayedNoteGrid()!!
+                        val page = slots.firstOrNull()?.index ?: 0
+                        val cellOf = cellsIn(grid)
+                        press.carried = strokes.filter {
+                            it.pageIndex == page && cellOf(it) in selectedBoxes &&
+                                (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0
+                        }
+                    }
+                }
+                if (press.dragging) invalidate()
+            }
+            MotionEvent.ACTION_UP -> {
+                boxPress = null
+                if (press.dragging) moveSelectedBoxes(press.x, press.y)
+                else press.grip?.let { grip ->
+                    val cells = gripCells(grip)
+                    val chosen = liveBoxSelection()
+                    if (chosen.containsAll(cells)) {
+                        selectedBoxes.removeAll(cells.toSet())
+                        if (selectedBoxes.isEmpty()) selectedBoxesLayout = null
+                    } else chooseBoxes(cells, add = true)
+                }
+                invalidate()
+            }
+        }
+    }
+
+    private fun chooseBoxes(cells: List<NoteGrid.Cell>, add: Boolean) {
+        val grid = displayedNoteGrid() ?: return
+        // Sections and ink are chosen one way or the other, never both at once.
+        clearSelection()
+        if (!add) selectedBoxes.clear()
+        selectedBoxes.addAll(cells)
+        selectedBoxesLayout = grid.copy(modifiedAt = 0L)
+        invalidate()
+    }
+
+    /** Where a drag let go at view ([vx], [vy]) would put the chosen sections. */
+    private fun boxDropAt(grid: NoteGrid, vx: Float, vy: Float): NoteGrid.Drop {
+        val p = gridPoint(vx, vy)
+        val edge = com.inkslate.core.DesignConfig.current.noteGrid.newTopicEdgeDp *
+            resources.displayMetrics.density / currentScale().coerceAtLeast(0.01f)
+        return grid.dropAt(p[0], p[1], edge)
+    }
+
+    /**
+     * Carry the chosen sections, ink and all, to where they were let go: one undo step that only
+     * translates marks, and the sections stay chosen in their new places.
+     */
+    private fun moveSelectedBoxes(vx: Float, vy: Float) {
+        val grid = displayedNoteGrid() ?: return
+        val chosen = liveBoxSelection().toList()
+        if (chosen.isEmpty()) return
+        moveNoteGridSections(chosen, boxDropAt(grid, vx, vy))
+    }
+
+    /** Move [chosen] sections to [drop]; false when that changes nothing. They end up chosen. */
+    internal fun moveNoteGridSections(chosen: Collection<NoteGrid.Cell>, drop: NoteGrid.Drop): Boolean {
+        val before = canvas ?: return false
+        val grid = displayedNoteGrid() ?: return false
+        val moved = grid.moveCells(chosen, drop) ?: return false
+        abandonGridPreview()
+        endSelectionSession()
+        val stamp = maxOf(now(), (before.noteGrid?.modifiedAt ?: 0L) + 1L)
+        val page = slots.firstOrNull()?.index ?: 0
+        val cellOf = cellsIn(grid)
+        val removed = ArrayList<Stroke>(); val added = ArrayList<Stroke>()
+        for (index in strokes.indices) {
+            val stroke = strokes[index]
+            if (stroke.pageIndex != page) continue
+            val (dx, dy) = moved.shiftFor(cellOf(stroke))
+            if (dx == 0f && dy == 0f) continue
+            val shifted = stroke.transformed(Matrix().apply { setTranslate(dx, dy) }, stroke.id)
+                .copy(updatedUtc = stamp)
+            removed += stroke; added += shifted; strokes[index] = shifted
+        }
+        val placed = before.copy(noteGrid = moved.grid.copy(modifiedAt = stamp))
+        canvas = placed
+        contentMoved()
+        // Rows were made tall enough for what came into them; fitting then tidies every size,
+        // in the same undo step.
+        val fitted = fitNoteGridOp(Op(added, removed), emptyMap())
+        val after = canvas ?: placed
+        recordOp(fitted.copy(canvasBefore = before, canvasAfter = after))
+        selectedBoxes.clear()
+        chosen.mapNotNullTo(selectedBoxes) { moved.cells[it] }
+        selectedBoxesLayout = displayedNoteGrid()?.copy(modifiedAt = 0L)
+        onCanvasGrew?.invoke(after)
+        changed()
+        return true
+    }
+
+    private fun drawGrip(target: Canvas, x: Float, y: Float, radius: Float, accent: Int, on: Boolean) {
+        boxPaint.style = Paint.Style.FILL
+        boxPaint.color = if (on) accent else Color.WHITE
+        target.drawCircle(x, y, radius, boxPaint)
+        boxPaint.style = Paint.Style.STROKE
+        boxPaint.strokeWidth = resources.displayMetrics.density
+        boxPaint.color = accent
+        target.drawCircle(x, y, radius, boxPaint)
+        // Six dots, the usual sign for "drag me".
+        boxPaint.style = Paint.Style.FILL
+        boxPaint.color = if (on) Color.WHITE else accent
+        val dot = radius * .13f
+        for (i in -1..1) for (j in 0..1) {
+            target.drawCircle(x + (j - .5f) * radius * .5f, y + i * radius * .42f, dot, boxPaint)
+        }
+    }
+
+    private fun drawBoxSelection(target: Canvas) {
+        val chosen = liveBoxSelection()
+        if (chosen.isEmpty()) return
+        val grid = displayedNoteGrid() ?: return
+        val density = resources.displayMetrics.density
+        val accent = com.inkslate.core.DesignConfig.argb(com.inkslate.core.DesignConfig.current.theme.lightAccent)
+        val page = slots.firstOrNull()?.index ?: 0
+        val o = originOf(page)
+        fun toView(r: RectF): RectF = RectF(r).also { it.offset(o[0], o[1]); pageToView.mapRect(it) }
+        boxPaint.strokeWidth = 2f * density
+        for (cell in chosen) {
+            val v = toView(cellRect(grid, cell))
+            boxPaint.style = Paint.Style.FILL
+            boxPaint.color = (accent and 0x00FFFFFF) or 0x22000000
+            target.drawRect(v, boxPaint)
+            boxPaint.style = Paint.Style.STROKE
+            boxPaint.color = accent
+            target.drawRect(v, boxPaint)
+        }
+        val press = boxPress?.takeIf { it.dragging } ?: return
+        // Where they will land: a line between sections, or across the page between topics.
+        val line = when (val drop = boxDropAt(grid, press.x, press.y)) {
+            is NoteGrid.Drop.InRow -> {
+                val row = grid.rows[drop.row]
+                val x = row.columns.take(drop.before).sum()
+                val y = grid.rows.take(drop.row).sumOf { it.height.toDouble() }.toFloat()
+                floatArrayOf(x, y, x, y + row.height)
+            }
+            is NoteGrid.Drop.NewRow -> {
+                val y = grid.rows.take(drop.before).sumOf { it.height.toDouble() }.toFloat()
+                val w = listOfNotNull(grid.rows.getOrNull(drop.before - 1), grid.rows.getOrNull(drop.before))
+                    .maxOfOrNull { it.columns.sum() } ?: grid.newColumnWidth
+                floatArrayOf(0f, y, w, y)
+            }
+        }
+        line[0] += o[0]; line[2] += o[0]; line[1] += o[1]; line[3] += o[1]
+        pageToView.mapPoints(line)
+        boxPaint.style = Paint.Style.STROKE
+        boxPaint.strokeWidth = 4f * density
+        boxPaint.color = accent
+        target.drawLine(line[0], line[1], line[2], line[3], boxPaint)
+        // The sections themselves, under the hand.
+        val dx = press.x - press.startX; val dy = press.y - press.startY
+        val save = target.saveLayerAlpha(null, 150)
+        target.translate(dx, dy)
+        boxPaint.strokeWidth = 2f * density
+        for (cell in chosen) {
+            val v = toView(cellRect(grid, cell))
+            boxPaint.style = Paint.Style.FILL
+            boxPaint.color = Color.WHITE
+            target.drawRect(v, boxPaint)
+            boxPaint.style = Paint.Style.STROKE
+            boxPaint.color = accent
+            target.drawRect(v, boxPaint)
+        }
+        target.concat(pageToView)
+        target.translate(o[0], o[1])
+        drawLayeredStrokes(target, press.carried, emptyList())
+        target.restoreToCount(save)
     }
 
     /** A structural edit never erases ink; insertion carries later rows down as one undo step. */
@@ -3993,6 +4263,8 @@ class DrawingView @JvmOverloads constructor(
 
         drawSelectionChrome(canvas)
 
+        drawBoxSelection(canvas)
+
         drawNoteGridControls(canvas)
 
         drawRuler(canvas)
@@ -4390,6 +4662,7 @@ class DrawingView @JvmOverloads constructor(
             return true
         }
 
+        boxPress?.let { press -> handleBoxPress(event, press); return true }
         pressedGridControl?.let { control ->
             if (event.pointerCount >= 2) {
                 pressedGridControl = null
@@ -4402,6 +4675,7 @@ class DrawingView @JvmOverloads constructor(
                             GridControlKind.ADD_COLUMN -> addNoteGridColumn(control.cell.row)
                             GridControlKind.ADD_ROW -> addNoteGridRow(control.cell.row)
                             GridControlKind.REMOVE -> removeNoteGridSection(control.cell)
+                            GridControlKind.BOX, GridControlKind.ROW -> Unit
                         }
                     }
                 }
@@ -4409,10 +4683,25 @@ class DrawingView @JvmOverloads constructor(
             }
         }
         if (action == MotionEvent.ACTION_DOWN && quickTool != MotionEvent.TOOL_TYPE_ERASER && quickButton == 0) {
-            gridControlAt(event.x, event.y)?.let {
+            val control = gridControlAt(event.x, event.y)
+            if (control != null && (control.kind == GridControlKind.BOX || control.kind == GridControlKind.ROW)) {
+                boxPress = BoxPress(event.x, event.y, control)
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            control?.let {
                 pressedGridControl = it
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
+            }
+            if (liveBoxSelection().isNotEmpty()) {
+                if (boxAt(event.x, event.y)?.let { it in selectedBoxes } == true) {
+                    boxPress = BoxPress(event.x, event.y, null)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                // Touching anywhere else lets the chosen sections go, as a selection of ink does.
+                clearBoxSelection()
             }
         }
 
