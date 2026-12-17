@@ -2187,13 +2187,35 @@ class DrawingView @JvmOverloads constructor(
 
     private fun gridCell(grid: NoteGrid, stroke: Stroke): NoteGrid.Cell {
         val anchor = stroke.points.firstOrNull()
-        val bounds = stroke.bounds()
-        return grid.cellAt(anchor?.x ?: bounds.centerX(), anchor?.y ?: bounds.centerY())
+        if (anchor != null) return grid.cellAt(anchor.x, anchor.y)
+        val bounds = noteBounds(stroke)
+        return grid.cellAt(bounds.centerX, bounds.centerY)
     }
 
-    private fun gridContent(stroke: Stroke, cell: NoteGrid.Cell): NoteGrid.Content {
-        val b = stroke.bounds()
-        return NoteGrid.Content(cell, Box(b.left, b.top, b.right, b.bottom))
+    private fun gridContent(stroke: Stroke, cell: NoteGrid.Cell): NoteGrid.Content =
+        NoteGrid.Content(cell, noteBounds(stroke))
+
+    /**
+     * Bounds of a finished mark, worked out once.
+     *
+     * The note grid is laid out from every mark on the page, after every pen-up and again for
+     * the preview as the next stroke starts. Measuring each mark meant walking all of its points
+     * each time: on an 8,000-mark notebook that held the pen for 150-180ms per stroke. Marks are
+     * immutable and an edit makes a new object, so one answer per object stays right; the object
+     * itself is checked, not only its id.
+     */
+    private val noteBoundsCache = HashMap<String, Pair<Stroke, Box>>()
+
+    private fun noteBounds(stroke: Stroke): Box {
+        if (stroke.id == LIVE_ID) return stroke.boundsBox()
+        noteBoundsCache[stroke.id]?.let { (held, box) -> if (held === stroke) return box }
+        val box = stroke.boundsBox()
+        if (noteBoundsCache.size > strokes.size * 2 + 256) {
+            val present = strokes.mapTo(HashSet(strokes.size * 2)) { it.id }
+            noteBoundsCache.keys.retainAll(present)
+        }
+        noteBoundsCache[stroke.id] = stroke to box
+        return box
     }
 
     private fun updateNoteGridPreview() {
@@ -6020,7 +6042,19 @@ class DrawingView @JvmOverloads constructor(
                 lasso?.let { ring ->
                     if (!cancelled && ring.size >= 6) {
                         selection.clear()
-                        selection.addAll(Stamps.selectionIds(strokes, strokes.filter {
+                        // Only marks that reach into the ring's box can be mostly inside it, and
+                        // the spatial index finds those without sampling every mark on the page:
+                        // testing all eight thousand of a notebook held the pen for a third of a
+                        // second.
+                        rebuildPageIndex()
+                        var rx0 = Float.MAX_VALUE; var ry0 = Float.MAX_VALUE
+                        var rx1 = -Float.MAX_VALUE; var ry1 = -Float.MAX_VALUE
+                        for (i in ring.indices step 2) {
+                            rx0 = minOf(rx0, ring[i]); rx1 = maxOf(rx1, ring[i])
+                            ry0 = minOf(ry0, ring[i + 1]); ry1 = maxOf(ry1, ring[i + 1])
+                        }
+                        val pool = strokeRegions[livePage]?.query(com.inkslate.core.Box(rx0, ry0, rx1, ry1)) ?: strokes
+                        selection.addAll(Stamps.selectionIds(strokes, pool.filter {
                             it.pageIndex == livePage &&
                                 (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0 &&
                                 Lasso.catches(it, ring)

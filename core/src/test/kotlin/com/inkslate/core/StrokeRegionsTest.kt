@@ -84,6 +84,52 @@ class StrokeRegionsTest {
             assertTrue(checks > 1)
         }
     }
+
+    @Test fun `editing in place answers exactly as a fresh index after every kind of edit`() {
+        val random = java.util.Random(7)
+        fun at(id: String) = mark(id, random.nextInt(3000).toFloat(), random.nextInt(3000) + 40f)
+        var current = (0 until 1500).map { at("base-$it") }
+        val index = StrokeRegions(current)
+        val removed = ArrayList<Stroke>()
+        var minted = 0
+        repeat(600) { step ->
+            val next = current.toMutableList()
+            when (random.nextInt(6)) {
+                0, 1 -> next += at("new-${minted++}")                        // writing
+                2 -> if (next.isNotEmpty()) removed += next.removeAt(random.nextInt(next.size)) // erasing
+                3 -> if (next.isNotEmpty()) {                                    // moving one
+                    val i = random.nextInt(next.size)
+                    next[i] = next[i].copy(points = next[i].points.map { it.copy(x = it.x + 400f) }, updatedUtc = step + 1L)
+                }
+                4 -> if (removed.isNotEmpty()) next.add(random.nextInt(next.size + 1), removed.removeAt(removed.size - 1)) // undo
+                5 -> if (next.size > 3) {                                        // splitting one into two
+                    val i = random.nextInt(next.size)
+                    val old = next.removeAt(i)
+                    next.add(i, old.copy(id = old.id + "-a")); next.add(i + 1, old.copy(id = old.id + "-b"))
+                }
+            }
+            index.refresh(next)
+            val fresh = StrokeRegions(next)
+            repeat(3) {
+                val x = random.nextInt(3200) - 100f; val y = random.nextInt(60).toFloat()
+                val window = Box(x, y - 50f, x + 400f, y + 50f)
+                assertEquals("step $step", fresh.query(window), index.query(window))
+            }
+            current = next
+        }
+    }
+
+    @Test fun `a pen-up on a dense page costs the stroke, not the page`() {
+        val marks = (0 until 8300).map { mark("$it", (it % 900) * 3f, (it % 900) * 3f + 12f) }
+        val index = StrokeRegions(marks)
+        var page = marks
+        repeat(50) { page = page + mark("warm-$it", 5f) ; index.refresh(page) }
+        val started = System.nanoTime()
+        repeat(400) { page = page + mark("w-$it", 5f); index.refresh(page) }
+        val perStrokeUs = (System.nanoTime() - started) / 1000 / 400
+        println("refresh after one stroke on 8,300 marks: ${perStrokeUs}us")
+        // The copy of the list is the only whole-page work left; a full rebuild of the maps was
+        // several times this on the laptop and 38ms on the tablet.
+        assertTrue("refresh took ${perStrokeUs}us per stroke", perStrokeUs < 2_000)
+    }
 }
-
-

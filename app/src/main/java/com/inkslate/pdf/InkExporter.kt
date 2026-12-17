@@ -170,18 +170,19 @@ object InkExporter {
                     // erasing something never removed the copy already written into the file.
                     // Flattening too: an export flattens onto the document as it is on disk,
                     // whose annotations may hold marks that have since been erased.
-                    (page.cosObject.getDictionaryObject(COSName.ANNOTS) as? COSArray)
-                        ?.let { removeOurAnnotations(it) }
-                    if (appendOnly) page.cosObject.setNeedToBeUpdated(true)
+                    //
+                    // Annotations do their own clearing: they keep the chunks of the page that
+                    // did not change, which is what makes a save of a dense page cheap.
+                    if (format != InkFormat.ANNOTATIONS) {
+                        (page.cosObject.getDictionaryObject(COSName.ANNOTS) as? COSArray)
+                            ?.let { removeOurAnnotations(it) }
+                    }
+                    if (appendOnly) markForUpdate(page)
 
-                    if (strokes.isEmpty()) continue
                     when (format) {
-                        InkFormat.FLATTENED -> flattenOntoPage(pdf, page, strokes)
-                        // One annotation per page rather than per stroke. Measured on the
-                        // device: writing 865 separate appearance streams took 2525ms and
-                        // produced a 3438KB file; writing three took 281ms and produced 2249KB.
-                        // The cost is per stream, not per byte, and it buys only the ability to
-                        // select one mark at a time in Acrobat.
+                        InkFormat.FLATTENED -> if (strokes.isNotEmpty()) flattenOntoPage(pdf, page, strokes)
+                        // A few annotations per page rather than one per stroke - the cost is
+                        // per stream - and not one per page either: see [annotatePageGrouped].
                         InkFormat.ANNOTATIONS -> annotatePageGrouped(pdf, page, strokes, signature)
                     }
                     if (appendOnly) {
@@ -414,12 +415,24 @@ object InkExporter {
     }
 
     /**
-     * Every stroke on a page as a single annotation, rather than one apiece.
+     * A page's ink as a handful of annotations, one per region of the page, rebuilding only the
+     * regions whose marks changed.
      *
-     * The per-object form is nicer in Acrobat - each mark can be selected and deleted on its own
-     * - and it costs a separate form XObject, resource dictionary and compressed content stream
-     * for every stroke on the page. Whether that price is worth paying is a question about how
-     * long a save takes on the actual device, which is what [SaveBenchmark] is for.
+     * One annotation per stroke costs a stream per stroke, which is what made saves slow first.
+     * One annotation per page fixed that, but made every save rebuild every mark on the page: on
+     * a single-page notebook of eight thousand marks that was ten seconds of work after each
+     * pause, most of the session spent saving, and the garbage it made stalled the pen. Regions
+     * are the middle: writing in one corner rebuilds that corner. Each region annotation carries
+     * a fingerprint of exactly what it drew ([CHUNK_SIG_KEY]); one that still matches is left as
+     * it is in the file - its picture is not even read.
+     *
+     * Highlighter regions come before ink regions, so ink stays on top of highlighting across
+     * region edges just as it does within one. Inside a region marks keep their document order,
+     * and a crowded region is split into runs of [CHUNK_MARKS] so that one dense paragraph does
+     * not become the new whole page.
+     *
+     * Every region is stamped with the page's [signature] as well, which is what
+     * [carriesCurrentInk] (and the laptop) look at to know the page is current.
      */
     internal fun annotatePageGrouped(
         pdf: PDDocument,
@@ -430,52 +443,126 @@ object InkExporter {
     ) {
         val annots = page.cosObject.getDictionaryObject(COSName.ANNOTS) as? COSArray
             ?: COSArray().also { page.cosObject.setItem(COSName.ANNOTS, it) }
-        removeOurAnnotations(annots)
         writeLinks(page, strokes, toUserFor(page))
-        if (strokes.isEmpty()) return
 
         val box = page.mediaBox
         val toUser = toUserFor(page)
+        // Anything that moves where a region's picture lands invalidates it, not only its marks.
+        val placement = placementHash(box, toUser)
+        val chunks = chunksOf(strokes)
+
+        // Ours as they stand, by region; everything else on the page is left exactly where it is.
+        val existing = HashMap<String, COSDictionary>()
+        for (i in annots.size() - 1 downTo 0) {
+            val dict = annots.getObject(i) as? COSDictionary ?: continue
+            if (!isOurs(dict)) continue
+            annots.remove(i)
+            val key = (dict.getDictionaryObject(COSName.getPDFName(CHUNK_KEY)) as? COSString)?.string
+            if (key != null && key !in existing) existing[key] = dict else releaseAppearance(dict)
+        }
+
+        for ((key, marks) in chunks) {
+            val sig = (chunkSignature(marks) * 31 + placement).toString()
+            val kept = existing.remove(key)?.takeIf {
+                (it.getDictionaryObject(COSName.getPDFName(CHUNK_SIG_KEY)) as? COSString)?.string == sig
+            }
+            val dict = kept ?: buildChunk(pdf, box, toUser, marks).apply {
+                setItem(COSName.getPDFName(CHUNK_KEY), COSString(key))
+                setItem(COSName.getPDFName(CHUNK_SIG_KEY), COSString(sig))
+            }
+            if (kept != null) {
+                // Only the small dictionary is touched; its picture stays as it was.
+                kept.setNeedToBeUpdated(true)
+            }
+            signature?.let { dict.setItem(COSName.getPDFName(SIG_KEY), COSString(it.toString())) }
+            annots.add(dict)
+        }
+        // Regions that are empty now, or whose picture was out of date and has been redrawn.
+        existing.values.forEach { releaseAppearance(it) }
+    }
+
+    /** Ordered regions of [strokes]: every highlighter region first, then the ink. */
+    internal fun chunksOf(strokes: List<Stroke>): List<Pair<String, List<Stroke>>> {
+        val byRegion = java.util.TreeMap<String, MutableList<Stroke>>()
+        for (s in strokes) {
+            val b = s.boundsBox()
+            val cx = (b.left + b.right) / 2f
+            val cy = (b.top + b.bottom) / 2f
+            val tx = if (cx.isFinite()) kotlin.math.floor(cx / CHUNK_SIZE).toInt() else 0
+            val ty = if (cy.isFinite()) kotlin.math.floor(cy / CHUNK_SIZE).toInt() else 0
+            val pass = if (s.isHighlighter) 0 else 1
+            // Zero-padded so the sorted order is highlighter-before-ink, then by region.
+            val region = "$pass:${tx + 100000}:${ty + 100000}"
+            byRegion.getOrPut(region) { ArrayList() }.add(s)
+        }
+        val out = ArrayList<Pair<String, List<Stroke>>>()
+        for ((region, marks) in byRegion) {
+            marks.chunked(CHUNK_MARKS).forEachIndexed { run, part -> out += "$region:$run" to part }
+        }
+        return out
+    }
+
+    /** What a region drew: which marks, in what order, each as it is now. */
+    internal fun chunkSignature(marks: List<Stroke>): Long {
+        var h = 1469598103934665603L
+        for (s in marks) {
+            h = h * 31 + s.id.hashCode()
+            h = h * 31 + s.updatedUtc
+            h = h * 31 + s.points.size
+            h = h * 31 + s.color
+            h = h * 31 + s.baseWidth.toRawBits()
+            s.points.firstOrNull()?.let { h = h * 31 + it.x.toRawBits(); h = h * 31 + it.y.toRawBits() }
+            s.points.lastOrNull()?.let { h = h * 31 + it.x.toRawBits(); h = h * 31 + it.y.toRawBits() }
+        }
+        return h * 31 + marks.size
+    }
+
+    private fun placementHash(box: PDRectangle, toUser: Matrix): Long {
+        var h = 17L
+        for (v in floatArrayOf(box.lowerLeftX, box.lowerLeftY, box.upperRightX, box.upperRightY,
+            toUser.scaleX, toUser.shearX, toUser.shearY, toUser.scaleY, toUser.translateX, toUser.translateY)
+        ) h = h * 31 + v.toRawBits()
+        return h
+    }
+
+    private fun buildChunk(pdf: PDDocument, box: PDRectangle, toUser: Matrix, marks: List<Stroke>): COSDictionary {
         val res = com.tom_roush.pdfbox.pdmodel.PDResources()
         val ap = PDAppearanceStream(pdf).apply {
             bBox = box
             resources = res
         }
-        // Written here when every mark on the page is one this app can emit itself, which on a
-        // page of handwriting is all of them. See [InkOps] for what that buys and why it is
-        // all-or-nothing per page.
-        if (InkOps.canEmitAll(strokes)) {
-            val content = InkOps.emitPage(strokes, toUser, res)
+        // Written here when every mark in the region is one this app can emit itself, which on
+        // handwriting is all of them. See [InkOps] for what that buys.
+        if (InkOps.canEmitAll(marks)) {
+            val content = InkOps.emitPage(marks, toUser, res)
             ap.cosObject.createOutputStream(COSName.FLATE_DECODE).use { it.write(content) }
         } else {
             PDPageContentStream(pdf, ap).use { cs ->
                 cs.saveGraphicsState()
                 cs.transform(toUser)
-                strokes.sortedBy { if (it.isHighlighter) 0 else 1 }
+                marks.sortedBy { if (it.isHighlighter) 0 else 1 }
                     .forEach { drawStroke(pdf, cs, it) }
                 cs.restoreGraphicsState()
             }
         }
-        annots.add(
-            COSDictionary().apply {
-                setItem(COSName.TYPE, COSName.getPDFName("Annot"))
-                setItem(COSName.SUBTYPE, COSName.getPDFName("Stamp"))
-                setItem(COSName.RECT, box.cosObject)
-                setInt(COSName.F, 4)
-                setItem(COSName.T, COSString(ANNOT_TAG))
-                setItem(COSName.getPDFName(ANNOT_KEY), COSString(ANNOT_TAG))
-                signature?.let { setItem(COSName.getPDFName(SIG_KEY), COSString(it.toString())) }
-                setItem(
-                    COSName.AP,
-                    PDAppearanceDictionary().apply { setNormalAppearance(ap) }.cosObject
-                )
-            }
-        )
+        return COSDictionary().apply {
+            setItem(COSName.TYPE, COSName.getPDFName("Annot"))
+            setItem(COSName.SUBTYPE, COSName.getPDFName("Stamp"))
+            setItem(COSName.RECT, box.cosObject)
+            setInt(COSName.F, 4)
+            setItem(COSName.T, COSString(ANNOT_TAG))
+            setItem(COSName.getPDFName(ANNOT_KEY), COSString(ANNOT_TAG))
+            setItem(COSName.AP, PDAppearanceDictionary().apply { setNormalAppearance(ap) }.cosObject)
+        }
     }
 
+    private fun isOurs(dict: COSDictionary): Boolean =
+        (dict.getDictionaryObject(COSName.getPDFName(ANNOT_KEY)) as? COSString)?.string == ANNOT_TAG ||
+            (dict.getDictionaryObject(COSName.T) as? COSString)?.string == ANNOT_TAG
+
     /**
-     * Whether [page] already shows exactly the ink whose signature is [signature]: one annotation
-     * of ours stamped with it, or none of ours at all when the page has no ink.
+     * Whether [page] already shows exactly the ink whose signature is [signature]: annotations of
+     * ours that are all stamped with it, or none of ours at all when the page has no ink.
      *
      * An annotation from before the stamp existed, or from the per-mark format, does not count as
      * current, so a document written by an older build is redrawn once and is right from then on.
@@ -483,18 +570,16 @@ object InkExporter {
     internal fun carriesCurrentInk(page: PDPage, hasInk: Boolean, signature: Long): Boolean {
         val annots = page.cosObject.getDictionaryObject(COSName.ANNOTS) as? COSArray
         var ours = 0
-        var stamped = false
+        var stamped = true
         for (i in 0 until (annots?.size() ?: 0)) {
             val dict = annots!!.getObject(i) as? COSDictionary ?: continue
-            val mine = (dict.getDictionaryObject(COSName.getPDFName(ANNOT_KEY)) as? COSString)
-                ?.string == ANNOT_TAG ||
-                (dict.getDictionaryObject(COSName.T) as? COSString)?.string == ANNOT_TAG
-            if (!mine) continue
+            if (!isOurs(dict)) continue
             ours++
-            stamped = (dict.getDictionaryObject(COSName.getPDFName(SIG_KEY)) as? COSString)
-                ?.string == signature.toString()
+            if ((dict.getDictionaryObject(COSName.getPDFName(SIG_KEY)) as? COSString)
+                    ?.string != signature.toString()
+            ) stamped = false
         }
-        return if (hasInk) ours == 1 && stamped else ours == 0
+        return if (hasInk) ours >= 1 && stamped else ours == 0
     }
 
     /**
@@ -546,6 +631,23 @@ object InkExporter {
                 }
                 else -> Unit
             }
+        }
+    }
+
+    /**
+     * Mark [page] and every page-tree node above it as changed, for an incremental write.
+     *
+     * PdfBox 2 finds what to write by walking down from the catalog, and only steps into a
+     * dictionary that is marked. Marking the page alone left it out of the update whenever it
+     * sat under a page-tree node: the file kept its old annotations while carrying the new
+     * handwriting, so the app looked right and every other reader showed the previous save.
+     */
+    internal fun markForUpdate(page: PDPage) {
+        var node: COSDictionary? = page.cosObject
+        var guard = 0
+        while (node != null && guard++ < 64) {
+            node.setNeedToBeUpdated(true)
+            node = node.getDictionaryObject(COSName.PARENT) as? COSDictionary
         }
     }
 
@@ -1088,4 +1190,10 @@ object InkExporter {
     private const val LINK_TAG = "InkSlateLink"
     /** The page signature the annotation was drawn from. The laptop writes the same key. */
     private const val SIG_KEY = "InkSlateSig"
+    /** Which region of the page an ink annotation draws, and a fingerprint of what it drew. */
+    private const val CHUNK_KEY = "InkSlateChunk"
+    private const val CHUNK_SIG_KEY = "InkSlateChunkSig"
+    /** Region edge in page points, and the most marks one region annotation holds. */
+    internal const val CHUNK_SIZE = 512f
+    internal const val CHUNK_MARKS = 160
 }

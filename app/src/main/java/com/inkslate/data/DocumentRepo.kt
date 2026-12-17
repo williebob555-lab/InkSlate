@@ -1275,7 +1275,11 @@ class DocumentRepo(private val context: Context) {
         // textbook an append rather than a rewrite of the whole book.
         val knowPages = (saved != null && saved.size == pageCount) ||
             doc.pagesHadNoInk || doc.pageStateKnown
-        val patch = knowPages && dirty.size < pageCount
+        // Every page changed is no longer a reason to start over when the ink is annotations: a
+        // page is rebuilt region by region, and the regions nobody touched are reused from the
+        // file. A one-page notebook has every page dirty after every stroke, and starting it
+        // from the pristine copy rebuilt all of its marks and rewrote the whole file each pause.
+        val patch = knowPages && (dirty.size < pageCount || annotated)
 
         // Appending leaves what it supersedes behind, so it is right only while it is writing
         // less than a rewrite would, and only until the dead weight has built up.

@@ -13,11 +13,13 @@ class StrokeRegions(
     private val bounds = ArrayList<Box>(marks.size)
     private val baseIndexById = marks.mapIndexed { index, stroke -> stroke.id to index }.toMap()
     private var currentMarks: List<Stroke> = marks
-    private var currentById: Map<String, Stroke>? = null
-    private var currentOrder: Map<String, Int> = baseIndexById
-    private var overriddenIds: Set<String> = emptySet()
-    private var overrides: List<Pair<Stroke, Box>> = emptyList()
-    private var overrideBoundsById: Map<String, Box> = emptyMap()
+    // Built on the first refresh and then kept up to date edit by edit, never rebuilt whole.
+    private var currentById: HashMap<String, Stroke>? = null
+    private var currentOrder: HashMap<String, Int> = HashMap()
+    /** Ids that differ from the base index: replaced, new, or gone. */
+    private val overriddenIds = HashSet<String>()
+    /** Bounds of the strokes now present that the base index does not hold as they are. */
+    private val overrideBoundsById = LinkedHashMap<String, Box>()
     private val cells = HashMap<Pair<Int, Int>, MutableList<Int>>()
     private val oversized = ArrayList<Int>()
     // The unedited index already stores cell entries in paint order. Deduplicate by
@@ -62,30 +64,61 @@ class StrokeRegions(
     @Synchronized
     fun refresh(strokes: List<Stroke>): Int {
         val next = strokes.toList()
-        val byId = HashMap<String, Stroke>(next.size * 4 / 3 + 1)
-        val order = HashMap<String, Int>(next.size * 4 / 3 + 1)
-        val replacements = ArrayList<Pair<Stroke, Box>>()
-        val changed = HashSet<String>()
+        val byId = currentById ?: HashMap<String, Stroke>(currentMarks.size * 4 / 3 + 1).also { map ->
+            currentMarks.forEachIndexed { index, stroke ->
+                map[stroke.id] = stroke
+                currentOrder[stroke.id] = index
+            }
+            currentById = map
+        }
+        val previous = currentMarks
+        // What changed is almost always a short stretch - a stroke written at the end, one erased
+        // near it. Everything before and after that stretch is the very same objects in the same
+        // places, so only the stretch is looked at. This was a full pass building two maps of the
+        // whole page after every pen-up: 38ms on the tablet for an 8,000-mark page.
+        var head = 0
+        val shortest = minOf(previous.size, next.size)
+        while (head < shortest && previous[head] === next[head]) head++
+        var tail = 0
+        while (tail < shortest - head &&
+            previous[previous.size - 1 - tail] === next[next.size - 1 - tail]
+        ) tail++
 
-        next.forEachIndexed { index, stroke ->
-            byId[stroke.id] = stroke
-            order[stroke.id] = index
-            if (baseIndexById[stroke.id]?.let { marks[it] } !== stroke) {
-                changed += stroke.id
-                replacements += stroke to stroke.boundsBox()
-                    .expanded(stroke.baseWidth + 2f + stroke.brush.edgeSoftness * 3f)
+        val touched = HashSet<String>()
+        for (i in head until previous.size - tail) {
+            val stroke = previous[i]
+            touched += stroke.id
+            if (byId[stroke.id] === stroke) {
+                byId.remove(stroke.id)
+                currentOrder.remove(stroke.id)
+                overrideBoundsById.remove(stroke.id)
             }
         }
-        for (stroke in marks) if (!byId.containsKey(stroke.id)) changed += stroke.id
+        for (i in head until next.size - tail) {
+            val stroke = next[i]
+            touched += stroke.id
+            byId[stroke.id] = stroke
+            currentOrder[stroke.id] = i
+            if (baseIndexById[stroke.id]?.let { marks[it] } !== stroke) {
+                overrideBoundsById[stroke.id] = stroke.boundsBox()
+                    .expanded(stroke.baseWidth + 2f + stroke.brush.edgeSoftness * 3f)
+            } else {
+                overrideBoundsById.remove(stroke.id)
+            }
+        }
+        // The stretch changed length, so everything after it moved along.
+        if (previous.size != next.size) {
+            for (i in next.size - tail until next.size) currentOrder[next[i].id] = i
+        }
+        for (id in touched) {
+            val differs = overrideBoundsById.containsKey(id) ||
+                (baseIndexById.containsKey(id) && !byId.containsKey(id))
+            if (differs) overriddenIds += id else overriddenIds -= id
+        }
 
         currentMarks = next
-        currentById = byId
-        currentOrder = order
-        overriddenIds = changed
-        overrides = replacements
-        overrideBoundsById = replacements.associate { it.first.id to it.second }
-        views.clear()
-        return changed.size
+        if (touched.isNotEmpty()) views.clear()
+        return overriddenIds.size
     }
 
     /** Original order is preserved for alpha blending, with cross-cell marks returned once. */
@@ -120,11 +153,12 @@ class StrokeRegions(
         }
         oversized.forEach(::addBase)
         for (x in x0..x1) for (y in y0..y1) cells[x to y]?.forEach(::addBase)
-        for ((stroke, b) in overrides) {
+        for ((id, b) in overrideBoundsById) {
+            val stroke = currentById?.get(id) ?: continue
             if (stroke.kind == Stroke.Kind.TEXT || !finite(b) ||
                 (b.right >= region.left && b.left <= region.right &&
                     b.bottom >= region.top && b.top <= region.bottom)
-            ) candidateIds += stroke.id
+            ) candidateIds += id
         }
         return candidateIds.mapNotNull { id ->
             currentById?.get(id) ?: baseIndexById[id]?.let { marks[it] }
