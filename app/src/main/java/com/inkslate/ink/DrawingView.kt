@@ -5870,7 +5870,9 @@ class DrawingView @JvmOverloads constructor(
             // match the drawn line, otherwise empty space beside ink can silently delete it.
             liveEraser = finished.baseWidth / 2f
             try {
-                eraseAlong(path)
+                // A table is never scratched out: writing in its cells crosses its lines all the
+                // time, and only the eraser itself takes one away.
+                eraseAlong(path) { it.kind == StrokeKind.TABLE }
             } finally {
                 liveEraser = previousReach
             }
@@ -5931,7 +5933,8 @@ class DrawingView @JvmOverloads constructor(
      *
      * [pagePoints] is a flat list of x, y pairs in page coordinates.
      */
-    private fun eraseAlong(pagePoints: List<Float>) {
+    /** [spare] marks what this pass leaves alone whatever it crosses. */
+    private fun eraseAlong(pagePoints: List<Float>, spare: (Stroke) -> Boolean = { false }) {
         if (pagePoints.size < 2) return
         rebuildPageIndex()
         val swath = swathBounds(pagePoints, liveEraser)
@@ -5950,7 +5953,7 @@ class DrawingView @JvmOverloads constructor(
         val swathPath = if (partial) compactPath(pagePoints) else null
 
         for (s in candidates) {
-            if (!RectF.intersects(StrokeRasteriser.boundsOf(s), swath)) continue
+            if (spare(s) || !RectF.intersects(StrokeRasteriser.boundsOf(s), swath)) continue
 
             var touchedLayers = 0
             var i = 0

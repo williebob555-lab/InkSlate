@@ -107,4 +107,19 @@ class ScribbleOverlapTest {
         view.undo()
         assertEquals(listOf(original), view.strokesSnapshot())
     }
+
+    // A 2x2 table whose middle line runs exactly where the scratch goes.
+    private val table = Stroke("table", Stroke.Kind.TABLE, -1, 2f,
+        listOf(InkPoint(0f, 0f, 2f), InkPoint(100f, 80f, 2f)), rows = 2, cols = 2, cells = listOf("", "", "", ""))
+
+    @Test fun `a table is never scratched out, so the scratch stays ink`() = assertKept(table)
+
+    @Test fun `scratching handwriting in a table erases the writing and keeps the table`() {
+        val writing = annotation(40f)
+        val view = view(table, writing)
+        scratch(view)
+        assertEquals(listOf(table), view.strokesSnapshot())
+        view.undo()
+        assertEquals(setOf(table, writing), view.strokesSnapshot().toSet())
+    }
 }
