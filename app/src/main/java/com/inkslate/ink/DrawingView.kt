@@ -5933,8 +5933,10 @@ class DrawingView @JvmOverloads constructor(
      *
      * [pagePoints] is a flat list of x, y pairs in page coordinates.
      */
+    private fun eraseAlong(pagePoints: List<Float>) = eraseAlong(pagePoints) { false }
+
     /** [spare] marks what this pass leaves alone whatever it crosses. */
-    private fun eraseAlong(pagePoints: List<Float>, spare: (Stroke) -> Boolean = { false }) {
+    private fun eraseAlong(pagePoints: List<Float>, spare: (Stroke) -> Boolean) {
         if (pagePoints.size < 2) return
         rebuildPageIndex()
         val swath = swathBounds(pagePoints, liveEraser)
