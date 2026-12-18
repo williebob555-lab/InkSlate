@@ -1301,7 +1301,8 @@ fun EditorScreen(
      * nothing beyond a warning.
      */
     fun bakeDocument(onDone: (Boolean) -> Unit = {}) {
-        val d = doc ?: return
+        // Whoever is waiting on this hears back even when there is nothing to bake.
+        val d = doc ?: run { onDone(true); return }
         if (!strokesLoaded) { onDone(true); return }
         syncPage()
         scope.launch {
@@ -1806,7 +1807,11 @@ fun EditorScreen(
             leaving = true
             doExport(SaveMode.OVERWRITE) { leaving = false; onClose() }
         } else {
-            bakeDocument { onClose() }
+            // Nothing loaded - it could not be opened, or has not finished opening - so there is
+            // nothing to write. This used to go through bakeDocument, which returns at once
+            // without a document, so the tab's X did nothing and that tab could never be closed.
+            EventLog.info("close", "Closed ${file.name} before it had loaded")
+            onClose()
         }
     }
 

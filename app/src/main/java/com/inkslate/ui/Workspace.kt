@@ -5,6 +5,7 @@ import com.inkslate.AppFlavor
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -89,6 +90,9 @@ internal fun tabIslandMaxWidthDp(
 /** Find moves into the document menu on narrow screens; automatic saving needs no reserved button. */
 internal fun compactActionIslandWidthDp(screenWidthDp: Float, connected: Boolean = false): Float =
     (if (screenWidthDp < 360f) 40f else 80f) + if (connected) 28f else 6f
+
+/** How wide the part of a tab that closes it is; it is always the tab's full height. */
+internal const val TAB_CLOSE_TARGET_DP = 36f
 
 /** The next gradient fills the space below the preceding tab's decorative right shoulder. */
 internal fun tabStripSpacingDp(connected: Boolean, heightDp: Float, shoulderFraction: Float): Float =
@@ -688,7 +692,13 @@ private fun DocumentTabChip(
                 }
                 // A setlist's songs close together, from Home; a song opened on its own has its X.
                 if (!com.inkslate.AppFlavor.musicView || tab.title == null) {
-                    IconButton(onClick = onClose, modifier = Modifier.size(20.dp)) {
+                    // The whole height of the tab and a fingertip wide: a 20 dp button inside a
+                    // 44 dp tab sent most taps near the X to the tab itself, which only selects it.
+                    Box(
+                        Modifier.fillMaxHeight().width(TAB_CLOSE_TARGET_DP.dp)
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(Icons.Default.Close, "Close ${tab.file.name}", modifier = Modifier.size(14.dp))
                     }
                 }
