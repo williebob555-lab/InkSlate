@@ -43,7 +43,7 @@ data class DesignConfig(
         val maximumWidthDp: Float = 560f,
         val tabWidthDp: Float = 24f,
         val contentHeightDp: Float = 98f,
-        val swatchSizeDp: Float = 26f,
+        val swatchSizeDp: Float = 40f,
         /** How far the tabs stand over the document. [tabWidthDp] is the least width of one. */
         val tabHeightDp: Float = 32f,
         /**

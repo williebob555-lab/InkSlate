@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "revision": 6,
-  "summary": "Notebook tabs for Brush, Colors, Layers and Input, ten curated palettes, and a toolbar that never scrolls.",
+  "revision": 7,
+  "summary": "Larger color swatches that fill the Colors page, on notebook tabs with ten curated palettes and a toolbar that never scrolls.",
   "noteGrid": {
     "controlSizeDp": 28,
     "touchTargetSizeDp": 40,
@@ -31,7 +31,7 @@
     "maximumWidthDp": 560,
     "tabWidthDp": 24,
     "contentHeightDp": 98,
-    "swatchSizeDp": 26,
+    "swatchSizeDp": 40,
     "tabColors": ["#F7C325", "#F4714A", "#B57BEA", "#5AA9F2", "#63C56B"]
   },
   "colors": {

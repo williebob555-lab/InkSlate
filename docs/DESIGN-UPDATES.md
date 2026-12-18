@@ -118,6 +118,12 @@ sections with the select tool: let go of dragged sections within this distance o
 or bottom edge and they become a topic row of their own. Publish it with a new revision once
 no device runs an older build.
 
+## Revision 7 - colors fill their page
+
+`carousel.swatchSizeDp` goes from 26 to 40 dp. It is the largest a swatch may be: builds that
+lay palettes out to fill the Colors page grow them up to it, choosing one to three lines and
+centering them. Earlier builds accept the value and simply draw larger swatches from the top-left.
+
 ## Revision 6 - notebook tabs
 
 Install the matching build for the new panel controls. Earlier versions reject the

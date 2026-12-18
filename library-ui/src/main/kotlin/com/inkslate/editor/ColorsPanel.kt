@@ -32,6 +32,8 @@ import com.inkslate.core.DesignConfig
 private const val SWATCH_GAP = 3f
 private const val SMALLEST_SWATCH = 22f
 private const val HEADER_DP = 22f
+/** Space between swatches, as a share of one, once they are large enough for it. */
+private const val SWATCH_SPACING = .2f
 
 /**
  * The palette to show beside the recent colors: the one [color] belongs to.
@@ -107,7 +109,6 @@ fun ColorsPanel(
                     Swatches(current.name, current.colors.map(DesignConfig::argb), selected, across, lines, swatch, Modifier.weight(1f)) {
                         onPick(it, current.name)
                     }
-                    repeat(columns - 2) { Spacer(Modifier.weight(1f)) }
                 }
                 1 -> CustomPage(
                     custom.drop((page - 1) * customPerPage).take(customPerPage), custom.isEmpty(), selected, perLine, swatch,
@@ -137,23 +138,53 @@ private fun Swatches(
     name: String, colors: List<Int>, selected: Int, across: Int, lines: Int, largest: Float,
     modifier: Modifier, onPick: (Int) -> Unit
 ) {
-    Column(modifier.testTag("palette-$name"), verticalArrangement = Arrangement.Center) {
-        PanelLabel(name)
-        if (colors.isEmpty()) PanelLabel("None yet", Modifier.padding(top = 6.dp))
-        else BoxWithConstraints {
-            val size = minOf(largest, (maxWidth.value + SWATCH_GAP) / across - SWATCH_GAP,
-                (maxHeight.value + SWATCH_GAP) / lines - SWATCH_GAP).coerceAtLeast(0f)
-            SwatchLines(colors, selected, across, size, { c -> "$name #%06X".format(c and 0xFFFFFF) }, onPick)
+    // The colors fill their room, as large as it allows up to [largest], and sit in the middle of
+    // it with their name just above them, rather than in its top corner.
+    val labelDp = 14f * LocalDensity.current.fontScale.coerceAtLeast(1f) + 3f
+    BoxWithConstraints(modifier.fillMaxHeight().testTag("palette-$name"), contentAlignment = Alignment.Center) {
+        if (colors.isEmpty()) Column(Modifier.fillMaxSize()) {
+            PanelLabel(name)
+            PanelLabel("None yet", Modifier.padding(top = 6.dp))
+        } else {
+            val grid = swatchGrid(colors.size, maxWidth.value, maxHeight.value - labelDp, largest)
+            val block = grid.across * grid.size + (grid.across - 1) * grid.gap
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                PanelLabel(name, Modifier.width(block.dp).height((labelDp - 3f).dp))
+                SwatchLines(colors, selected, grid.across, grid.size, { c -> "$name #%06X".format(c and 0xFFFFFF) }, onPick,
+                    gap = grid.gap)
+            }
         }
     }
 }
 
+/** How a palette's swatches are laid out in the room it has: [across] a line, each [size] apart by [gap]. */
+data class SwatchGrid(val across: Int, val lines: Int, val size: Float, val gap: Float)
+
+/**
+ * The arrangement of [count] swatches that makes them largest in [width] x [height], up to
+ * [largest]. Their spacing grows with them, a fifth of a swatch, never under the old gap. Fewer
+ * lines win a tie, so a short palette stays one row.
+ */
+fun swatchGrid(count: Int, width: Float, height: Float, largest: Float): SwatchGrid {
+    var best = SwatchGrid(count.coerceAtLeast(1), 1, 0f, SWATCH_GAP)
+    for (lines in 1..minOf(3, count.coerceAtLeast(1))) {
+        val across = (count + lines - 1) / lines
+        fun fit(room: Float, n: Int): Float {
+            val spaced = room / (n + SWATCH_SPACING * (n - 1))
+            return if (spaced * SWATCH_SPACING >= SWATCH_GAP) spaced else (room - SWATCH_GAP * (n - 1)) / n
+        }
+        val size = minOf(largest, fit(width, across), fit(height, lines)).coerceAtLeast(0f)
+        if (size > best.size + .5f) best = SwatchGrid(across, lines, size, maxOf(SWATCH_GAP, size * SWATCH_SPACING))
+    }
+    return best
+}
+
 @Composable
 private fun SwatchLines(colors: List<Int>, selected: Int, across: Int, size: Float, describe: (Int) -> String,
-                        onPick: (Int) -> Unit, mark: (@Composable BoxScope.() -> Unit)? = null) {
-    Column(verticalArrangement = Arrangement.spacedBy(SWATCH_GAP.dp)) {
+                        onPick: (Int) -> Unit, mark: (@Composable BoxScope.() -> Unit)? = null, gap: Float = SWATCH_GAP) {
+    Column(verticalArrangement = Arrangement.spacedBy(gap.dp)) {
         colors.chunked(across).forEach { line ->
-            Row(horizontalArrangement = Arrangement.spacedBy(SWATCH_GAP.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap.dp)) {
                 line.forEach { c ->
                     Box {
                         PanelSwatch(c, c == selected, size, describe(c)) { onPick(c) }

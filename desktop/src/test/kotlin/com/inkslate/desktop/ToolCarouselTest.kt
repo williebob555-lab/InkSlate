@@ -200,7 +200,8 @@ class ToolCarouselTest {
         onNodeWithContentDescription("Brush").performClick(); waitForIdle()
         onNodeWithContentDescription("Colors").performClick(); waitForIdle()
         val found = HashSet<String>()
-        repeat(12) {
+        // Larger swatches put fewer on a page: turn through every page there is.
+        repeat(40) {
             onAllNodes(hasContentDescription("Custom #", substring = true)).fetchSemanticsNodes()
                 .forEach { n -> found += n.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].first() }
             next()
