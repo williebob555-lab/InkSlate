@@ -75,7 +75,9 @@ data class InkDocument(
     @SerialName("createdUtc") val createdUtc: Long = 0,
     @SerialName("modifiedUtc") val modifiedUtc: Long = 0,
     @SerialName("modifiedBy") val modifiedBy: String = "",
-    @SerialName("app") val app: String = "InkSlate"
+    @SerialName("app") val app: String = "InkSlate",
+    /** Empty edited circuit pages are retained so an older copy cannot restore their contents. */
+    @SerialName("circuits") val circuits: Map<Int, CircuitPage> = emptyMap()
 ) {
 
     @Serializable
@@ -126,6 +128,17 @@ data class InkDocument(
 
     fun strokesOn(page: Int): List<Stroke> = pages[page.toString()].orEmpty()
 
+    fun visualStrokesOn(page: Int): List<Stroke> {
+        val strokes = strokesOn(page)
+        val circuit = circuits[page]?.takeUnless { it.diagram.isEmpty } ?: return strokes
+        // PDF chunks use the mark ID and edit time to decide if an existing appearance can be reused.
+        // The drawing style is part of the appearance, so a new design re-exports the page.
+        val style = DesignConfig.current.circuit
+        return strokes + circuit.diagram.asInk(page, style).map {
+            it.copy(id = "${it.id}:${circuit.contentSignature}:${style.hashCode()}", updatedUtc = circuit.updatedUtc)
+        }
+    }
+
     /**
      * A cheap fingerprint of one page's marks: which ones, how many, and the newest change.
      *
@@ -143,12 +156,16 @@ data class InkDocument(
             if (s.updatedUtc > newest) newest = s.updatedUtc
             count++
         }
-        return hash * 31 + count * 1000003L + newest
+        val ink = hash * 31 + count * 1000003L + newest
+        val circuit = circuits[page]?.takeUnless { it.diagram.isEmpty } ?: return ink
+        return ((ink * 31 + circuit.contentSignature) * 31 + DesignConfig.current.circuit.hashCode()) * 31 + circuit.updatedUtc
     }
 
     fun allStrokeIds(): List<String> = pages.values.flatten().map { it.id }
 
     val totalStrokes: Int get() = pages.values.sumOf { it.size }
+    val hasVisualInk: Boolean get() = pages.values.any { it.isNotEmpty() } ||
+        circuits.values.any { !it.diagram.isEmpty }
 
     fun withPage(page: Int, strokes: List<Stroke>, byDevice: String): InkDocument {
         val now = System.currentTimeMillis()
@@ -331,6 +348,11 @@ data class InkDocument(
 
         return copy(
             pages = mergedPages,
+            circuits = (circuits.keys + other.circuits.keys).associateWith { page ->
+                val mine = circuits[page]
+                val theirs = other.circuits[page]
+                if (mine != null && theirs != null) mine.newest(theirs) else checkNotNull(mine ?: theirs)
+            },
             pageCrops = (pageCrops.keys + other.pageCrops.keys).associateWith { key ->
                 PageCrop.newest(pageCrops[key], other.pageCrops[key])!!
             },

@@ -60,6 +60,39 @@ object Perform {
     @Volatile
     var document: ((PerformAction) -> Boolean)? = null
 
+    /** A reader may supply a non-linear route. Consult the editor's live page on every turn. */
+    var pageRoute: ((path:String, page:Int, count:Int, direction:Int) -> Int?)? = null
+    /** Two presses for an awkward break. Keep the original page authoritative until the second press. */
+    data class PagePreview(val path:String,val page:Int,val fraction:Float)
+    var preview:PagePreview?=null
+        private set
+    var previewFraction:((String,Int)->Float?)?=null
+    var previewReady:((String,Int)->Boolean)?=null
+    fun dismissPreview() {
+        if(preview==null) return
+        preview=null
+        marksChanged()
+    }
+    fun turn(path:String, page:Int, count:Int, direction:Int,
+             available:((String,Int)->Boolean)?=previewReady,jump:(Int)->Unit):Boolean {
+        val pending=preview
+        val finishing=pending?.path==path && pending.page==page
+        dismissPreview()
+        if(finishing && direction<0) return true
+        if(!finishing && direction==1 && page+1<count) {
+            val fraction=previewFraction?.invoke(path,page)
+            if(fraction!=null && fraction in .2f.. .8f && available?.invoke(path,page+1)==true) {
+                preview=PagePreview(path,page,fraction)
+                marksChanged()
+                return true
+            }
+        }
+        val next=pageRoute?.invoke(path,page,count,direction) ?: (page+direction)
+        if(next !in 0 until count) return false
+        if(next!=page) jump(next)
+        return true
+    }
+
     @Volatile
     var workspace: ((PerformAction) -> Boolean)? = null
 

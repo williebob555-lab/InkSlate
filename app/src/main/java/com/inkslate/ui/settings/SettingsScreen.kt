@@ -337,7 +337,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             ) {
-                QuickWheelAction.entries.forEach { action ->
+                QuickWheelAction.CONFIGURABLE.forEach { action ->
                     val selected = action in tools.quickWheelActions
                     FilterChip(
                         selected = selected,

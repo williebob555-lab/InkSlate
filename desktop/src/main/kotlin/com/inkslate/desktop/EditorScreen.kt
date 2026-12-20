@@ -1,5 +1,7 @@
 package com.inkslate.desktop
 
+import com.inkslate.core.asInk
+
 import com.inkslate.editor.NavigatorTab
 import com.inkslate.editor.BookmarkDialog
 import com.inkslate.editor.DocumentMenuAction as MenuAction
@@ -1651,10 +1653,9 @@ fun EditorScreen(
         com.inkslate.core.Perform.document = { action ->
             val count = source?.pageCount ?: 0
             when (action) {
-                com.inkslate.core.PerformAction.NEXT_PAGE ->
-                    (page < count - 1).also { if (it) goToPage(page + 1) }
-                com.inkslate.core.PerformAction.PREVIOUS_PAGE ->
-                    (page > 0).also { if (it) goToPage(page - 1) }
+                com.inkslate.core.PerformAction.NEXT_PAGE, com.inkslate.core.PerformAction.PREVIOUS_PAGE ->
+                    com.inkslate.core.Perform.turn(file.absolutePath,page,count,
+                        if(action==com.inkslate.core.PerformAction.NEXT_PAGE) 1 else -1) { goToPage(it) }
                 com.inkslate.core.PerformAction.FIRST_PAGE -> { goToPage(0); true }
                 com.inkslate.core.PerformAction.LAST_PAGE -> { goToPage(count - 1); true }
                 com.inkslate.core.PerformAction.UNDO -> { undoOnce(); true }
@@ -2089,6 +2090,9 @@ fun EditorScreen(
                 DocumentCanvas(
                     source = src,
                     clipboard = clipboard,
+                    circuitInk = remember(ink.circuits) {
+                        ink.circuits.mapValues { (index, circuit) -> circuit.diagram.asInk(index) }
+                    },
                     modifier = Modifier.graphicsLayer {
                         // Music is never seen before it is in place: not a frame in the corner at
                         // whatever size, then a snap to the middle.

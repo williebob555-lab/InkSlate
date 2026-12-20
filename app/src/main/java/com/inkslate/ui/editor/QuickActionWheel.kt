@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ElectricalServices
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.LineWeight
 import androidx.compose.material.icons.filled.Layers
@@ -184,13 +185,18 @@ fun quickWheelLayer(distance: Float, trackStartPx: Float, trackLengthPx: Float):
     return listOf(AnnotationLayers.ONE, AnnotationLayers.TWO, AnnotationLayers.THREE)[(fraction * 2f).roundToInt()]
 }
 
-fun visibleActions(configured: List<QuickWheelAction>, current: ToolSnapshot): List<QuickWheelAction> {
-    val ordered = configured.distinct().take(QuickWheelAction.MAX_ACTIONS).toMutableList()
+fun visibleActions(
+    configured: List<QuickWheelAction>,
+    current: ToolSnapshot,
+    includeCircuit: Boolean = false
+): List<QuickWheelAction> {
+    val ordered = configured.filter { it != QuickWheelAction.CIRCUIT }.distinct()
+        .take(QuickWheelAction.MAX_ACTIONS).toMutableList()
     val active = currentAction(current)
     if (active != null && active !in ordered) {
         if (ordered.size == QuickWheelAction.MAX_ACTIONS) ordered[0] = active else ordered.add(0, active)
     }
-    return ordered
+    return if (includeCircuit) ordered + QuickWheelAction.CIRCUIT else ordered
 }
 
 fun currentAction(current: ToolSnapshot): QuickWheelAction? = when {
@@ -209,13 +215,14 @@ fun quickWheelPalette(): List<Int> = DesignConfig.current.wheel.palette.map { De
  * pen-down keeps the uninterrupted stream, while this overlay only reflects the current choice.
  */
 @Composable
-fun QuickActionWheel(state: ToolState, gesture: QuickWheelGesture) {
+fun QuickActionWheel(state: ToolState, gesture: QuickWheelGesture, includeCircuit: Boolean, circuitActive: Boolean) {
     val config = LocalDesignConfig.current.wheel
     val density = LocalDensity.current
     val current = state.active.snapshot()
-    val actions = visibleActions(state.quickWheelActions, current)
+    val actions = visibleActions(state.quickWheelActions, current, includeCircuit)
     val candidate = when (gesture.submenu) {
-        null -> quickWheelMainAction(actions, current, gesture.anchor, gesture.pointer)
+        null -> if (circuitActive && gesture.pointer.distanceTo(gesture.anchor) < 8f) QuickWheelAction.CIRCUIT
+            else quickWheelMainAction(actions, current, gesture.anchor, gesture.pointer)
         else -> gesture.submenu
     }
     val palette = config.palette.map { DesignConfig.argb(it) }
@@ -224,7 +231,7 @@ fun QuickActionWheel(state: ToolState, gesture: QuickWheelGesture) {
 
     Box(Modifier.fillMaxSize()) {
         val radiusPx = with(density) { config.mainRadiusDp.dp.toPx() }
-        val active = currentAction(current)
+        val active = if (circuitActive) QuickWheelAction.CIRCUIT else currentAction(current)
 
         actions.forEach { action ->
             val angle = quickWheelActionAngle(actions, action)
@@ -488,6 +495,7 @@ private fun actionIcon(action: QuickWheelAction): ImageVector = when (action) {
     QuickWheelAction.REDO -> Icons.AutoMirrored.Filled.Redo
     QuickWheelAction.COLOR -> Icons.Default.Palette
     QuickWheelAction.SIZE -> Icons.Default.LineWeight
+    QuickWheelAction.CIRCUIT -> Icons.Default.ElectricalServices
 }
 
 private fun actionAccent(action: QuickWheelAction, current: ToolSnapshot, layer: Int = AnnotationLayers.ONE): Color = when (action) {
@@ -500,6 +508,7 @@ private fun actionAccent(action: QuickWheelAction, current: ToolSnapshot, layer:
     QuickWheelAction.REDO -> Color(0xFF4F46E5)
     QuickWheelAction.COLOR -> Color(current.color)
     QuickWheelAction.SIZE -> Color(0xFF0D9488)
+    QuickWheelAction.CIRCUIT -> Color(0xFF2563EB)
 }
 
 private fun actionAngle(actions: List<QuickWheelAction>, action: QuickWheelAction): Float? =

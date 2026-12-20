@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "revision": 7,
-  "summary": "Larger color swatches that fill the Colors page, on notebook tabs with ten curated palettes and a toolbar that never scrolls.",
+  "revision": 8,
+  "summary": "Electronics mode drawing: wire and symbol width, label size, junction dots and the snap grid.",
   "noteGrid": {
     "controlSizeDp": 28,
     "touchTargetSizeDp": 40,
@@ -77,5 +77,11 @@
     "lightAccent": "#1D4ED8",
     "darkBackground": "#14171B",
     "lightBackground": "#F6F7F9"
+  },
+  "circuit": {
+    "lineWidthPt": 1.6,
+    "labelSizePt": 10,
+    "junctionDotPt": 5,
+    "gridPitchPt": 8
   }
 }

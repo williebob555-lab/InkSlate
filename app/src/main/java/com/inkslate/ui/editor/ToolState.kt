@@ -45,11 +45,13 @@ enum class QuickWheelAction(val label: String) {
     UNDO("Undo"),
     COLOR("Colour"),
     SIZE("Size"),
-    REDO("Redo");
+    REDO("Redo"),
+    CIRCUIT("Circuit");
 
     companion object {
         const val MAX_ACTIONS = 8
-        val DEFAULTS = entries.filter { it != REDO }
+        val CONFIGURABLE = entries.filter { it != CIRCUIT }
+        val DEFAULTS = CONFIGURABLE.filter { it != REDO }
     }
 }
 

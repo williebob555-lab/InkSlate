@@ -52,7 +52,7 @@ object DeviceId {
  * The counter is seeded above anything already in the document, so reopening a file and drawing
  * more never reuses an id that a synced-in edit is already using.
  */
-class StrokeIdGen(private val deviceTag: String) {
+class StrokeIdGen(internal val deviceTag: String) {
 
     private val counter = AtomicLong(0)
 

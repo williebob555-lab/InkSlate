@@ -151,7 +151,7 @@ object InkExporter {
                 var healed = 0
                 for (page in pdf.pages) {
                     pageIndex++
-                    val strokes = doc.strokesOn(pageIndex)
+                    val strokes = doc.visualStrokesOn(pageIndex)
                     val signature = doc.pageSignature(pageIndex)
                     if (rebuild != null && pageIndex !in rebuild) {
                         // The file is asked, not the record of what was last written to it.
@@ -245,7 +245,7 @@ object InkExporter {
             // ink is stored against the page dimensions, so scale to the raster we decoded
             val scale = out.width / dim.width
             canvas.scale(scale, scale)
-            com.inkslate.ink.StrokeRasteriser.drawAll(canvas, doc.strokesOn(0))
+            com.inkslate.ink.StrokeRasteriser.drawAll(canvas, doc.visualStrokesOn(0))
 
             val png = target.extension.lowercase() in setOf("png", "webp")
             writeAtomically(target) { os ->
@@ -280,7 +280,7 @@ object InkExporter {
                         // ink was captured against image pixels; rescale to page points
                         val s = pageW / dim.width
                         cs.transform(Matrix(s, 0f, 0f, s, 0f, 0f))
-                        doc.strokesOn(0).forEach { drawStroke(pdf, cs, it) }
+                        doc.visualStrokesOn(0).forEach { drawStroke(pdf, cs, it) }
                     }
                 writeAtomically(target) { pdf.save(it) }
             }
@@ -325,7 +325,7 @@ object InkExporter {
             require(keep.isNotEmpty()) { "No pages were selected" }
 
             for (pageIndex in keep) {
-                val strokes = doc.strokesOn(pageIndex)
+                val strokes = doc.visualStrokesOn(pageIndex)
                 val page = pdf.getPage(pageIndex)
                 // What the document carries from its last save goes first, on every page kept:
                 // it may show marks erased since, and flattening on top would bring them back.
@@ -939,6 +939,10 @@ object InkExporter {
      * typeface, so an exported box wraps at the same words the editor showed.
      */
     private fun drawText(pdf: PDDocument, cs: PDPageContentStream, s: Stroke) {
+        if (s.id.startsWith("circuit:label:")) {
+            drawCircuitLabel(cs, s)
+            return
+        }
         val font = fontFor(s)
         fun measure(text: String): Float = runCatching {
             font.getStringWidth(sanitise(text)) / 1000f * s.textSize
@@ -969,6 +973,40 @@ object InkExporter {
         set.lines.forEachIndexed { i, line ->
             showText(cs, font, set.size, s.color, box.left + s.padding + set.offsets[i], y, line)
             y += set.size * s.lineSpacing
+        }
+    }
+
+    /** Circuit labels may contain Ω and symbolic values beyond the standard PDF fonts. */
+    private fun drawCircuitLabel(cs: PDPageContentStream, stroke: Stroke) {
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = android.graphics.Typeface.SANS_SERIF
+            textSize = stroke.textSize
+        }
+        val text = stroke.setText { paint.measureText(it) }
+        paint.textSize = text.size
+        val path = android.graphics.Path()
+        var baseline = text.box.top + stroke.padding - paint.ascent()
+        cs.setNonStrokingColor(Color.red(stroke.color), Color.green(stroke.color), Color.blue(stroke.color))
+        for ((index, line) in text.lines.withIndex()) {
+            if (line.isNotEmpty()) {
+                path.reset()
+                val left = text.box.left + stroke.padding + text.offsets[index]
+                paint.getTextPath(line, 0, line.length, left, baseline, path)
+                val points = path.approximate(0.05f)
+                if (points.size >= 6) {
+                    cs.moveTo(points[1], points[2])
+                    for (i in 3 until points.size step 3) {
+                        if (points[i] == points[i - 3]) {
+                            if (points[i + 1] == points[i - 2] && points[i + 2] == points[i - 1]) continue
+                            cs.closePath()
+                            cs.moveTo(points[i + 1], points[i + 2])
+                        } else cs.lineTo(points[i + 1], points[i + 2])
+                    }
+                    cs.closePath()
+                    cs.fillEvenOdd()
+                }
+            }
+            baseline += text.size * stroke.lineSpacing
         }
     }
 

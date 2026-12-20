@@ -43,6 +43,7 @@ for all subscribers, publish its previous values under a **new, higher** revisio
 | `scribble` | Drifting-loop recognizer enable, corridor ratio, traversal count, minimum span, travel ratio, default minimum pen speed |
 | `noteGrid` | Section-control size, touch-target size, edge offset |
 | `theme` | Light/dark accent and background colors |
+| `circuit` | Electronics mode wire/symbol line width, label size, junction-dot size and snap-grid pitch (all in page points) |
 
 Dimensions ending in `Dp` use density-independent pixels. Scribble `minSpan` is in
 document coordinates. Colors accept `#RRGGBB` or `#AARRGGBB`. The existing personal
@@ -117,6 +118,13 @@ no device is on 366 or earlier.
 sections with the select tool: let go of dragged sections within this distance of a row's top
 or bottom edge and they become a topic row of their own. Publish it with a new revision once
 no device runs an older build.
+
+## Revision 8 - electronics mode drawing
+
+Adds the `circuit` section: line width (1.6 pt), label size (10 pt), junction dots (5 pt)
+and the snap grid (8 pt; a divisor of 24 keeps most symbols' pins on it). Install the
+matching build first: earlier builds reject the new key and keep their current design.
+Changing these re-exports pages that carry circuits, since the style is part of their signature.
 
 ## Revision 7 - colors fill their page
 

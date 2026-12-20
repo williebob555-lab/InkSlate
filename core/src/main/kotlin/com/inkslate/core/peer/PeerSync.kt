@@ -38,6 +38,10 @@ object PeerSync {
             }
             doc.bookmarksRemoved.keys.sorted().forEach { append('-').append(it).append('|') }
             doc.pageCrops.toSortedMap().forEach { (page, crop) -> append("crop:").append(page).append(':').append(crop).append('|') }
+            doc.circuits.toSortedMap().forEach { (page, circuit) ->
+                append("circuit:").append(page).append(':').append(circuit.updatedUtc)
+                    .append(':').append(circuit.writer).append(':').append(circuit.contentSignature).append('|')
+            }
             append('#').append(doc.canvas?.toString().orEmpty())
         }
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
@@ -97,7 +101,8 @@ object PeerSync {
             bookmarksRemoved = if (metaDiffers) ours.bookmarksRemoved else null,
             pageCrops = if (metaDiffers) ours.pageCrops else null,
             canvas = if (metaDiffers) ours.canvas else null,
-            layout = ours.layout
+            layout = ours.layout,
+            circuits = if (metaDiffers && ours.circuits.isNotEmpty()) ours.circuits else null
         )
     }
 
@@ -120,7 +125,8 @@ object PeerSync {
             bookmarks = marks.bookmarks.orEmpty(),
             bookmarksRemoved = marks.bookmarksRemoved.orEmpty(),
             pageCrops = marks.pageCrops.orEmpty(),
-            canvas = marks.canvas
+            canvas = marks.canvas,
+            circuits = marks.circuits.orEmpty()
         )
         return ours.mergeWith(incoming)
     }
@@ -145,7 +151,8 @@ object PeerSync {
      */
     fun carriesSomethingNew(ours: InkDocument, arrived: InkDocument): Boolean {
         if (wantedFrom(ours, digestOf(arrived)).isNotEmpty()) return true
-        return arrived.deleted.any { (id, at) -> (ours.deleted[id] ?: -1L) < at }
+        return arrived.deleted.any { (id, at) -> (ours.deleted[id] ?: -1L) < at } ||
+            arrived.circuits.any { (page, circuit) -> ours.circuits[page]?.let { it.newest(circuit) == it } != true }
     }
 
     /**
@@ -175,6 +182,7 @@ object PeerSync {
         if (other.pageCrops.any { (page, crop) ->
             com.inkslate.core.PageCrop.newest(ours.pageCrops[page], crop) != ours.pageCrops[page]
         }) return false
+        if (other.circuits.any { (page, circuit) -> ours.circuits[page]?.let { it.newest(circuit) == it } != true }) return false
         val theirs = other.canvas ?: return true
         val mine = ours.canvas ?: return false
         return mine.mergeWith(theirs) == mine
@@ -191,7 +199,8 @@ object PeerSync {
             buried(at, mine[id] ?: Long.MIN_VALUE) || (ours.deleted[id] ?: -1L) < at
         }
         if (newMark || newDeletion) return true
-        if (marks.bookmarks == null && marks.bookmarksRemoved == null && marks.pageCrops == null && marks.canvas == null) return false
+        if (marks.bookmarks == null && marks.bookmarksRemoved == null && marks.pageCrops == null &&
+            marks.canvas == null && marks.circuits == null) return false
         return metaOf(applied(ours, marks)) != metaOf(ours)
     }
 }

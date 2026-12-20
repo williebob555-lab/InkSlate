@@ -214,6 +214,7 @@ fun DocumentCanvas(
     /** The mark whose text is open in that box, which is not drawn under it. */
     hiddenId: String? = null,
     clipboard: com.inkslate.editor.ClipboardTray? = null,
+    circuitInk: Map<Int, List<Stroke>> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     // Drawn again when the music tools change what they lay on the pages.
@@ -308,6 +309,19 @@ fun DocumentCanvas(
     // This sits underneath and is never missing, so an outrun pan goes momentarily soft instead
     // of blank. A few megabytes a page, which a graphics card keeps without complaint.
     val overviews = remember(source) { mutableStateMapOf<Int, PageTile>() }
+    if(musicPath!=null) androidx.compose.runtime.DisposableEffect(musicPath,slots,layout,source) {
+        val ready:(String,Int)->Boolean = { path,index ->
+            val here=slots.getOrNull(index-1)
+            val next=slots.getOrNull(index)
+            path==musicPath && layout==PageLayout.SINGLE && here!=null && next!=null &&
+                abs(next.width-here.width)<1f && abs(next.height-here.height)<1f &&
+                index in overviews && com.inkslate.core.Perform.viewportIsDefault?.invoke()==true
+        }
+        com.inkslate.core.Perform.previewReady=ready
+        onDispose {
+            if(com.inkslate.core.Perform.previewReady===ready) com.inkslate.core.Perform.previewReady=null
+        }
+    }
 
     // The clock a sharp page fades in by: ticking only while one is fading.
     var fadeNow by remember { mutableStateOf(System.nanoTime()) }
@@ -400,7 +414,10 @@ fun DocumentCanvas(
         if (canvas?.paperIsOurs == true) return@LaunchedEffect
         val attempted = mutableStateMapOf<Int, Boolean>()
         snapshotFlow {
-            val order = previewOrder(slots, viewport, layout, currentPage)
+            val regular = previewOrder(slots, viewport, layout, currentPage)
+            val order=if(musicPath!=null && layout==PageLayout.SINGLE && currentPage+1 in slots.indices &&
+                com.inkslate.core.Perform.previewFraction?.invoke(musicPath,currentPage)!=null)
+                (regular+(currentPage+1)).distinct() else regular
             order to order.firstOrNull { it !in attempted }
         }.collect { (order, index) ->
             if (order.isEmpty()) return@collect
@@ -666,6 +683,9 @@ fun DocumentCanvas(
                         }
                         // The contact that began it gone up without being taken for a finger (the pen
                         // come near and claimed the device meanwhile): the gesture is over, and did nothing.
+                        if(musicPath!=null && (touches.count { it.pressed }>1 ||
+                            event.changes.any { it.pressed && !it.previousPressed && it !in touches }))
+                            com.inkslate.core.Perform.dismissPreview()
                         val tracked = startId?.let { id -> event.changes.firstOrNull { it.id == id } }
                         if (start != null && tracked != null && !tracked.pressed && touches.none { it.id == tracked.id }) { start = null; startId = null; continue }
                         if (touches.isEmpty()) continue
@@ -927,8 +947,31 @@ fun DocumentCanvas(
                                         it.page == slot.index
                                 },
                                 images = images,
+                                circuitInk = circuitInk[slot.index].orEmpty(),
                                 marks = musicPath?.let { path -> marksVersion.let { com.inkslate.core.Perform.pageMarks?.invoke(path, slot.index, extents.getOrNull(slot.index)?.width ?: slot.width, extents.getOrNull(slot.index)?.height ?: slot.height) } }
                             )
+                        }
+                    }
+                    if(musicPath!=null && layout==PageLayout.SINGLE) {
+                        marksVersion
+                        val turn=com.inkslate.core.Perform.preview
+                        val here=slots.getOrNull(currentPage)
+                        val next=slots.getOrNull(currentPage+1)
+                        if(turn!=null && turn.path==musicPath && turn.page==currentPage && here!=null &&
+                            next!=null && next.index in overviews) {
+                            val ink=byPage[next.index].orEmpty()
+                            translate(here.originX,here.originY) {
+                                val cut=here.height*turn.fraction
+                                clipRect(0f,0f,here.width,cut) {
+                                    drawPage(canvas=null,slot=next,visibleInPage=null,tile=rasters[next.index],
+                                        overview=overviews[next.index],strokes=ink,visibleStrokes=ink,
+                                        selection=emptySet(),live=emptyList(),pending=null,ghost=emptyList(),
+                                        marquee=null,lasso=null,pendingStamp=emptyList(),tools=tools,
+                                        textMeasurer=textMeasurer,pageFilter=pageFilter,crop=visibleBoxes[next.index],
+                                        scale=vp.scale,ruler=null,images=images,circuitInk=circuitInk[next.index].orEmpty())
+                                }
+                                drawLine(Color(0xff497ac5),Offset(0f,cut),Offset(here.width,cut),2.dp.toPx()/vp.scale)
+                            }
                         }
                     }
                     // What is in the hand, where it hangs over the edge of the page it came from.
@@ -1200,6 +1243,7 @@ private fun DrawScope.drawPage(
     scale: Float,
     ruler: com.inkslate.core.Ruler?,
     images: (String) -> ImageBitmap?,
+    circuitInk: List<Stroke> = emptyList(),
     /** What the music tools lay on this page, in its ink coordinates: over the print, under the ink. */
     marks: List<com.inkslate.core.PageMark>? = null
 ): Int {
@@ -1259,6 +1303,11 @@ private fun DrawScope.drawPage(
                 Stroke.Kind.IMAGE -> drawImageStroke(s, images)
                 else -> drawStroke(s)
             }
+            drawn++
+        }
+        for (stroke in circuitInk) {
+            if (stroke.kind == Stroke.Kind.TEXT) drawTextStroke(stroke, textMeasurer)
+            else drawStroke(stroke)
             drawn++
         }
 

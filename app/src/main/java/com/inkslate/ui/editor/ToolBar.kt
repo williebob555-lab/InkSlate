@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.Interests
+import androidx.compose.material.icons.filled.ElectricalServices
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.TextFields
@@ -155,6 +156,8 @@ class ToolBarActions(
     val onEditPressureCurve: () -> Unit,
     /** Opens or folds the shapes tray, where the symbols also live. */
     val onToggleShapes: () -> Unit,
+    val onToggleCircuit: (() -> Unit)? = null,
+    val onLeaveCircuit: () -> Unit = {},
     /** Present only while the selection is one stamp, which can then be changed in place. */
     val onEditTable: (() -> Unit)? = null,
     val onEditStamp: (() -> Unit)? = null,
@@ -199,6 +202,7 @@ fun ToolBar(
     cropping: Boolean,
     /** The shapes tray is showing, which lights its button. */
     shapesOpen: Boolean = false,
+    circuitOpen: Boolean = false,
     /** One text selected: how it looks takes the place of the pen's own settings. */
     textOptions: (@Composable () -> Unit)? = null,
     clipboard: com.inkslate.editor.ClipboardTray = remember { com.inkslate.editor.ClipboardTray {} },
@@ -215,6 +219,11 @@ fun ToolBar(
     fun change(block: () -> Unit) {
         block()
         actions.onChanged()
+    }
+
+    fun useInkTool(action: () -> Unit) {
+        if (circuitOpen) actions.onLeaveCircuit()
+        action()
     }
 
     // Cap the toolbar at a share of the screen and let it scroll internally. In landscape on a
@@ -328,7 +337,7 @@ fun ToolBar(
                     val p = state.presets[i]
                     PresetDot(
                         color = Color(p.color), width = p.width, highlighter = p.brush.isHighlighter,
-                        selected = state.activePreset == i, onClick = { change { state.selectPreset(i) } },
+                        selected = state.activePreset == i, onClick = { useInkTool { change { state.selectPreset(i) } } },
                         onUpdate = { change { state.savePresetFromCurrent(i) } },
                         onDelete = if (state.presets.size > 1) ({ change { state.removePreset(i) } }) else null
                     )
@@ -340,31 +349,37 @@ fun ToolBar(
         }
     }
     val tools = buildList {
-        add(ToolItem(Icons.Default.Gesture, "Draw", cfg.tool == Tool.DRAW && !cfg.brush.isHighlighter) {
-            change { state.edit { it.tool = Tool.DRAW; if (it.brush.isHighlighter) it.toggleHighlighter() } }
+        add(ToolItem(Icons.Default.Gesture, "Draw", !circuitOpen && cfg.tool == Tool.DRAW && !cfg.brush.isHighlighter) {
+            useInkTool { change { state.edit { it.tool = Tool.DRAW; if (it.brush.isHighlighter) it.toggleHighlighter() } } }
         })
+        actions.onToggleCircuit?.let { add(ToolItem(Icons.Default.ElectricalServices, "Circuit", circuitOpen, onClick = it)) }
         // toggles, so leaving the highlighter is one tap and restores your pen
-        add(ToolItem(Icons.Default.BorderColor, "Marker", cfg.brush.isHighlighter && cfg.tool == Tool.DRAW) {
-            change { state.edit {
+        add(ToolItem(Icons.Default.BorderColor, "Marker", !circuitOpen && cfg.brush.isHighlighter && cfg.tool == Tool.DRAW) {
+            useInkTool { change { state.edit {
                 if (it.tool == Tool.DRAW && it.brush.isHighlighter) it.toggleHighlighter()
                 else it.selectBrush(BrushType.HIGHLIGHTER)
-            } }
+            } } }
         })
-        add(ToolItem(Icons.Default.Remove, "Erase", cfg.tool == Tool.ERASER) { change { state.edit { it.tool = Tool.ERASER } } })
-        add(ToolItem(Icons.Default.SelectAll, "Select", cfg.tool == Tool.SELECT) { change { state.edit { it.tool = Tool.SELECT } } })
-        add(ToolItem(Icons.Default.OpenWith, "Pan", cfg.tool == Tool.PAN) { change { state.edit { it.tool = Tool.PAN } } })
-        add(ToolItem(Icons.Default.TextFields, "Text", cfg.tool == Tool.TEXT) { change { state.edit { it.tool = Tool.TEXT } } })
-        add(ToolItem(Icons.Default.Interests, "Shapes", shapesOpen) { actions.onToggleShapes() })
+        fun addInkTool(icon: ImageVector, label: String, tool: Tool) {
+            add(ToolItem(icon, label, !circuitOpen && cfg.tool == tool) {
+                useInkTool { change { state.edit { it.tool = tool } } }
+            })
+        }
+        addInkTool(Icons.Default.Remove, "Erase", Tool.ERASER)
+        addInkTool(Icons.Default.SelectAll, "Select", Tool.SELECT)
+        addInkTool(Icons.Default.OpenWith, "Pan", Tool.PAN)
+        addInkTool(Icons.Default.TextFields, "Text", Tool.TEXT)
+        add(ToolItem(Icons.Default.Interests, "Shapes", shapesOpen) {
+            useInkTool(actions.onToggleShapes)
+        })
         // Captures, rulers and pictures are for homework; music is marked in pen and text.
         if (!com.inkslate.AppFlavor.musicView) {
-            add(ToolItem(Icons.Default.CropFree, "Capture", cfg.tool == Tool.REGION) {
-                change { state.edit { it.tool = Tool.REGION } }
-            })
+            addInkTool(Icons.Default.CropFree, "Capture", Tool.REGION)
             add(ToolItem(Icons.Default.Straighten, "Ruler", state.rulerVisible) {
-                change { state.rulerVisible = !state.rulerVisible; state.persistNow() }
+                useInkTool { change { state.rulerVisible = !state.rulerVisible; state.persistNow() } }
             })
-            add(ToolItem(Icons.Default.Image, "Picture") { actions.onInsertPicture() })
-            add(ToolItem(Icons.Default.PhotoCamera, "Photo") { actions.onTakePhoto() })
+            add(ToolItem(Icons.Default.Image, "Picture") { useInkTool(actions.onInsertPicture) })
+            add(ToolItem(Icons.Default.PhotoCamera, "Photo") { useInkTool(actions.onTakePhoto) })
         }
         // Always there and dimmed when empty, so copying something never shifts the other buttons.
         add(ToolItem(Icons.Default.ContentPaste, "Paste", enabled = actions.canPaste) { actions.onPaste() })

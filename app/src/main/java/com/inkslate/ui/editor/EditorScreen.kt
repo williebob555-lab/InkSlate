@@ -140,6 +140,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import com.inkslate.core.StylusButtonAction
 import com.inkslate.core.InputMode
+import com.inkslate.core.CircuitRouting
+import androidx.compose.ui.graphics.toArgb
 
 import com.inkslate.core.Tool
 import com.inkslate.core.AnnotationLayers
@@ -228,6 +230,16 @@ fun EditorScreen(
     var selectionCount by remember { mutableStateOf(0) }
     var canCrop by remember { mutableStateOf(false) }
     var cropping by remember { mutableStateOf(false) }
+    var circuitMode by remember { mutableStateOf(false) }
+    var circuitTool by remember { mutableStateOf<CircuitTool>(CircuitTool.Wire) }
+    var circuitRouting by remember { mutableStateOf(CircuitRouting.OCTILINEAR) }
+    var circuitGrid by remember { mutableStateOf(true) }
+    var circuitSelection by remember { mutableStateOf<Pair<DrawingView, CircuitSelection>?>(null) }
+    var editingCircuitComponent by remember { mutableStateOf<Pair<DrawingView, CircuitSelection>?>(null) }
+    val circuitAvailable by androidx.compose.runtime.rememberUpdatedState(
+        !com.inkslate.AppFlavor.musicView && strokesLoaded && !cropping
+    )
+    val circuitAccent = MaterialTheme.colorScheme.primary.toArgb()
     // DrawingView owns the undo stacks, which are not Compose state; this counter is bumped on
     // every edit so the buttons re-evaluate whether they should be enabled.
     var undoTick by remember { mutableStateOf(0) }
@@ -628,7 +640,7 @@ fun EditorScreen(
             val flattenMs = android.os.SystemClock.elapsedRealtime() - flattenStarted
             if (doc === d && !strokesLoaded) {
                 val installStarted = android.os.SystemClock.elapsedRealtime()
-                model.setStrokes(loaded)
+                model.setStrokes(loaded, d.ink.circuits)
                 val installMs = android.os.SystemClock.elapsedRealtime() - installStarted
                 strokesLoaded = true
                 EventLog.info(
@@ -999,6 +1011,13 @@ fun EditorScreen(
         if (restructuring) return
         val before = d.ink
         d.updateAll(model.snapshot(), callerHoldsWholeDocument = true)
+        if (d.ink.circuits !== model.circuits && d.ink.circuits != model.circuits) {
+            d.ink = d.ink.copy(
+                circuits = model.circuits,
+                modifiedUtc = maxOf(d.ink.modifiedUtc, model.circuits.values.maxOfOrNull { it.updatedUtc } ?: 0),
+                modifiedBy = d.deviceTag
+            )
+        }
         // Whatever this turned up is the same thing closing asks about, so the indicator has to
         // hear about it too. Otherwise the bar can read "saved" while leaving still has work to
         // do - which is exactly the state that makes the label worth nothing.
@@ -1188,7 +1207,7 @@ fun EditorScreen(
         val canvasBefore = d.ink.canvas
         d.ink = next
         host.views.forEach { it.view?.pageCrops = next.pageCrops }
-        model.setStrokes(d.allStrokes())
+        model.setStrokes(d.allStrokes(), next.circuits)
         if (next.canvas != canvasBefore) host.views.forEach { it.view?.canvas = next.canvas }
         bookmarks = next.bookmarks
         dirty = true
@@ -1531,6 +1550,28 @@ fun EditorScreen(
         placedSettings = null
         drawingView.value?.endStampEdit()
         dirty = true; undoTick++
+    }
+
+    fun leaveCircuit() {
+        circuitMode = false
+        circuitSelection = null
+        editingCircuitComponent = null
+        host.views.forEach { it.view?.circuitTool = null }
+    }
+
+    fun toggleCircuit() {
+        if (circuitMode) { leaveCircuit(); return }
+        if (!circuitAvailable || restructuring || writesFrozen) return
+        finishTextBox()
+        finishOneShotSelection()
+        endPlacedSettings()
+        closeTray()
+        host.views.forEach {
+            it.view?.clearSelection()
+            it.view?.disarmPlacement()
+            it.view?.circuitTool = circuitTool
+        }
+        circuitMode = true
     }
 
     fun runExport(request: ExportRequest) {
@@ -1980,6 +2021,7 @@ fun EditorScreen(
 
     BackHandler(enabled = focused) { leave() }
     BackHandler(enabled = focused && textBox != null) { finishTextBox() }
+    BackHandler(enabled = focused && circuitMode) { leaveCircuit() }
 
     // Nothing else reads the page while a box is still open over it: another tab, the document's
     // menu, the page list and search all see the words in the document.
@@ -2027,7 +2069,7 @@ fun EditorScreen(
             if (path != file.absolutePath || d == null || !strokesLoaded || restructuring) false else {
                 // Erased like any erasing: every mark gets a tombstone, so it stays gone on every
                 // device, and nothing brought across from MobileSheets comes back either.
-                model.setStrokes(emptyList())
+                model.setStrokes(emptyList(), model.circuits)
                 syncPage()
                 host.views.forEach { it.view?.invalidate() }
                 dirty = true
@@ -2042,10 +2084,10 @@ fun EditorScreen(
             if (view == null) false else when (action) {
                 // The view's own page, never a copy of it that may be a turn behind: two quick
                 // turns must be two pages, not one twice or three.
-                com.inkslate.core.PerformAction.NEXT_PAGE ->
-                    (view.currentPage < count - 1).also { if (it) view.goToPage(view.currentPage + 1) }
-                com.inkslate.core.PerformAction.PREVIOUS_PAGE ->
-                    (view.currentPage > 0).also { if (it) view.goToPage(view.currentPage - 1) }
+                com.inkslate.core.PerformAction.NEXT_PAGE, com.inkslate.core.PerformAction.PREVIOUS_PAGE ->
+                    com.inkslate.core.Perform.turn(file.absolutePath,view.currentPage,count,
+                        if(action==com.inkslate.core.PerformAction.NEXT_PAGE) 1 else -1,
+                        available=view::canPreviewTurn) { view.goToPage(it) }
                 com.inkslate.core.PerformAction.FIRST_PAGE -> { view.goToPage(0); true }
                 com.inkslate.core.PerformAction.LAST_PAGE -> { view.goToPage(count - 1); true }
                 com.inkslate.core.PerformAction.UNDO -> { view.undo(); dirty = true; true }
@@ -2248,7 +2290,7 @@ fun EditorScreen(
             // navigationBarsPadding keeps the toolbar clear of the gesture bar, which
             // otherwise sits directly on top of the tool buttons
             val toolNow = remember(tools.revision, tools.activeMode) { tools.active.tool }
-            val typing = toolNow == Tool.TEXT && !cropping
+            val typing = toolNow == Tool.TEXT && !cropping && !circuitMode
             androidx.compose.runtime.SideEffect {
                 if (toolNow != Tool.TEXT && oneShotSelection == null) beforeText = toolNow
             }
@@ -2257,6 +2299,33 @@ fun EditorScreen(
             // The text bar rides on top of the keyboard; the pen tools have no business there.
             Column((if (typing) Modifier.imePadding() else Modifier).navigationBarsPadding()) {
                 val above: @Composable () -> Unit = {
+                if (circuitMode && circuitAvailable) {
+                    val selection = circuitSelection
+                    val component = remember(selection, undoTick) {
+                        selection?.let { (view, picked) -> view.circuitComponent(picked) }
+                    }
+                    CircuitControls(
+                        tool = circuitTool,
+                        routing = circuitRouting,
+                        grid = circuitGrid,
+                        selected = selection != null,
+                        component = component,
+                        onTool = { circuitTool = it },
+                        onRouting = { circuitRouting = it },
+                        onGrid = { circuitGrid = it },
+                        onEdit = { editingCircuitComponent = selection },
+                        onRotate = { selection?.let { (view, picked) ->
+                            view.editCircuitComponent(picked) { part ->
+                                part.copy(quarterTurns = (part.quarterTurns + 1) % 4)
+                            }
+                        } },
+                        onFlip = { selection?.let { (view, picked) ->
+                            view.editCircuitComponent(picked) { part -> part.copy(mirrored = !part.mirrored) }
+                        } },
+                        onDuplicate = { selection?.let { (view, picked) -> view.duplicateCircuitComponent(picked) } },
+                        onDelete = { selection?.let { (view, picked) -> view.deleteCircuitSelection(picked) } }
+                    )
+                }
                 if (selectionCount == 0 && !trayOpen && armedSettings == null) (armedItem as? DrawingView.Placement.StampItem)?.let { stamp ->
                     com.inkslate.editor.ContextActionBar(
                         properties = com.inkslate.core.SelectionProperties(stamp.kind.label, 1,
@@ -2376,12 +2445,16 @@ fun EditorScreen(
                     ToolBar(
                         state = tools,
                         clipboard = clipboard,
-                        onPasteClip = { pasteClip(drawingView.value, it) },
+                        onPasteClip = {
+                            if (circuitMode) leaveCircuit()
+                            pasteClip(drawingView.value, it)
+                        },
                         above = above,
                         selectionCount = selectionCount,
                         canCrop = canCrop,
                         cropping = cropping,
                         shapesOpen = trayOpen,
+                        circuitOpen = circuitMode,
                         textOptions = chosenText?.let { text -> {
                             com.inkslate.editor.TextOptions(
                                 com.inkslate.editor.TextLook.of(text), tools.customColors, ::restyleSelectedText, { pickingTextColour = it }
@@ -2462,7 +2535,10 @@ fun EditorScreen(
                                 drawingView.value?.clearSelection()
                                 finishOneShotSelection()
                             },
-                            onPaste = { pasteClip(drawingView.value, com.inkslate.editor.ClipboardHistory.latest) },
+                            onPaste = {
+                                if (circuitMode) leaveCircuit()
+                                pasteClip(drawingView.value, com.inkslate.editor.ClipboardHistory.latest)
+                            },
                             canPaste = canPaste,
                             onCycleMode = { held ->
                                 tools.advanceMode(drawingView.value, held)
@@ -2473,6 +2549,8 @@ fun EditorScreen(
                             },
                             onEditPressureCurve = { pressureCurveOpen = true },
                             onToggleShapes = { if (trayOpen && selectionCount == 0) closeTray() else openTray() },
+                            onToggleCircuit = if (circuitAvailable) ::toggleCircuit else null,
+                            onLeaveCircuit = ::leaveCircuit,
                             // Text selected: Edit opens it in the text editor, where its words, look
                             // and link are changed.
                             onEditText = selectedText?.let {
@@ -2650,6 +2728,12 @@ fun EditorScreen(
                             if (DrawingView.fitWholePage) view.musicPath = file.absolutePath
                             // The document's marks and their ids, shared with any other view of it.
                             view.model = model
+                            view.onCircuitSelectionChanged = { picked ->
+                                if (picked != null) {
+                                    host.activeViewIndex = slot.index
+                                    circuitSelection = view to picked
+                                } else if (circuitSelection?.first === view) circuitSelection = null
+                            }
                             view.onContentChanged = {
                                 dirty = true
                                 undoTick++
@@ -2704,7 +2788,7 @@ fun EditorScreen(
                                 quickWheel = advanceQuickWheelGesture(
                                     gesture = gesture,
                                     pointer = androidx.compose.ui.geometry.Offset(x, y),
-                                    actions = visibleActions(tools.quickWheelActions, current),
+                                    actions = visibleActions(tools.quickWheelActions, current, circuitAvailable),
                                     current = current,
                                     activationRadiusPx = com.inkslate.core.DesignConfig.current.wheel.activationRadiusDp * density.density,
                                     sizeTrackStartPx = com.inkslate.core.DesignConfig.current.wheel.sizeTrackStartDp * density.density,
@@ -2715,7 +2799,7 @@ fun EditorScreen(
                             view.onQuickActionWheelReleased = released@{ x, y, cancelled ->
                                 val started = quickWheel ?: return@released
                                 val current = tools.active.snapshot()
-                                val actions = visibleActions(tools.quickWheelActions, current)
+                                val actions = visibleActions(tools.quickWheelActions, current, circuitAvailable)
                                 val ladder = if (current.tool == Tool.ERASER) {
                                     ToolState.ERASER_SIZES
                                 } else ToolState.WIDTHS
@@ -2731,6 +2815,10 @@ fun EditorScreen(
                                 )
                                 quickWheel = null
                                 if (cancelled) return@released
+                                if (circuitMode && (gesture.pointer - gesture.anchor).getDistance() < 8f) {
+                                    leaveCircuit()
+                                    return@released
+                                }
 
                                 when (gesture.submenu) {
                                     QuickWheelAction.COLOR -> {
@@ -2751,26 +2839,34 @@ fun EditorScreen(
                                         }
                                     }
                                     QuickWheelAction.LAYER_DRAW -> {
+                                        leaveCircuit()
                                         tools.selectDrawLayer(gesture.previewLayer ?: com.inkslate.core.AnnotationLayers.ONE)
                                     }
                                     else -> when (
                                         quickWheelMainAction(actions, current, gesture.anchor, gesture.pointer)
                                     ) {
                                         QuickWheelAction.PEN -> tools.edit { config ->
+                                            leaveCircuit()
                                             if (config.brush == BrushType.HIGHLIGHTER) config.toggleHighlighter()
                                             config.tool = Tool.DRAW
                                         }
                                         QuickWheelAction.HIGHLIGHTER -> tools.edit { config ->
+                                            leaveCircuit()
                                             if (config.brush != BrushType.HIGHLIGHTER) config.toggleHighlighter()
                                             config.tool = Tool.DRAW
                                         }
-                                        QuickWheelAction.ERASER -> tools.edit { it.tool = Tool.ERASER }
+                                        QuickWheelAction.ERASER -> {
+                                            leaveCircuit()
+                                            tools.edit { it.tool = Tool.ERASER }
+                                        }
                                         QuickWheelAction.LAYER_DRAW -> {
+                                            leaveCircuit()
                                             if ((gesture.pointer - gesture.anchor).getDistance() >=
                                                 com.inkslate.core.DesignConfig.current.wheel.activationRadiusDp * density.density
                                             ) tools.selectDrawLayer(com.inkslate.core.AnnotationLayers.ONE)
                                         }
                                         QuickWheelAction.SELECT_ONCE -> {
+                                            leaveCircuit()
                                             val mode = tools.activeMode
                                             val previous = tools.configFor(mode).tool
                                                 .takeUnless { it == Tool.SELECT } ?: Tool.DRAW
@@ -2785,6 +2881,7 @@ fun EditorScreen(
                                             view.redo(); dirty = true; undoTick++
                                             finishOneShotSelection()
                                         }
+                                        QuickWheelAction.CIRCUIT -> toggleCircuit()
                                         QuickWheelAction.COLOR, QuickWheelAction.SIZE, null -> Unit
                                     }
                                 }
@@ -2933,6 +3030,8 @@ fun EditorScreen(
                     onRelease = { view ->
                         view.cameraState()?.let { slot.savedCamera = it }
                         view.releaseBitmaps()
+                        if (circuitSelection?.first === view) circuitSelection = null
+                        if (editingCircuitComponent?.first === view) editingCircuitComponent = null
                         if (slot.view === view) slot.view = null
                     },
                     // The workspace's one set of tools, applied to every surface whenever it
@@ -2942,6 +3041,10 @@ fun EditorScreen(
                         view.clipboardTray = clipboard
                         view.toolbarDrop = toolbarDrop
                         tools.applyTo(view)
+                        view.circuitTool = circuitTool.takeIf { circuitMode && circuitAvailable && !restructuring && !writesFrozen }
+                        view.circuitRouting = circuitRouting
+                        view.circuitGrid = if (circuitGrid) com.inkslate.core.DesignConfig.current.circuit.gridPitchPt else null
+                        view.circuitAccent = circuitAccent
                         view.rulerVisible = tools.rulerVisible && tools.rulerOwner === host
                         view.pageFilter = pageFilter
                         view.pageCrops = doc?.ink?.pageCrops.orEmpty()
@@ -2980,7 +3083,7 @@ fun EditorScreen(
             }
 
             if (inFocus) quickWheel?.let { gesture ->
-                QuickActionWheel(state = tools, gesture = gesture)
+                QuickActionWheel(state = tools, gesture = gesture, includeCircuit = circuitAvailable, circuitActive = circuitMode)
             }
 
             // Page transport belongs over the page, not inside the bottom bar. Mounting the
@@ -3689,7 +3792,7 @@ fun EditorScreen(
                             onSuccess = { n ->
                                 val fresh = withContext(Dispatchers.IO) { repo.open(file) }
                                 if (fresh != null) {
-                                    model.setStrokes(fresh.allStrokes())
+                                    model.setStrokes(fresh.allStrokes(), fresh.ink.circuits)
                                     doc?.ink = fresh.ink
                                     fresh.close()
                                 }
@@ -3711,6 +3814,22 @@ fun EditorScreen(
     }
 
 
+    editingCircuitComponent?.let { (view, picked) ->
+        val component = view.circuitComponent(picked)
+        if (component != null) androidx.compose.runtime.key(picked) {
+            CircuitComponentDialog(
+                component = component,
+                onApply = { reference, value, showLabel ->
+                    view.editCircuitComponent(picked) {
+                        it.copy(reference = reference, value = value, showLabel = showLabel)
+                    }
+                    editingCircuitComponent = null
+                },
+                onDismiss = { editingCircuitComponent = null }
+            )
+        }
+    }
+
     if (versionsOpen) {
         VersionHistoryDialog(
             backups = remember(versionsOpen) { repo.backupsFor(file) },
@@ -3731,7 +3850,7 @@ fun EditorScreen(
                             doc?.let { d ->
                                 val fresh = withContext(Dispatchers.IO) { repo.open(file) }
                                 if (fresh != null) {
-                                    model.setStrokes(fresh.allStrokes())
+                                    model.setStrokes(fresh.allStrokes(), fresh.ink.circuits)
                                     d.ink = fresh.ink
                                     fresh.close()
                                 }

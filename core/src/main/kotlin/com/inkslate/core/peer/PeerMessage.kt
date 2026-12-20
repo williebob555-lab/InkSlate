@@ -162,11 +162,12 @@ sealed interface PeerMessage {
          * [com.inkslate.core.PageStructure]. Marks for an arrangement the receiver has not reached
          * cannot be placed on its pages, and are left until it has.
          */
-        @SerialName("layout") val layout: String = ""
+        @SerialName("layout") val layout: String = "",
+        @SerialName("circuits") val circuits: Map<Int, com.inkslate.core.CircuitPage>? = null
     ) : PeerMessage {
         val isEmpty: Boolean
             get() = strokes.isEmpty() && deleted.isEmpty() && bookmarks == null &&
-                bookmarksRemoved == null && pageCrops == null && canvas == null
+                bookmarksRemoved == null && pageCrops == null && canvas == null && circuits == null
     }
 
     /**

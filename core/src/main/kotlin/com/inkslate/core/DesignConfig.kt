@@ -16,7 +16,8 @@ data class DesignConfig(
     val wheel: Wheel = Wheel(),
     val scribble: Scribble = Scribble(),
     val noteGrid: NoteGridControls = NoteGridControls(),
-    val theme: Theme = Theme()
+    val theme: Theme = Theme(),
+    val circuit: Circuit = Circuit()
 ) {
     @Serializable data class Chrome(
         val tabMinWidthDp: Float = 96f,
@@ -95,6 +96,15 @@ data class DesignConfig(
         val newTopicEdgeDp: Float = 28f
     )
 
+    /** Electronics mode drawing, in page points (1/72 inch), so it prints the same size everywhere. */
+    @Serializable data class Circuit(
+        val lineWidthPt: Float = 1.6f,
+        val labelSizePt: Float = 10f,
+        val junctionDotPt: Float = 5f,
+        /** Snap spacing. Most symbols put their pins 24 pt from the middle, so a divisor of 24 keeps them on it. */
+        val gridPitchPt: Float = 8f
+    )
+
     /** Reject a whole candidate instead of silently installing a partly broken design. */
     fun validated(): DesignConfig = apply {
         require(schemaVersion == 1) { "This design requires a different app build." }
@@ -148,6 +158,10 @@ data class DesignConfig(
             range(touchTargetSizeDp, controlSizeDp, 64f)
             range(edgeOffsetDp, controlSizeDp / 2f, 48f)
             range(newTopicEdgeDp, 8f, 96f)
+        }
+        with(circuit) {
+            range(lineWidthPt, .5f, 4f); range(labelSizePt, 6f, 20f)
+            range(junctionDotPt, lineWidthPt * 2f, 10f); range(gridPitchPt, 2f, 24f)
         }
     }
 

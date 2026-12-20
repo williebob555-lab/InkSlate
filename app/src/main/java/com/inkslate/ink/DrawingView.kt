@@ -47,6 +47,11 @@ import com.inkslate.core.StylusButtonAction
 import com.inkslate.core.InputMode
 import com.inkslate.core.ToolConfig
 import com.inkslate.core.withTextFrame
+import com.inkslate.core.CircuitComponent
+import com.inkslate.core.CircuitDiagram
+import com.inkslate.core.CircuitPoint
+import com.inkslate.core.CircuitRouting
+import com.inkslate.core.asInk
 
 private typealias Op = InkModel.Op
 
@@ -1567,11 +1572,11 @@ class DrawingView @JvmOverloads constructor(
         if (anim == null) {
             if (dragOffset != 0f) {
                 canvas.save(); canvas.translate(dragOffset, 0f); super.draw(canvas); canvas.restore()
-                // The page it is being pushed towards comes in beside it, as a real page would.
                 if (dragOffset < 0f) drawNeighbour(canvas, currentPage + 1, dragOffset + width)
                 else drawNeighbour(canvas, currentPage - 1, dragOffset - width)
             } else {
                 super.draw(canvas)
+                drawSplitTurn(canvas)
             }
             return
         }
@@ -1640,6 +1645,29 @@ class DrawingView @JvmOverloads constructor(
     private val turnPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val neighbourMatrix = Matrix()
     private val neighbourFill = Paint()
+    private val turnDivider = Paint().apply { color=0xff497ac5.toInt(); strokeWidth=2*resources.displayMetrics.density }
+
+    fun canPreviewTurn(path:String,index:Int):Boolean {
+        if(musicPath!=path || layout!=PageLayout.SINGLE || !isAtFittedView() || !hasBitmap(index)) return false
+        val here=slots.getOrNull(currentPage) ?: return false
+        val next=slots.getOrNull(index) ?: return false
+        return kotlin.math.abs(next.visibleWidth-here.visibleWidth)<1f &&
+            kotlin.math.abs(next.visibleHeight-here.visibleHeight)<1f
+    }
+
+    private fun drawSplitTurn(canvas:Canvas) {
+        val turn=com.inkslate.core.Perform.preview ?: return
+        if(turn.path!=musicPath || turn.page!=currentPage || !hasBitmap(currentPage+1)) return
+        val slot=slots[currentPage]
+        val bounds=RectF(slot.rect)
+        pageToView.mapRect(bounds)
+        val y=bounds.top+bounds.height()*turn.fraction
+        canvas.save()
+        canvas.clipRect(bounds.left,bounds.top,bounds.right,y)
+        drawNeighbour(canvas,currentPage+1,0f)
+        canvas.restore()
+        canvas.drawLine(bounds.left,y,bounds.right,y,turnDivider)
+    }
 
     /**
      * Page [index] as it will look once turned to - fitted the same way, with its markings -
@@ -1665,8 +1693,13 @@ class DrawingView @JvmOverloads constructor(
             canvas.drawRect(pageRect, pageEdge)
             val onPage = strokesByPage[index].orEmpty()
             StrokeRasteriser.colorFilter = pageFilter.filter
-            for (st in onPage) if (st.isHighlighter) StrokeRasteriser.draw(canvas, st)
-            for (st in onPage) if (!st.isHighlighter) StrokeRasteriser.draw(canvas, st)
+            val opacities = layerOpacities.asList()
+            fun visible(st: Stroke) = AnnotationLayers.mixedOpacity(st.layerMask, visibleLayerMask, opacities)
+            for (highlight in listOf(true,false)) for (st in onPage) if(st.isHighlighter==highlight) {
+                val level=visible(st) ?: continue
+                StrokeRasteriser.draw(canvas,if(level>=.999f)st else st.copy(opacity=st.opacity*level))
+            }
+            drawCircuit(canvas, index)
         }
         canvas.restore()
     }
@@ -2937,6 +2970,12 @@ class DrawingView @JvmOverloads constructor(
     internal fun peerMoved() {
         pageIndexDirty = true
         marksReplaced()
+        circuitInput.selection?.let { picked ->
+            val diagram = model.circuits[picked.page]?.diagram
+            val exists = if (picked.component) diagram?.components?.containsKey(picked.id)
+                else diagram?.wires?.containsKey(picked.id)
+            if (exists != true) clearCircuitSelection()
+        }
         if (live != null) updateNoteGridPreview()
         // A selection can name a mark the other view has since erased; it is only ever ids, so
         // it quietly selects nothing rather than anything wrong, but the count on the toolbar
@@ -3080,8 +3119,203 @@ class DrawingView @JvmOverloads constructor(
 
     private val tapSlopPx = 12f * resources.displayMetrics.density
 
+    private val circuitInput = CircuitInput()
+    private val circuitInk = mutableMapOf<Int, Pair<CircuitDiagram, List<Stroke>>>()
+    private val circuitChrome = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var circuitInGutter = false
+    var circuitTool: CircuitTool? = null
+        set(value) {
+            if (value == field) return
+            field = value
+            circuitInput.cancel()
+            if (value == null) clearCircuitSelection()
+            invalidate()
+        }
+    var circuitRouting = CircuitRouting.OCTILINEAR
+    var circuitAccent = Color.BLUE
+    /** Snap spacing in page points while editing circuits, or null to place freely. */
+    var circuitGrid: Float?
+        get() = circuitInput.grid
+        set(value) {
+            if (value == circuitInput.grid) return
+            circuitInput.grid = value
+            invalidate()
+        }
+    private val circuitGridDots = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private val circuitClip = android.graphics.Rect()
+    var onCircuitSelectionChanged: ((CircuitSelection?) -> Unit)? = null
+
+    fun circuitComponent(selection: CircuitSelection): CircuitComponent? =
+        model.circuits[selection.page]?.diagram?.components?.get(selection.id)
+
+    fun editCircuitComponent(selection: CircuitSelection, edit: (CircuitComponent) -> CircuitComponent) {
+        val circuit = model.circuits[selection.page]?.diagram ?: return
+        val before = circuit.components[selection.id] ?: return
+        applyCircuitEdit(selection.page, circuit.copy(components = circuit.components + (selection.id to edit(before))))
+    }
+
+    /** A copy of the selected part beside it, unwired and with the next free reference; the copy is selected. */
+    fun duplicateCircuitComponent(selection: CircuitSelection) {
+        val circuit = model.circuits[selection.page]?.diagram ?: return
+        val part = circuit.components[selection.id] ?: return
+        val step = 2 * (circuitGrid ?: 8f)
+        val id = java.util.UUID.randomUUID().toString()
+        val copy = part.copy(
+            position = CircuitPoint(part.position.x + step, part.position.y + step),
+            reference = if (part.kind.referencePrefix != null && part.reference.isNotBlank())
+                circuit.nextReference(part.kind) else part.reference
+        )
+        applyCircuitEdit(selection.page, circuit.copy(components = circuit.components + (id to copy)))
+        val picked = CircuitSelection(selection.page, id, true)
+        circuitInput.select(picked)
+        onCircuitSelectionChanged?.invoke(picked)
+        invalidate()
+    }
+
+    fun deleteCircuitSelection(selection: CircuitSelection) {
+        val circuit = model.circuits[selection.page]?.diagram ?: return
+        val edited = if (selection.component) circuit.withoutComponent(selection.id)
+            else circuit.withoutWire(selection.id)
+        clearCircuitSelection()
+        applyCircuitEdit(selection.page, edited)
+    }
+
+    private fun clearCircuitSelection() {
+        circuitInput.clearSelection()
+        onCircuitSelectionChanged?.invoke(null)
+        invalidate()
+    }
+
+    private fun applyCircuitEdit(page: Int, after: CircuitDiagram) {
+        val before = model.circuits[page]?.diagram ?: CircuitDiagram()
+        if (before == after) return
+        model.setCircuit(page, after)
+        growCanvasForAll(circuitInkOn(page))
+        recordOp(Op(emptyList(), emptyList(), circuit = InkModel.CircuitEdit(page, before, after)))
+        changed()
+    }
+
+    private fun circuitInkOn(page: Int): List<Stroke> {
+        val diagram = model.circuits[page]?.diagram ?: run { circuitInk.remove(page); return emptyList() }
+        circuitInk[page]?.takeIf { it.first === diagram }?.let { return it.second }
+        return diagram.asInk(page).also { circuitInk[page] = diagram to it }
+    }
+
+    /** Faint dots on the snap grid, over the part of the page in view, thinned out when zoomed far out. */
+    private fun drawCircuitGrid(canvas: Canvas, page: Int) {
+        val pitch = circuitGrid ?: return
+        val paper = paperOf(page) ?: return
+        if (!canvas.getClipBounds(circuitClip)) return
+        val scale = currentScale().coerceAtLeast(.01f)
+        var step = pitch
+        while (step * scale < 10f * resources.displayMetrics.density) step *= 2
+        val left = maxOf(paper.left, circuitClip.left.toFloat())
+        val top = maxOf(paper.top, circuitClip.top.toFloat())
+        val right = minOf(paper.right, circuitClip.right.toFloat())
+        val bottom = minOf(paper.bottom, circuitClip.bottom.toFloat())
+        if (left >= right || top >= bottom) return
+        val firstX = kotlin.math.ceil(left / step) * step
+        val firstY = kotlin.math.ceil(top / step) * step
+        val columns = ((right - firstX) / step).toInt() + 1
+        val rows = ((bottom - firstY) / step).toInt() + 1
+        if (columns <= 0 || rows <= 0 || columns.toLong() * rows > 40_000) return
+        val points = FloatArray(columns * rows * 2)
+        var i = 0
+        for (row in 0 until rows) for (column in 0 until columns) {
+            points[i++] = firstX + column * step
+            points[i++] = firstY + row * step
+        }
+        circuitGridDots.color = (circuitAccent and 0x00ffffff) or 0x55000000
+        circuitGridDots.strokeWidth = 2f * resources.displayMetrics.density / scale
+        canvas.drawPoints(points, circuitGridDots)
+    }
+
+    private fun drawCircuit(canvas: Canvas, page: Int) {
+        if (circuitTool != null) drawCircuitGrid(canvas, page)
+        val preview = circuitInput.preview?.takeIf { circuitInput.page == page }
+        val diagram = preview ?: model.circuits[page]?.diagram ?: return
+        val selection = circuitInput.selection?.takeIf { circuitTool != null && it.page == page }
+        val net = selection?.takeUnless { it.component }?.let { diagram.netOf(it.id) }
+        val selectedWires = net?.wires.orEmpty()
+        val selectedSymbol = selection?.takeIf { it.component }?.id
+        val ink = preview?.asInk(page) ?: circuitInkOn(page)
+        for (stroke in ink) {
+            val selected = (stroke.id.startsWith("circuit:wire:") &&
+                stroke.id.removePrefix("circuit:wire:") in selectedWires) ||
+                (selectedSymbol != null && (stroke.id.startsWith("circuit:symbol:$selectedSymbol:") ||
+                    stroke.id == "circuit:label:$selectedSymbol"))
+            StrokeRasteriser.draw(canvas, if (selected) stroke.copy(color = circuitAccent) else stroke)
+        }
+        if (circuitTool == null) return
+        val radius = 3f * resources.displayMetrics.density / currentScale().coerceAtLeast(.01f)
+        circuitChrome.color = circuitAccent
+        circuitChrome.style = Paint.Style.STROKE
+        circuitChrome.strokeWidth = radius / 2f
+        if (circuitTool == CircuitTool.Wire) {
+            for (component in diagram.components.values) {
+                for (index in component.kind.pins.indices) {
+                    component.pin(index)?.let { canvas.drawCircle(it.x, it.y, radius, circuitChrome) }
+                }
+            }
+        }
+        circuitChrome.style = Paint.Style.FILL
+        for (terminal in net?.terminals.orEmpty()) {
+            diagram.position(terminal)?.let { canvas.drawCircle(it.x, it.y, radius, circuitChrome) }
+        }
+        circuitChrome.style = Paint.Style.STROKE
+        val selectedWire = selection?.takeUnless { it.component }?.let { diagram.wires[it.id] } ?: return
+        for (endpoint in listOf(selectedWire.start, selectedWire.end)) {
+            diagram.position(endpoint)?.let { canvas.drawCircle(it.x, it.y, radius * 1.5f, circuitChrome) }
+        }
+    }
+
+    private fun circuitTouch(event: MotionEvent, plainDown: Boolean): Boolean {
+        val chosen = circuitTool ?: return false
+        val action = event.actionMasked
+        if (event.pointerCount > 1 || action == MotionEvent.ACTION_CANCEL) {
+            val owned = circuitInput.page != null || circuitInGutter
+            circuitInGutter = false
+            circuitInput.cancel()
+            if (owned) invalidate()
+            return owned && action == MotionEvent.ACTION_CANCEL
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (!plainDown || slots.isEmpty()) return false
+            toDoc(event.x, event.y)
+            val page = pageAtDoc(tmpPts[0], tmpPts[1])
+            val point = circuitPoint(page, event.x, event.y)
+            circuitInGutter = paperOf(page)?.contains(point.x, point.y) != true
+            if (circuitInGutter) return true
+            val radius = tapSlopPx / currentScale().coerceAtLeast(.01f)
+            circuitInput.down(page, model.circuits[page]?.diagram ?: CircuitDiagram(), point, radius, chosen, circuitRouting)
+            onCircuitSelectionChanged?.invoke(circuitInput.selection)
+            parent?.requestDisallowInterceptTouchEvent(true)
+        } else {
+            if (circuitInGutter) {
+                if (action == MotionEvent.ACTION_UP) circuitInGutter = false
+                return true
+            }
+            val page = circuitInput.page ?: return false
+            val point = circuitPoint(page, event.x, event.y)
+            if (action == MotionEvent.ACTION_MOVE) circuitInput.move(point)
+            if (action == MotionEvent.ACTION_UP) {
+                val result = circuitInput.up(point, model.circuits[page]?.diagram ?: CircuitDiagram())
+                if (result != null) applyCircuitEdit(page, result)
+                onCircuitSelectionChanged?.invoke(circuitInput.selection)
+            }
+        }
+        invalidate()
+        return true
+    }
+
+    private fun circuitPoint(page: Int, x: Float, y: Float): CircuitPoint {
+        toDoc(x, y)
+        val origin = originOf(page)
+        return CircuitPoint(tmpPts[0] - origin[0], tmpPts[1] - origin[1])
+    }
+
     fun strokesSnapshot(): List<Stroke> = ArrayList(strokes)
-    fun isEmpty(): Boolean = strokes.isEmpty()
+    fun isEmpty(): Boolean = model.isEmpty()
     fun canUndo() = undoStack.isNotEmpty()
     fun canRedo() = redoStack.isNotEmpty()
     fun selectionCount() = selection.size
@@ -3120,6 +3354,7 @@ class DrawingView @JvmOverloads constructor(
         abandonGridPreview()
         val op = undoStack.removeLastOrNull() ?: return
         removeMarks(op.added); strokes.addAll(op.removed)
+        op.circuit?.let { model.setCircuit(it.page, it.before); clearCircuitSelection() }
         op.canvasBefore?.let(::restoreGridCanvas)
         redoStack.add(op); clearSelection(); changed()
     }
@@ -3128,6 +3363,7 @@ class DrawingView @JvmOverloads constructor(
         abandonGridPreview()
         val op = redoStack.removeLastOrNull() ?: return
         removeMarks(op.removed); strokes.addAll(op.added)
+        op.circuit?.let { model.setCircuit(it.page, it.after); clearCircuitSelection() }
         op.canvasAfter?.let(::restoreGridCanvas)
         undoStack.add(op); clearSelection(); changed()
     }
@@ -3575,6 +3811,7 @@ class DrawingView @JvmOverloads constructor(
             strokesByPage[page].orEmpty()
                 .filter { it.kind != StrokeKind.IMAGE || it.imageId != null }
                 .forEach { StrokeRasteriser.draw(c, it) }
+            StrokeRasteriser.drawAll(c, circuitInkOn(page))
             StrokeRasteriser.colorFilter = previousFilter
             out
         }.getOrNull()
@@ -4233,6 +4470,7 @@ class DrawingView @JvmOverloads constructor(
                 vectorNs += System.nanoTime() - vectorStarted
             }
             drawnCount += onPage.size
+            drawCircuit(canvas, slot.index)
             live?.let { pts ->
                 if (pts.isNotEmpty() && livePage == slot.index) {
                     StrokeRasteriser.drawLive(canvas, liveStroke(pts))
@@ -4636,6 +4874,8 @@ class DrawingView @JvmOverloads constructor(
         val quickTool = event.getToolType(quickIndex)
         val quickStylus = quickTool == MotionEvent.TOOL_TYPE_STYLUS ||
             quickTool == MotionEvent.TOOL_TYPE_ERASER
+        if(action==MotionEvent.ACTION_POINTER_DOWN || action==MotionEvent.ACTION_DOWN &&
+            (quickStylus || configFor(InputMode.TOUCH).tool!=Tool.PAN)) com.inkslate.core.Perform.dismissPreview()
         val quickButton = if (quickStylus) buttonIndexOf(event.buttonState) else 0
         if (action == MotionEvent.ACTION_DOWN && quickButton > 0 &&
             actionForButton(quickButton) == StylusButtonAction.QUICK_WHEEL
@@ -4661,6 +4901,7 @@ class DrawingView @JvmOverloads constructor(
             }
             return true
         }
+        if (circuitTouch(event, quickButton == 0 && quickTool != MotionEvent.TOOL_TYPE_ERASER)) return true
 
         boxPress?.let { press -> handleBoxPress(event, press); return true }
         pressedGridControl?.let { control ->

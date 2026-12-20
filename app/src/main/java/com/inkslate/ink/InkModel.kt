@@ -2,6 +2,8 @@ package com.inkslate.ink
 
 import com.inkslate.data.StrokeIdGen
 import com.inkslate.core.InkCanvas
+import com.inkslate.core.CircuitDiagram
+import com.inkslate.core.CircuitPage
 
 /**
  * One document's marks, and the history of changes to them.
@@ -22,10 +24,15 @@ class InkModel(var ids: StrokeIdGen = StrokeIdGen("local")) {
         val added: List<Stroke>,
         val removed: List<Stroke>,
         val canvasBefore: InkCanvas? = null,
-        val canvasAfter: InkCanvas? = null
+        val canvasAfter: InkCanvas? = null,
+        val circuit: CircuitEdit? = null
     )
 
+    data class CircuitEdit(val page: Int, val before: CircuitDiagram, val after: CircuitDiagram)
+
     val strokes = ArrayList<Stroke>()
+    var circuits: Map<Int, CircuitPage> = emptyMap()
+        private set
     val undoStack = ArrayList<Op>()
     val redoStack = ArrayList<Op>()
 
@@ -50,9 +57,10 @@ class InkModel(var ids: StrokeIdGen = StrokeIdGen("local")) {
     }
 
     /** Replace everything - a document opened, or read again - and start the history afresh. */
-    fun setStrokes(list: List<Stroke>) {
+    fun setStrokes(list: List<Stroke>, circuitPages: Map<Int, CircuitPage> = emptyMap()) {
         strokes.clear()
         strokes.addAll(list)
+        circuits = circuitPages
         // Avoid a second full list allocation while a large document is becoming interactive.
         ids.seedFrom(list.asSequence().map { it.id })
         undoStack.clear()
@@ -60,8 +68,14 @@ class InkModel(var ids: StrokeIdGen = StrokeIdGen("local")) {
         moved(null)
     }
 
+    fun setCircuit(page: Int, diagram: CircuitDiagram) {
+        val previous = circuits[page]
+        val updated = maxOf(System.currentTimeMillis(), (previous?.updatedUtc ?: 0) + 1)
+        circuits = circuits + (page to CircuitPage(diagram, updated, ids.deviceTag))
+    }
+
     fun snapshot(): List<Stroke> = ArrayList(strokes)
-    fun isEmpty(): Boolean = strokes.isEmpty()
+    fun isEmpty(): Boolean = strokes.isEmpty() && circuits.values.all { it.diagram.isEmpty }
     fun canUndo() = undoStack.isNotEmpty()
     fun canRedo() = redoStack.isNotEmpty()
 }

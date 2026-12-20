@@ -12,6 +12,11 @@ import org.apache.pdfbox.pdmodel.font.Standard14Fonts
 import org.apache.pdfbox.pdmodel.graphics.blend.BlendMode
 import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import org.apache.pdfbox.util.Matrix
+import java.awt.Font
+import java.awt.font.FontRenderContext
+import java.awt.font.TextLayout
+import java.awt.geom.AffineTransform
+import java.awt.geom.PathIterator
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -412,6 +417,10 @@ object DocumentIO {
     private fun drawText(cs: PDPageContentStream, s: Stroke) {
         val p = s.points.firstOrNull() ?: return
         val body = s.text?.takeIf { it.isNotEmpty() } ?: return
+        if (s.id.startsWith("circuit:label:")) {
+            drawCircuitLabel(cs, s)
+            return
+        }
         val font = fontFor(s)
         val size = max(1f, s.textSize)
 
@@ -454,6 +463,32 @@ object DocumentIO {
                 cs.endText()
             }
             y += set.size * s.lineSpacing
+        }
+    }
+
+    private fun drawCircuitLabel(cs: PDPageContentStream, stroke: Stroke) {
+        val context = FontRenderContext(null, true, true)
+        val font = Font(Font.SANS_SERIF, Font.PLAIN, 1).deriveFont(stroke.textSize)
+        val text = stroke.setText { if (it.isEmpty()) 0f else TextLayout(it, font, context).advance }
+        val fitted = font.deriveFont(text.size)
+        var baseline = text.box.top + stroke.padding + fitted.getLineMetrics("Ω", context).ascent
+        val xy = FloatArray(2)
+        for ((index, line) in text.lines.withIndex()) {
+            if (line.isNotEmpty() && line.any { !it.isWhitespace() }) {
+                val left = text.box.left + stroke.padding + text.offsets[index]
+                val transform = AffineTransform.getTranslateInstance(left.toDouble(), baseline.toDouble())
+                val path = TextLayout(line, fitted, context).getOutline(transform).getPathIterator(null, 0.05)
+                while (!path.isDone) {
+                    when (path.currentSegment(xy)) {
+                        PathIterator.SEG_MOVETO -> cs.moveTo(xy[0], xy[1])
+                        PathIterator.SEG_LINETO -> cs.lineTo(xy[0], xy[1])
+                        PathIterator.SEG_CLOSE -> cs.closePath()
+                    }
+                    path.next()
+                }
+                cs.fillEvenOdd()
+            }
+            baseline += text.size * stroke.lineSpacing
         }
     }
 

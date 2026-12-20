@@ -118,15 +118,19 @@ object PageStructure {
         require(doc.layout == change.from) { "Cannot apply a change from ${change.from} to ${doc.layout}" }
         val copies = HashMap<Int, Int>()
         val pages = LinkedHashMap<String, List<Stroke>>()
+        val circuits = LinkedHashMap<Int, CircuitPage>()
         for ((index, page) in change.pages.withIndex()) {
             if (page.source < 0) continue
             val occurrence = copies[page.source] ?: 0
             copies[page.source] = occurrence + 1
             val strokes = doc.strokesOn(page.source)
-            if (strokes.isEmpty()) continue
             val size = change.sourceSizes.getOrNull(page.source)
                 ?: doc.pageSizes.getOrNull(page.source)
                 ?: InkDocument.PageSize(612f, 792f)
+            doc.circuits[page.source]?.let {
+                circuits[index] = it.copy(diagram = it.diagram.turnedWithPage(page.turns, size.w, size.h))
+            }
+            if (strokes.isEmpty()) continue
             // Turning the page without turning what is written on it would leave the marks beside
             // the work rather than on it. The time a mark was last changed is kept, so that an edit
             // made anywhere after the rearrangement still outranks this copy of it.
@@ -171,6 +175,7 @@ object PageStructure {
 
         return doc.copy(
             pages = pages,
+            circuits = circuits,
             pageSizes = change.sizes.ifEmpty { doc.pageSizes },
             bookmarks = bookmarks,
             pageCrops = change.pages.mapIndexedNotNull { index, page ->

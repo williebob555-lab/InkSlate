@@ -66,7 +66,7 @@ object DocumentExport {
                 UnsupportedOperationException("Only PDFs can be exported this way")
             )
         }
-        if (doc.totalStrokes == 0) return SaveResult.NothingToDo
+        if (!doc.hasVisualInk && doc.circuits.isEmpty()) return SaveResult.NothingToDo
 
         val overwrite = settings.mode == SaveMode.OVERWRITE
         val target = if (overwrite) source else copyTargetFor(source, settings)
@@ -243,7 +243,7 @@ object DocumentExport {
                         cs.saveGraphicsState()
                         // Ink on a picture is stored in its pixels, top-left origin.
                         cs.transform(Matrix(1f, 0f, 0f, -1f, 0f, h))
-                        doc.strokesOn(0)
+                        doc.visualStrokesOn(0)
                             .sortedBy { if (it.isHighlighter) 0 else 1 }
                             .forEach { DocumentIO.drawInto(cs, it) }
                         cs.restoreGraphicsState()
@@ -295,7 +295,7 @@ object DocumentExport {
                 (page.cosObject.getDictionaryObject(COSName.ANNOTS) as? COSArray)
                     ?.let { removeOurAnnotations(it) }
 
-                val strokes = doc.strokesOn(index)
+                val strokes = doc.visualStrokesOn(index)
                 writeLinks(page, strokes, displayToUser(pdf, index))
                 if (strokes.isEmpty()) continue
                 val ordered = strokes.sortedBy { if (it.isHighlighter) 0 else 1 }

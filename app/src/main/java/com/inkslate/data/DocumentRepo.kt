@@ -411,7 +411,7 @@ class DocumentRepo(private val context: Context) {
             // known: a page with none of our marks and no ink on it is already right, whatever
             // the rest of the book is doing. Only the pages that carry a mark, or want one, need
             // touching - which is what stops the first save of a textbook rebuilding all of it.
-            val blank = pageSignature(stamped.copy(pages = emptyMap()), 0)
+            val blank = pageSignature(stamped.copy(pages = emptyMap(), circuits = emptyMap()), 0)
             opened.savedSignatures = (0 until opened.pageCount)
                 .filter { it !in annotated }
                 .associateWith { blank }
@@ -457,7 +457,7 @@ class DocumentRepo(private val context: Context) {
         // Only when the pages show it too: a payload with no marks on the pages is a document that
         // still needs writing out for every other reader.
         if (opened.savedInk == null && fileInk != null && copies.folded.isEmpty() &&
-            (inspected.bakedVisible || fileInk.totalStrokes == 0) &&
+            (inspected.bakedVisible || !fileInk.hasVisualInk) &&
             com.inkslate.core.peer.PeerSync.holdsEverythingIn(fileInk, stamped)
         ) {
             opened.savedSignatures = pageSignatures(stamped, opened.pageCount)
@@ -803,7 +803,7 @@ class DocumentRepo(private val context: Context) {
     private fun boundedCanvasForExport(ink: InkDocument): com.inkslate.core.InkCanvas? {
         val canvas = ink.canvas ?: return null
         if (!canvas.isUnbounded) return canvas
-        val strokes = ink.strokesOn(0)
+        val strokes = ink.visualStrokesOn(0)
         if (strokes.isEmpty()) {
             return canvas.copy(unbounded = false)
         }
@@ -1189,7 +1189,7 @@ class DocumentRepo(private val context: Context) {
         // pasted images live beside the document; the exporter needs a way to find them
         val store = ImageStore(doc.file)
         InkExporter.imageResolver = { id -> store.load(id) }
-        if (ink.totalStrokes == 0) {
+        if (!ink.hasVisualInk && ink.circuits.isEmpty()) {
             // Said only when a person asked for the save: the background writes of every open
             // song (preloaded ones included) ask every few seconds, and filled the log with this.
             if (recordHistory) EventLog.info("export", "${doc.file.name}: nothing drawn, nothing to save")
@@ -1366,7 +1366,8 @@ class DocumentRepo(private val context: Context) {
         // handwriting, and nothing downstream would ever notice.
         val lengthBeforeAppend = if (append) doc.file.length() else -1L
         if (isPdf && payload != null && result.isSuccess && (patch || append)) {
-            val expectAnnotated = written.filter { ink.strokesOn(it).isNotEmpty() }.toSet()
+            val expectAnnotated = written.filter { ink.strokesOn(it).isNotEmpty() ||
+                ink.circuits[it]?.diagram?.isEmpty == false }.toSet()
             // An append is checked by reading the end of the file, which is where it just put the
             // handwriting. Opening the document instead cost as much as the save did, and it
             // answers a narrower question than it appears to: what an append can get wrong is
