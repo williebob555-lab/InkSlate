@@ -50,6 +50,7 @@ class ViewerCleanEntryTest {
             val root=tmp.newFolder(name)
             val file=File(root,"score.pdf").apply {writeText("%PDF-1.4\nfixture\n%%EOF")}
             val state=SheetsState(Platform(root))
+            state.shelf.useCompact(false) // detailed Reading quick tab under test
             state.change {addSong("Score",listOf(Part(file=file.name,instrument="flute")))}
             state.current=state.library!!.songs.first {it.title=="Score"}
             state.currentPath=file.absolutePath;state.pageShown=0 to 1

@@ -57,6 +57,7 @@ class ViewerTimingEntryTest {
         state.stripCollapsed=false
         state.readMusic=false // No real PDF/recognition worker in an entry-point regression.
         state.shelf.chooseView(MusicDockView.SHELF)
+        state.shelf.useCompact(false) // detailed Timing tabs under test
         return state to platform
     }
 

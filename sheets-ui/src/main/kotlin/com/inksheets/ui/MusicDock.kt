@@ -73,7 +73,9 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
         val viewportHeight=maxHeight
         val portrait=viewportHeight>=viewportWidth
         val annotation=Perform.isOn!=null && !Perform.on(PerformAction.FULLSCREEN)
-        val essentials=annotation && maxHeight<340.dp && !state.shelf.compact
+        // A squeezed annotation layout keeps the essentials row in both modes; compact shortcuts
+        // would otherwise fold into a sliver too narrow for their labels.
+        val essentials=annotation && maxHeight<340.dp
         val category=state.expandedMusicCategory
         val configuredWidgets=state.shelf.order.filter { it!=ShelfWidget.SETTINGS && it !in state.shelf.hidden && (it!=ShelfWidget.SCORE ||state.readMusic) && (it!=ShelfWidget.SESSION || state.companion.leading || state.companion.following!=null) }+ShelfWidget.SETTINGS
         val workspace=expanded && !essentials && !panels.open && !SelfRecorder.recording &&
@@ -253,7 +255,8 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                 }
                 if(expanded && !rail && categoryCompact && (state.companion.leading || state.companion.following!=null)) SessionQuickActions(state,quick=true)
                 if(showLiveStatus) {
-                    if(compact) ActiveTools(state,position) else MusicLiveStatus(state,position)
+                    // Reading shows its progress text in both modes: automation must stay visible.
+                    if(compact && Transcriber.busy==null) ActiveTools(state,position) else MusicLiveStatus(state,position)
                 }
                 if(!expanded && showLiveStatus) state.edgeNotice?.let { Text(it,style=MaterialTheme.typography.labelSmall) }
                 if(!expanded && !showLiveStatus) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {

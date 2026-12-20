@@ -19,13 +19,15 @@ internal fun AnnotationCategory(state: SheetsState) {
     FittedTools(listOf(
         Shortcut("Pen",Icons.Default.Edit,Perform.on(PerformAction.PEN)){Perform.run(PerformAction.PEN)},
         Shortcut("Highlight",Icons.Default.BorderColor,Perform.on(PerformAction.HIGHLIGHTER)){Perform.run(PerformAction.HIGHLIGHTER)},
-        Shortcut("Erase",Icons.Default.CleaningServices,Perform.on(PerformAction.ERASER)){Perform.run(PerformAction.ERASER)},
+        Shortcut("Erase",Icons.Default.CleaningServices,Perform.on(PerformAction.ERASER),"Eraser"){Perform.run(PerformAction.ERASER)},
         Shortcut("Undo",Icons.AutoMirrored.Filled.Undo){Perform.run(PerformAction.UNDO)},
         Shortcut("Redo",Icons.AutoMirrored.Filled.Redo){Perform.run(PerformAction.REDO)},
-        Shortcut(if(toolsOut)"Hide tools" else "All tools",Icons.Default.Construction,toolsOut){Perform.run(PerformAction.FULLSCREEN)},
-        Shortcut(if(marked)"Unmark" else "Bookmark",Icons.Default.Bookmark,marked){state.toggleBookmark()},
-        Shortcut("To setlist",Icons.AutoMirrored.Filled.PlaylistAdd){adding=true},
-        Shortcut("Clear marks",Icons.Default.DeleteOutline){state.clearingMarks=true}
+        Shortcut(if(toolsOut)"Hide tools" else "All tools",if(toolsOut)Icons.Default.Close else Icons.Default.Construction,toolsOut,
+            if(toolsOut)"Hide the full annotation toolbar" else "Open the full annotation toolbar"){Perform.run(PerformAction.FULLSCREEN)},
+        Shortcut(if(marked)"Unmark" else "Bookmark",if(marked)Icons.Default.Bookmark else Icons.Default.BookmarkBorder,marked,
+            if(marked)"Remove bookmark from this page" else "Bookmark this page"){state.toggleBookmark()},
+        Shortcut("To setlist",Icons.AutoMirrored.Filled.PlaylistAdd,description="Add this page to a setlist"){adding=true},
+        Shortcut("Clear marks",Icons.Default.DeleteOutline,description="Clear markings"){state.clearingMarks=true}
     ))
     if(adding) SetlistChooserDialog(state,onChosen={ setlist ->
         adding=false

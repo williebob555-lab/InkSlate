@@ -200,6 +200,7 @@ class RecordingAndStatusTest {
     }
     @Test fun `finishing a reading immediately enables score controls and clears unread status`() {
         val (state,_)=setup("read-transition")
+        state.shelf.useCompact(false) // detailed layout under test
         var read:com.inksheets.core.omr.Score?=null
         state.readMusic=true
         ScoreTools.install(state)
@@ -247,6 +248,7 @@ class RecordingAndStatusTest {
     @Test fun `active music status is reserved clear of notation at every size`() {
         for ((size, w, h) in UiAudit.SIZES) {
             val (state, p) = setup("active-$size")
+            state.shelf.useCompact(false) // detailed status wording under test
             try {
                 Recording.play(state, state.current!!.audio.first(), state.current)
                 Listener.active = true; Ears.deaf = false

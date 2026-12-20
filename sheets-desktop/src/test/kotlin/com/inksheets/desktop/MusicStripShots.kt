@@ -73,6 +73,7 @@ class MusicStripShots {
         File(root, "Band").mkdirs()
         File(root, "Band/Tune - Trumpet.pdf").writeText("x")
         val state = SheetsState(Stand(root))
+        state.shelf.useCompact(false) // detailed layout under test
         state.readMusic = true
         state.listenTurns = true
         state.stripCollapsed = false

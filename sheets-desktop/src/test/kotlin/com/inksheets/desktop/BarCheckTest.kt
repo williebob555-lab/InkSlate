@@ -42,6 +42,8 @@ class BarCheckTest {
         SimulatedTouch.on = false
         ScoreTools.scoreSource = null
         ScoreTools.endCheck()
+        // Review stays a shared tool choice; leave it put away for the next test.
+        if (ScoreTools.tool == ScoreTools.Tool.CHECK) ScoreTools.choose(ScoreTools.Tool.CHECK)
         AppFlavor.home = null; AppFlavor.paneOverlay = null; AppFlavor.onHomeShown = null; AppFlavor.onHome = null; AppFlavor.settingsSection = null
         AppFlavor.musicView = false; AppFlavor.studioRailDp = 0f; AppFlavor.musicShelfDp = 0f; AppFlavor.musicLaneDp = 0f; AppFlavor.fingerPans = false; AppFlavor.alwaysFullscreen = false
     }
@@ -59,7 +61,7 @@ class BarCheckTest {
         val reading = Recognizer().read(ink, 0)
         val score = Score(reading.measures, 1, listOf(ink.width))
         ScoreTools.scoreSource = { if (it == part.absolutePath) score else null }
-        val sheets = installInkSheets { it.setPref("sheets_library", lib.absolutePath); it.setPref("sheets_strip_collapsed", "false"); it.setPref("sheets_read_music", "true") }
+        val sheets = installInkSheets { it.setPref("sheets_compact_dock", "false"); it.setPref("sheets_library", lib.absolutePath); it.setPref("sheets_strip_collapsed", "false"); it.setPref("sheets_read_music", "true") }
         val home = AppFlavor.home!!
         var openFile: ((File) -> Unit)? = null
         AppFlavor.home = { open, settings -> openFile = open; home(open, settings) }
@@ -156,7 +158,7 @@ class BarCheckTest {
         val score = Score(reading.measures, 1, listOf(ink.width))
         val sure = score.measures.first { it.sure && it.bars == 1 }.number
         ScoreTools.scoreSource = { if (it == part.absolutePath) score else null }
-        val sheets = installInkSheets { it.setPref("sheets_library", lib.absolutePath); it.setPref("sheets_strip_collapsed", "false"); it.setPref("sheets_read_music", "true") }
+        val sheets = installInkSheets { it.setPref("sheets_compact_dock", "false"); it.setPref("sheets_library", lib.absolutePath); it.setPref("sheets_strip_collapsed", "false"); it.setPref("sheets_read_music", "true") }
         val home = AppFlavor.home!!
         var openFile: ((File) -> Unit)? = null
         AppFlavor.home = { open, settings -> openFile = open; home(open, settings) }

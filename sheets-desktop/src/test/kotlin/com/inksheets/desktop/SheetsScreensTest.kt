@@ -159,6 +159,7 @@ class SheetsScreensTest {
     fun `the action strip sits over the page and runs pedal actions`() {
         val root = tmp.newFolder("Music")
         val state = SheetsState(FakePlatform(root))
+        state.shelf.useCompact(false) // detailed layout under test
         state.homeInFront = false
         val ran = ArrayList<com.inkslate.core.PerformAction>()
         com.inkslate.core.Perform.document = { ran += it; true }
@@ -202,6 +203,7 @@ class SheetsScreensTest {
     fun `playback mode has a persistent shelf transport playing or paused until put away`() {
         val root = tmp.newFolder("Music")
         val state = SheetsState(FakePlatform(root))
+        state.shelf.useCompact(false) // detailed layout under test
         val player = FakePlayer()
         state.homeInFront = false
         com.inksheets.ui.Recording.player = player
@@ -249,6 +251,7 @@ class SheetsScreensTest {
     fun `on a short screen every strip button is on screen, none scrolled away`() {
         val root = tmp.newFolder("Music")
         val state = SheetsState(FakePlatform(root))
+        state.shelf.useCompact(false) // detailed layout under test
         state.homeInFront = false
         state.setStripActions(com.inkslate.core.PerformAction.entries.toList())
         runDesktopComposeUiTest(width = 1000, height = 420) {

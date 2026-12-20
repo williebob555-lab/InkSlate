@@ -46,6 +46,7 @@ class BookmarkRemovalTest {
         val root=tmp.newFolder("reader")
         val file=File(root,"nocturne.pdf").apply {writeText("fixture")}
         val state=SheetsState(Platform(root))
+        state.shelf.useCompact(false) // detailed layout under test
         lateinit var song:Song
         state.change {song=addSong("Nocturne",listOf(Part(id="part",file=file.name)))}
         state.current=song;state.currentPath=file.absolutePath;state.pageShown=1 to 4

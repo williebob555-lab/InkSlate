@@ -56,7 +56,7 @@ class MusicStripClickTest {
         assumeTrue(src.isFile)
         val lib = File("build/strip-click-library").apply { deleteRecursively(); mkdirs() }
         val part = File(lib, src.name).also { src.copyTo(it) }
-        val sheets = installInkSheets { it.setPref("sheets_library", lib.absolutePath); it.setPref("sheets_read_music", "true"); it.setPref("sheets_strip_collapsed", "false") }
+        val sheets = installInkSheets { it.setPref("sheets_compact_dock", "false"); it.setPref("sheets_library", lib.absolutePath); it.setPref("sheets_read_music", "true"); it.setPref("sheets_strip_collapsed", "false") }
         val home = AppFlavor.home!!
         var openFile: ((File) -> Unit)? = null
         AppFlavor.home = { open, settings -> openFile = open; home(open, settings) }
