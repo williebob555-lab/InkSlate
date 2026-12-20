@@ -1,5 +1,13 @@
 package com.inkslate.desktop
 
+import com.inkslate.core.boundsOf
+import com.inkslate.core.extract
+import com.inkslate.core.moved
+import com.inkslate.core.pickAt
+import com.inkslate.core.pickWhere
+import com.inkslate.core.touchedBy
+import com.inkslate.core.without
+
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -181,7 +189,9 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
     onCarry: (Carry?) -> Unit = {},
     overClipboard: (Offset?) -> Boolean = { false },
     /** Text open in a box over the page, which a press beside the box must not find again. */
-    hiddenId: String? = null
+    hiddenId: String? = null,
+    /** The document's circuits, for circuit mode and for the select tool and eraser to act on. */
+    circuits: CircuitHost? = null
 ) {
     // The pen the action names, if it names one. Moving the page or erasing keeps whatever pen is
     // in hand, so an erase is the width of the pen doing it.
@@ -242,6 +252,35 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             return
         }
     }
+
+    // Circuit mode: the press places, wires or edits circuit parts, with the shared circuit input.
+    val circuitTool = circuits?.tool()
+    if (circuitTool != null && forced == null) {
+        val input = circuits.input
+        val before = circuits.get(index)
+        input.color = cfg.color
+        input.width = com.inkslate.core.circuitWidthFor(cfg.strokeWidth)
+        input.down(index, before, com.inkslate.core.CircuitPoint(px, py), TAP_SLOP / scale, circuitTool, circuits.routing())
+        circuits.onCircuitSelection(input.selection)
+        circuits.preview(index, input.preview)
+        val end = dragUntilRelease(down.position) { change, _ ->
+            val n = toPage(change.position)
+            input.move(com.inkslate.core.CircuitPoint(n.x, n.y))
+            circuits.preview(index, input.preview)
+        }
+        val n = toPage(end)
+        val result = input.up(com.inkslate.core.CircuitPoint(n.x, n.y), circuits.get(index))
+        circuits.preview(index, null)
+        if (result != null && result != before) {
+            circuits.set(index, result)
+            onCommitted(Op(emptyList(), emptyList(), com.inkslate.core.CircuitEdit(index, before, result)))
+        }
+        circuits.onCircuitSelection(input.selection)
+        return
+    }
+
+    /** The circuit parts and wires picked with the select tool on this page, if any. */
+    val circuitPick = circuits?.pick()?.takeIf { it.first == index }?.second
 
     /**
      * Drag one of the selection's handles, and build a stamp again at its new size when let go.
@@ -346,9 +385,11 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
      * Ink is stored against a page and clipped to it, so without the second half anything dragged
      * across to a neighbour disappeared at the edge and stayed disappeared.
      */
-    suspend fun AwaitPointerEventScope.carry(chosen: List<Stroke>) {
+    suspend fun AwaitPointerEventScope.carry(chosen: List<Stroke>, picked: com.inkslate.core.CircuitPick? = null) {
         var current = chosen
         var at = down.position
+        val circuitBefore = picked?.let { circuits?.get(index) }
+        var circuitNow = circuitBefore
         // The scrolling that asks for this runs on the frame clock, and gets one more turn after
         // the drop. Following then would put everything back on the page it was just taken off.
         var holding = true
@@ -361,6 +402,10 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             val now = System.currentTimeMillis()
             current = chosen.map { it.movedBy(n.x - px, n.y - py, now) }
             strokes.applyEdit(chosen, current)
+            if (circuitBefore != null && picked != null) {
+                circuitNow = circuitBefore.moved(picked, n.x - px, n.y - py)
+                circuits?.set(index, circuitNow!!)
+            }
         }
         var held: Carry? = null
         val cut: Boolean
@@ -382,13 +427,23 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             onCarry(null)
         }
         if (cut) {
-            com.inkslate.editor.ClipboardHistory.put(chosen)
+            com.inkslate.editor.ClipboardHistory.put(chosen, picked?.let { circuitBefore?.extract(it) })
             strokes.applyEdit(current, emptyList())
-            onCommitted(Op.removed(chosen))
+            val circuitCut = if (circuitBefore != null && picked != null) {
+                val after = circuitBefore.without(picked)
+                circuits?.set(index, after)
+                com.inkslate.core.CircuitEdit(index, circuitBefore, after)
+            } else null
+            onCommitted(Op(chosen, emptyList(), circuitCut))
             onSelection(emptySet())
             return
         }
-        if (current === chosen) return
+        val circuitMove = if (circuitBefore != null && circuitNow != null && circuitNow != circuitBefore)
+            com.inkslate.core.CircuitEdit(index, circuitBefore, circuitNow!!) else null
+        if (current === chosen) {
+            circuitMove?.let { onCommitted(Op(emptyList(), emptyList(), it)) }
+            return
+        }
         val frame = current.unionBounds()
         if (frame != null) {
             val from = slot.fromInk(0f, 0f)
@@ -403,7 +458,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                 }
             }
         }
-        onCommitted(Op(chosen, current))
+        onCommitted(Op(chosen, current, circuitMove))
     }
 
     /** True once the press has moved far enough to be a drag; false if it was let go first. */
@@ -623,9 +678,16 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             // existence.
             val originals = LinkedHashMap<String, Stroke>()
             val minted = LinkedHashSet<String>()
+            val circuitBefore = circuits?.get(index)?.takeUnless { it.isEmpty }
 
             fun eraseAt(p: Offset) {
                 val r = cfg.eraserRadius
+                // Circuit parts and wires the eraser touches go whole.
+                if (circuitBefore != null) {
+                    val current = circuits.get(index)
+                    val touched = current.touchedBy(com.inkslate.core.CircuitPoint(p.x, p.y), r)
+                    if (!touched.isEmpty) circuits.set(index, current.without(touched))
+                }
                 val hits = strokes.filter { it.pageIndex == index && it.hitTest(p.x, p.y, r) }
                 for (hit in hits) {
                     val replacement =
@@ -640,18 +702,23 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
 
             eraseAt(start)
             dragUntilRelease(down.position) { change, _ -> eraseAt(toPage(change.position)) }
-            if (originals.isNotEmpty()) {
-                onCommitted(Op(originals.values.toList(), strokes.filter { it.id in minted }))
+            val circuitAfter = circuitBefore?.let { circuits?.get(index) }
+            val circuitErased = if (circuitBefore != null && circuitAfter != null && circuitAfter != circuitBefore)
+                com.inkslate.core.CircuitEdit(index, circuitBefore, circuitAfter) else null
+            if (originals.isNotEmpty() || circuitErased != null) {
+                onCommitted(Op(originals.values.toList(), strokes.filter { it.id in minted }, circuitErased))
             }
         }
 
         inHand == Tool.SELECT -> {
             val chosen = strokes.filter { it.id in selection }
-            val box = chosen.unionBounds()
+            val circuitBox = circuitPick?.let { pick -> circuits?.get(index)?.boundsOf(pick) }
+                ?.let { InkBox(it[0], it[1], it[2], it[3]) }
+            val box = chosen.unionBounds().let { b -> if (b == null) circuitBox else if (circuitBox == null) b else b.union(circuitBox) }
             val end = endUnderPress(chosen)
             // The frame and the handle being dragged travel together, so having one is having both.
             // A lone line has ends instead of a frame, so it has no frame handles.
-            val grabbed = box?.takeIf { com.inkslate.core.Stamps.endsOf(chosen) == null }?.let { b ->
+            val grabbed = box?.takeIf { circuitPick == null && com.inkslate.core.Stamps.endsOf(chosen) == null }?.let { b ->
                 handleAt(b, px, py, HANDLE_TOUCH / scale)?.let { b to it }
             }
             when {
@@ -662,7 +729,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                     dragHandle(frame, handle, chosen)
                 }
 
-                box != null && box.expanded(4f / scale).contains(px, py) -> carry(chosen)
+                box != null && box.expanded(4f / scale).contains(px, py) -> carry(chosen, circuitPick)
 
                 else -> {
                     // A tap picks the topmost thing under it; a drag boxes, or draws a ring.
@@ -686,6 +753,7 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                             onMarquee(InkBox.of(px, py, n.x, n.y))
                         }
                     }
+                    val diagram = circuits?.get(index)
                     if (dragged && tools.lassoSelect) {
                         onSelection(
                             if (ring.size >= 6) {
@@ -696,17 +764,20 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
                                 emptySet()
                             }
                         )
+                        if (ring.size >= 6) circuits?.onPick(index, diagram?.pickWhere { ringHolds(ring, it.x, it.y) })
                     } else if (dragged) {
                         val n = toPage(end)
                         val area = InkBox.of(px, py, n.x, n.y)
                         onSelection(
                             Stamps.selectionIds(strokes, strokes.filter { it.pageIndex == index && it.insideBox(area) })
                         )
+                        circuits?.onPick(index, diagram?.pickWhere { it.x in area.left..area.right && it.y in area.top..area.bottom })
                     } else {
                         val hit = strokes.lastOrNull {
                             it.pageIndex == index && it.hitTest(px, py, TAP_SLOP / scale)
                         }
                         onSelection(Stamps.selectionIds(strokes, listOfNotNull(hit)))
+                        if (hit == null) circuits?.onPick(index, diagram?.pickAt(com.inkslate.core.CircuitPoint(px, py), TAP_SLOP / scale))
                     }
                     onMarquee(null)
                     onLasso(null)
@@ -968,6 +1039,18 @@ private const val PLACE_SLOP = 6f
  * Where a click at [x], [y] puts a stamp: centred on it, at the size it was last used at, or at a
  * size that suits a page [pageWidth] by [pageHeight] when it has not been used yet.
  */
+/** Whether ([x], [y]) is inside a ring given as x, y pairs. */
+internal fun ringHolds(ring: List<Float>, x: Float, y: Float): Boolean {
+    var inside = false
+    var j = ring.size - 2
+    for (i in ring.indices step 2) {
+        val xi = ring[i]; val yi = ring[i + 1]; val xj = ring[j]; val yj = ring[j + 1]
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
+        j = i
+    }
+    return inside
+}
+
 internal fun placementBox(
     kind: com.inkslate.core.Stamps.Kind,
     o: com.inkslate.core.Stamps.StampOptions,

@@ -3,16 +3,24 @@ package com.inkslate.editor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.inkslate.core.CircuitDiagram
 import com.inkslate.core.Stroke
+import com.inkslate.core.asInk
 import kotlin.math.abs
 
-/** One immutable selection. Page location, edit IDs and stamp group IDs change on paste. */
-class InkClip internal constructor(val strokes: List<Stroke>) {
-    val bounds = strokes.map { it.boundsBox() }.reduce { a, b -> a.union(b) }
-    val paintOrder = strokes.sortedBy { !it.isHighlighter }
+/**
+ * One immutable selection. Page location, edit IDs and stamp group IDs change on paste.
+ * [circuit] holds circuit parts and wires copied with it, in the page coordinates they came from.
+ */
+class InkClip internal constructor(val strokes: List<Stroke>, val circuit: CircuitDiagram? = null) {
+    /** What the clip looks like: its ink, then its circuit drawn the way the page draws it. */
+    val paintOrder = strokes.sortedBy { !it.isHighlighter } + (circuit?.asInk(0).orEmpty())
+    val bounds = paintOrder.map { it.boundsBox() }.reduce { a, b -> a.union(b) }
 
     internal fun matches(other: InkClip): Boolean {
         if (strokes.size != other.strokes.size) return false
+        if ((circuit == null) != (other.circuit == null)) return false
+        if (circuit != null && circuit != other.circuit) return false
         val dx = bounds.left - other.bounds.left
         val dy = bounds.top - other.bounds.top
         val groups = mutableMapOf<String, String>()
@@ -45,9 +53,10 @@ object ClipboardHistory {
         private set
     val latest get() = entries.firstOrNull()
 
-    fun put(strokes: List<Stroke>) {
-        if (strokes.isEmpty()) return
-        val next = InkClip(strokes.toList())
+    fun put(strokes: List<Stroke>, circuit: CircuitDiagram? = null) {
+        val parts = circuit?.takeUnless { it.isEmpty }
+        if (strokes.isEmpty() && parts == null) return
+        val next = InkClip(strokes.toList(), parts)
         entries = (listOf(next) + entries.filterNot { it.matches(next) }).take(LIMIT)
     }
 

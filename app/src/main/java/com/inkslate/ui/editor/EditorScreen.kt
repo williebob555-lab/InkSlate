@@ -114,6 +114,11 @@ import com.inkslate.data.SaveResult
 import com.inkslate.data.StrokeIdGen
 import com.inkslate.ink.*
 import com.inkslate.ink.DrawingView
+import com.inkslate.core.CircuitSelection
+import com.inkslate.core.CircuitTool
+import com.inkslate.editor.CircuitComponentDialog
+import com.inkslate.editor.CircuitControls
+import com.inkslate.editor.CircuitWireDialog
 import com.inkslate.ink.PageFilter
 import com.inkslate.ink.PageLayout
 import com.inkslate.ink.RenderStats
@@ -234,6 +239,7 @@ fun EditorScreen(
     var circuitTool by remember { mutableStateOf<CircuitTool>(CircuitTool.Wire) }
     var circuitRouting by remember { mutableStateOf(CircuitRouting.OCTILINEAR) }
     var circuitGrid by remember { mutableStateOf(true) }
+    var circuitLabels by remember { mutableStateOf(true) }
     var circuitSelection by remember { mutableStateOf<Pair<DrawingView, CircuitSelection>?>(null) }
     var editingCircuitComponent by remember { mutableStateOf<Pair<DrawingView, CircuitSelection>?>(null) }
     val circuitAvailable by androidx.compose.runtime.rememberUpdatedState(
@@ -2308,11 +2314,13 @@ fun EditorScreen(
                         tool = circuitTool,
                         routing = circuitRouting,
                         grid = circuitGrid,
+                        labels = circuitLabels,
                         selected = selection != null,
                         component = component,
                         onTool = { circuitTool = it },
                         onRouting = { circuitRouting = it },
                         onGrid = { circuitGrid = it },
+                        onLabels = { circuitLabels = it },
                         onEdit = { editingCircuitComponent = selection },
                         onRotate = { selection?.let { (view, picked) ->
                             view.editCircuitComponent(picked) { part ->
@@ -3043,6 +3051,7 @@ fun EditorScreen(
                         tools.applyTo(view)
                         view.circuitTool = circuitTool.takeIf { circuitMode && circuitAvailable && !restructuring && !writesFrozen }
                         view.circuitRouting = circuitRouting
+                        view.circuitLabels = circuitLabels
                         view.circuitGrid = if (circuitGrid) com.inkslate.core.DesignConfig.current.circuit.gridPitchPt else null
                         view.circuitAccent = circuitAccent
                         view.rulerVisible = tools.rulerVisible && tools.rulerOwner === host
@@ -3814,7 +3823,20 @@ fun EditorScreen(
     }
 
 
-    editingCircuitComponent?.let { (view, picked) ->
+    editingCircuitComponent?.takeIf { !it.second.component }?.let { (view, picked) ->
+        val wire = view.circuitWire(picked)
+        if (wire != null) androidx.compose.runtime.key(picked) {
+            CircuitWireDialog(
+                value = wire.value,
+                onApply = { value ->
+                    view.editCircuitWire(picked) { it.copy(value = value) }
+                    editingCircuitComponent = null
+                },
+                onDismiss = { editingCircuitComponent = null }
+            )
+        }
+    }
+    editingCircuitComponent?.takeIf { it.second.component }?.let { (view, picked) ->
         val component = view.circuitComponent(picked)
         if (component != null) androidx.compose.runtime.key(picked) {
             CircuitComponentDialog(

@@ -1,13 +1,5 @@
-package com.inkslate.ink
+package com.inkslate.core
 
-import com.inkslate.core.CircuitComponent
-import com.inkslate.core.CircuitComponentKind
-import com.inkslate.core.CircuitDiagram
-import com.inkslate.core.CircuitEndpoint
-import com.inkslate.core.CircuitPoint
-import com.inkslate.core.CircuitRouting
-import com.inkslate.core.CircuitWire
-import com.inkslate.core.DesignConfig
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -21,12 +13,13 @@ sealed interface CircuitTool {
 data class CircuitSelection(val page: Int, val id: String, val component: Boolean)
 
 /** Page-local circuit gestures. Only a completed gesture replaces the committed diagram. */
-internal class CircuitInput {
+class CircuitInput {
     private sealed interface Action {
         data class Place(val kind: CircuitComponentKind) : Action
         data object Wire : Action
         data class Move(val id: String) : Action
         data class MoveLabel(val id: String) : Action
+        data class MoveWireLabel(val id: String) : Action
         data class Reconnect(val id: String, val start: Boolean) : Action
         data class Slide(val id: String, val segment: Int) : Action
         data object Empty : Action
@@ -45,12 +38,29 @@ internal class CircuitInput {
     private data class Hit(val id: String, val segment: Int, val fraction: Float, val distance: Float)
     private var gesture: Gesture? = null
     val page: Int? get() = gesture?.page
+    /** The part being dragged with the edit tool, or being put down, which a drop on the toolbar discards. */
+    val carriedPart: String? get() = gesture?.let { g ->
+        when (val action = g.action) {
+            is Action.Move -> action.id
+            is Action.Place -> g.id
+            else -> null
+        }
+    }
+    val placing: Boolean get() = gesture?.action is Action.Place
     var preview: CircuitDiagram? = null
         private set
     var selection: CircuitSelection? = null
         private set
     /** Snap spacing in page points, or null to place freely. */
     var grid: Float? = null
+    /** The pen's colour and circuit line width, given to everything drawn from now on. */
+    var color: Int? = null
+    var width: Float? = null
+    /** Whether new parts show their reference and value. */
+    var labels: Boolean = true
+
+    private fun styled(part: CircuitComponent) = part.copy(color = color, width = width, showLabel = labels)
+    private fun styled(wire: CircuitWire) = wire.copy(color = color, width = width)
 
     private fun snap(point: CircuitPoint): CircuitPoint {
         val pitch = grid?.takeIf { it > 0f } ?: return point
@@ -75,13 +85,15 @@ internal class CircuitInput {
         val source = g.original
         val moved = point.distance(g.origin) >= g.radius / 2
         preview = when (val action = g.action) {
-            is Action.Place -> place(source, g.id, CircuitComponent(action.kind, snap(point),
-                reference = source.nextReference(action.kind)), g.radius, point)
+            is Action.Place -> if (action.kind.pins.size == 2 && point.distance(g.origin) >= maxOf(g.radius * 1.5f, 12f)) {
+                drawn(source, g, action.kind, point)
+            } else place(source, g.id, styled(CircuitComponent(action.kind, snap(point),
+                reference = source.nextReference(action.kind))), g.radius, point)
             Action.Wire -> if (moved) {
                 val (withStart, start) = attach(source, g.origin, g.radius, "${g.id}:start")
                 val (withEnd, end) = attach(withStart, point, g.radius, "${g.id}:end")
                 if (start == end || withEnd.position(start) == withEnd.position(end)) null
-                else withEnd.copy(wires = withEnd.wires + (g.id to CircuitWire(start, end, routing = g.routing)))
+                else withEnd.copy(wires = withEnd.wires + (g.id to styled(CircuitWire(start, end, routing = g.routing))))
             } else null
             is Action.Move -> if (moved) {
                 val part = source.components.getValue(action.id)
@@ -97,6 +109,14 @@ internal class CircuitInput {
                     origin.x + point.x - g.origin.x - part.position.x, origin.y + point.y - g.origin.y - part.position.y
                 )
                 source.copy(components = source.components + (action.id to part.copy(labelOffset = offset)))
+            } else null
+            is Action.MoveWireLabel -> if (moved) {
+                val wire = source.wires.getValue(action.id)
+                val origin = source.wireLabelOrigin(action.id)
+                val anchor = source.wireLabelAnchor(action.id)
+                if (origin == null || anchor == null) null
+                else source.copy(wires = source.wires + (action.id to wire.copy(labelOffset = CircuitPoint(
+                    origin.x + point.x - g.origin.x - anchor.x, origin.y + point.y - g.origin.y - anchor.y))))
             } else null
             is Action.Reconnect -> if (moved) {
                 val wire = source.wires.getValue(action.id)
@@ -151,17 +171,54 @@ internal class CircuitInput {
         val clearance = component.kind.pins.maxOf { abs(it.x) }
         if (minOf(hit.fraction, 1f - hit.fraction) * length <= clearance) return placed
         val inline = component.copy(position = CircuitPoint(x + dx * hit.fraction, y + dy * hit.fraction), quarterTurns = turns)
+        val (before, after) = diagram.bendsAround(hit.id, hit.segment)
         return placed.copy(
             components = placed.components + (id to inline),
             wires = diagram.wires + mapOf(
-                hit.id to wire.copy(end = CircuitEndpoint.Pin(id, 0), bends = route.subList(1, hit.segment + 1)),
-                "$id:series" to wire.copy(start = CircuitEndpoint.Pin(id, 1),
-                    bends = route.subList(hit.segment + 1, route.lastIndex))
+                hit.id to wire.copy(end = CircuitEndpoint.Pin(id, 0), bends = before),
+                "$id:series" to wire.copy(start = CircuitEndpoint.Pin(id, 1), bends = after)
             )
         )
     }
 
     /** Middle of a part, then its label, then a wire's end, then the rest of the part, then a wire. */
+    /**
+     * A two-pin part drawn from the press to [point]: it faces the drag's main direction, its first
+     * pin sits at the start, and straight leads stretch from its pins out to the two ends. A press or
+     * a release on a pin, junction or wire connects there.
+     */
+    private fun drawn(source: CircuitDiagram, g: Gesture, kind: CircuitComponentKind, point: CircuitPoint): CircuitDiagram? {
+        val (withStart, start) = attach(source, g.origin, g.radius, "${g.id}:a")
+        val a = withStart.position(start) ?: return null
+        val target = snap(point)
+        val dx = target.x - a.x
+        val dy = target.y - a.y
+        val horizontal = abs(dx) >= abs(dy)
+        val turns = if (horizontal) (if (dx >= 0f) 0 else 2) else (if (dy >= 0f) 1 else 3)
+        val unitX = if (horizontal) (if (dx >= 0f) 1f else -1f) else 0f
+        val unitY = if (horizontal) 0f else (if (dy >= 0f) 1f else -1f)
+        val length = if (horizontal) abs(dx) else abs(dy)
+        val half = kind.pins.maxOf { abs(it.x) }
+        val reference = source.nextReference(kind)
+        if (length <= 2 * half) {
+            // Too short to stretch: the part keeps its size with its first pin on the start.
+            val part = styled(CircuitComponent(kind, CircuitPoint(a.x + unitX * half, a.y + unitY * half), turns, reference))
+            val placed = withStart.copy(components = withStart.components + (g.id to part))
+            return if (start is CircuitEndpoint.Free) placed
+            else placed.copy(wires = placed.wires + ("${g.id}:lead0" to styled(CircuitWire(start, CircuitEndpoint.Pin(g.id, 0)))))
+        }
+        val b = CircuitPoint(a.x + unitX * length, a.y + unitY * length)
+        val (withEnd, end) = attach(withStart, b, g.radius, "${g.id}:b")
+        val part = styled(CircuitComponent(kind, CircuitPoint((a.x + b.x) / 2, (a.y + b.y) / 2), turns, reference))
+        return withEnd.copy(
+            components = withEnd.components + (g.id to part),
+            wires = withEnd.wires + mapOf(
+                "${g.id}:lead0" to styled(CircuitWire(start, CircuitEndpoint.Pin(g.id, 0), routing = g.routing)),
+                "${g.id}:lead1" to styled(CircuitWire(CircuitEndpoint.Pin(g.id, 1), end, routing = g.routing))
+            )
+        )
+    }
+
     private fun select(page: Int, diagram: CircuitDiagram, point: CircuitPoint, radius: Float): Action {
         fun pickPart(id: String, action: Action): Action {
             selection = CircuitSelection(page, id, true)
@@ -173,6 +230,10 @@ internal class CircuitInput {
         val textSize = DesignConfig.current.circuit.labelSizePt
         diagram.components.entries.firstOrNull { (_, part) -> part.labelBounds(textSize)?.contains(point, radius / 2) == true }
             ?.let { return pickPart(it.key, Action.MoveLabel(it.key)) }
+        diagram.wires.keys.firstOrNull { diagram.wireLabelBounds(it, textSize)?.contains(point, radius / 2) == true }?.let {
+            selection = CircuitSelection(page, it, false)
+            return Action.MoveWireLabel(it)
+        }
         val hit = hitWire(diagram, point, radius)
         val wire = hit?.let { diagram.wires[it.id] }
         val startDistance = wire?.let { diagram.position(it.start)?.distance(point) } ?: Float.POSITIVE_INFINITY
@@ -214,11 +275,13 @@ internal class CircuitInput {
         val movedSecond = shifted(second)
         val moveStart = action.segment == 0 && wire.start is CircuitEndpoint.Free
         val moveEnd = action.segment + 1 == path.lastIndex && wire.end is CircuitEndpoint.Free
+        // The dragged segment becomes two bends of the user's; the router's corners elsewhere stay automatic.
+        val (before, after) = diagram.bendsAround(action.id, action.segment)
         val bends = buildList {
-            if (action.segment > 1) addAll(path.subList(1, action.segment))
+            addAll(before.filter { it != first })
             if (!moveStart) add(movedFirst)
             if (!moveEnd) add(movedSecond)
-            if (action.segment + 2 < path.lastIndex) addAll(path.subList(action.segment + 2, path.lastIndex))
+            addAll(after.filter { it != second })
         }
         return diagram.copy(wires = diagram.wires + (action.id to wire.copy(
             start = if (moveStart) CircuitEndpoint.Free(movedFirst) else wire.start,

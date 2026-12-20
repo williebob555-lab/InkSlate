@@ -158,6 +158,10 @@ enum class CircuitComponentKind(
             GROUND, AMMETER, VOLTMETER, SUPPLY, NET_LABEL -> null
         }
 
+    /** Paths that are letters, drawn upright however the part is turned: those after the meter circle. */
+    val uprightPaths: Set<Int>
+        get() = if (this == AMMETER || this == VOLTMETER || this == MOTOR) (3 until paths.size).toSet() else emptySet()
+
     /** Symbols whose pins are one node wherever they are drawn, keyed by value: grounds, rails, net labels. */
     val joinsByName: Boolean get() = this == GROUND || this == SUPPLY || this == NET_LABEL
 }

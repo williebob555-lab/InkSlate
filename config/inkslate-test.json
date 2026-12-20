@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "revision": 8,
-  "summary": "Electronics mode drawing: wire and symbol width, label size, junction dots and the snap grid.",
+  "summary": "Electronics mode drawing: wire and symbol width, label size, junction dots, wire hops and the snap grid.",
   "noteGrid": {
     "controlSizeDp": 28,
     "touchTargetSizeDp": 40,
@@ -82,6 +82,7 @@
     "lineWidthPt": 1.6,
     "labelSizePt": 10,
     "junctionDotPt": 5,
-    "gridPitchPt": 8
+    "gridPitchPt": 8,
+    "hopRadiusPt": 3
   }
 }

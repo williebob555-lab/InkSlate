@@ -17,10 +17,13 @@ import com.inkslate.editor.InkClip
 object InkClipboard {
 
     val isEmpty: Boolean get() = ClipboardHistory.latest == null
-    val count: Int get() = ClipboardHistory.latest?.strokes?.size ?: 0
+    val count: Int get() = ClipboardHistory.latest?.let {
+        it.strokes.size + (it.circuit?.let { c -> c.components.size + c.wires.size } ?: 0)
+    } ?: 0
 
-    fun put(strokes: List<Stroke>, pageWidth: Float, pageHeight: Float) {
-        ClipboardHistory.put(strokes)
+    fun put(strokes: List<Stroke>, pageWidth: Float, pageHeight: Float,
+            circuit: com.inkslate.core.CircuitDiagram? = null) {
+        ClipboardHistory.put(strokes, circuit)
     }
 
     fun clear() {

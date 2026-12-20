@@ -15,14 +15,72 @@ enum class CircuitRouting {
     ORTHOGONAL,
     OCTILINEAR;
 
-    /** Connect exact endpoints with horizontal, vertical, and optionally 45° segments. */
-    internal fun corner(from: CircuitPoint, to: CircuitPoint): CircuitPoint {
-        if (this == ORTHOGONAL) return CircuitPoint(to.x, from.y)
+    /**
+     * The corners, then [to], of the shortest path from [from] made of horizontal, vertical and
+     * (octilinear) 45° legs. [leave] and [arrive] ask for the first or last leg to run along an axis,
+     * so a wire leaves a pin along its lead instead of cutting back across the part.
+     */
+    internal fun legs(from: CircuitPoint, to: CircuitPoint, leave: Axis?, arrive: Axis?): List<CircuitPoint> {
         val dx = to.x - from.x
         val dy = to.y - from.y
-        return if (abs(dx) > abs(dy)) CircuitPoint(from.x + sign(dx) * abs(dy), to.y)
-        else CircuitPoint(to.x, from.y + sign(dy) * abs(dx))
+        if (dx == 0f || dy == 0f) return listOf(to)
+        // A pure diagonal leaves no pin along its lead: with a pin to respect, square corners instead.
+        if (this == OCTILINEAR && abs(abs(dx) - abs(dy)) < .001f && leave == null && arrive == null) return listOf(to)
+        if (this == OCTILINEAR) {
+            // One straight leg along the longer axis and one diagonal: the straight leg goes where it
+            // satisfies a pin; a pin on the other axis falls back to square corners.
+            val straight = if (abs(dx) > abs(dy)) Axis.HORIZONTAL else Axis.VERTICAL
+            val wants = listOfNotNull(leave, arrive)
+            if (abs(abs(dx) - abs(dy)) >= .001f && wants.all { it == straight }) {
+                val run = if (straight == Axis.HORIZONTAL) abs(dx) - abs(dy) else abs(dy) - abs(dx)
+                fun along(at: CircuitPoint, distance: Float) = if (straight == Axis.HORIZONTAL)
+                    CircuitPoint(at.x + sign(dx) * distance, at.y) else CircuitPoint(at.x, at.y + sign(dy) * distance)
+                return when {
+                    leave != null && arrive != null -> {
+                        val first = along(from, run / 2)
+                        val diagonalEnd = if (straight == Axis.HORIZONTAL)
+                            CircuitPoint(first.x + sign(dx) * abs(dy), to.y) else CircuitPoint(to.x, first.y + sign(dy) * abs(dx))
+                        listOf(first, diagonalEnd, to)
+                    }
+                    leave != null -> listOf(along(from, run), to)
+                    else -> listOf(if (straight == Axis.HORIZONTAL) CircuitPoint(from.x + sign(dx) * abs(dy), to.y)
+                        else CircuitPoint(to.x, from.y + sign(dy) * abs(dx)), to)
+                }
+            }
+        }
+        val horizontalFirst = listOf(CircuitPoint(to.x, from.y), to)
+        val verticalFirst = listOf(CircuitPoint(from.x, to.y), to)
+        return when {
+            leave == Axis.HORIZONTAL && arrive == Axis.HORIZONTAL ->
+                listOf(CircuitPoint((from.x + to.x) / 2, from.y), CircuitPoint((from.x + to.x) / 2, to.y), to)
+            leave == Axis.VERTICAL && arrive == Axis.VERTICAL ->
+                listOf(CircuitPoint(from.x, (from.y + to.y) / 2), CircuitPoint(to.x, (from.y + to.y) / 2), to)
+            leave == Axis.VERTICAL || arrive == Axis.HORIZONTAL -> verticalFirst
+            else -> horizontalFirst
+        }
     }
+}
+
+enum class Axis { HORIZONTAL, VERTICAL }
+
+/**
+ * Drops repeated points and any point in line with its neighbours, including one the path runs
+ * past and comes back from, so a wire never doubles back on itself.
+ */
+internal fun straightened(points: List<CircuitPoint>): List<CircuitPoint> {
+    val out = ArrayList<CircuitPoint>(points.size)
+    for (point in points) {
+        if (out.lastOrNull() == point) continue
+        out.add(point)
+        while (out.size >= 3) {
+            val (a, b, c) = out.takeLast(3)
+            val cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+            if (abs(cross) > .01f) break
+            out.removeAt(out.size - 2)
+            if (out.size >= 2 && out[out.size - 1] == out[out.size - 2]) out.removeAt(out.size - 1)
+        }
+    }
+    return out
 }
 
 @Serializable
@@ -37,7 +95,10 @@ data class CircuitComponent(
     /** Reflected across the symbol's own vertical axis before it turns: swaps a transistor's or op-amp's sides. */
     val mirrored: Boolean = false,
     /** Where the user dragged the label, from [position] in page space; null keeps the automatic place. */
-    val labelOffset: CircuitPoint? = null
+    val labelOffset: CircuitPoint? = null,
+    /** The pen's colour and line width when it was drawn; null uses the design's ink and width. */
+    val color: Int? = null,
+    val width: Float? = null
 ) {
     val label: String
         get() = if (showLabel) listOf(reference.trim(), displayValue()).filter(String::isNotEmpty)
@@ -54,7 +115,18 @@ data class CircuitComponent(
 
     fun pin(index: Int): CircuitPoint? = kind.pins.getOrNull(index)?.let(::toPage)
 
-    fun symbolPaths(): List<List<CircuitPoint>> = kind.paths.map { path -> path.map(::toPage) }
+    /** Lettering (the A of an ammeter) moves with the part but always reads upright. */
+    fun symbolPaths(): List<List<CircuitPoint>> = kind.paths.mapIndexed { index, path ->
+        if (index in kind.uprightPaths) path.map { CircuitPoint(position.x + it.x, position.y + it.y) }
+        else path.map(::toPage)
+    }
+
+    /** The axis a pin's lead runs along on the page, which a wire leaving it should follow. */
+    fun pinAxis(index: Int): Axis? {
+        val local = kind.pins.getOrNull(index) ?: return null
+        val horizontal = abs(local.x) >= abs(local.y)
+        return if (horizontal == (Math.floorMod(quarterTurns, 2) == 0)) Axis.HORIZONTAL else Axis.VERTICAL
+    }
 
     /** The page-space box around the drawn symbol, as left, top, right, bottom. */
     fun bounds(): FloatArray {
@@ -113,8 +185,46 @@ data class CircuitWire(
     val end: CircuitEndpoint,
     /** User-placed bends stay in page space when an attached component moves. */
     val bends: List<CircuitPoint> = emptyList(),
-    val routing: CircuitRouting = CircuitRouting.OCTILINEAR
-)
+    val routing: CircuitRouting = CircuitRouting.OCTILINEAR,
+    val color: Int? = null,
+    val width: Float? = null,
+    /** A value or name written beside the wire, such as "I = 2 A" or "VCC". */
+    val value: String = "",
+    /** Where the user dragged the value, from the middle of the wire's longest segment. */
+    val labelOffset: CircuitPoint? = null
+) {
+    val hasLabel: Boolean get() = value.isNotBlank()
+}
+
+/** Top-left of a wire's value: above the middle of its longest segment, or where it was dragged. */
+fun CircuitDiagram.wireLabelOrigin(wireId: String): CircuitPoint? {
+    val wire = wires[wireId]?.takeIf { it.hasLabel } ?: return null
+    val route = route(wireId)
+    if (route.size < 2) return null
+    val longest = (0 until route.lastIndex).maxBy { i ->
+        kotlin.math.hypot(route[i + 1].x - route[i].x, route[i + 1].y - route[i].y)
+    }
+    val middle = CircuitPoint((route[longest].x + route[longest + 1].x) / 2, (route[longest].y + route[longest + 1].y) / 2)
+    wire.labelOffset?.let { return CircuitPoint(middle.x + it.x, middle.y + it.y) }
+    val vertical = route[longest].x == route[longest + 1].x
+    return if (vertical) CircuitPoint(middle.x + 4f, middle.y - 6f) else CircuitPoint(middle.x - 10f, middle.y - 14f)
+}
+
+fun CircuitDiagram.wireLabelBounds(wireId: String, textSize: Float): FloatArray? {
+    val origin = wireLabelOrigin(wireId) ?: return null
+    val text = wires.getValue(wireId).value.trim()
+    return floatArrayOf(origin.x, origin.y, origin.x + text.length * textSize * .6f, origin.y + textSize * 1.3f)
+}
+
+/** Middle of the wire's longest segment, the anchor a dragged value is offset from. */
+fun CircuitDiagram.wireLabelAnchor(wireId: String): CircuitPoint? {
+    val route = route(wireId)
+    if (route.size < 2) return null
+    val longest = (0 until route.lastIndex).maxBy { i ->
+        kotlin.math.hypot(route[i + 1].x - route[i].x, route[i + 1].y - route[i].y)
+    }
+    return CircuitPoint((route[longest].x + route[longest + 1].x) / 2, (route[longest].y + route[longest + 1].y) / 2)
+}
 
 /** The wire and terminal IDs that an editor can highlight as one electrically joined node. */
 data class CircuitNet(val wires: Set<String>, val terminals: Set<CircuitEndpoint>)
@@ -157,20 +267,35 @@ data class CircuitDiagram(
         is CircuitEndpoint.Junction -> junctions[endpoint.id]
     }
 
-    /** Resolves attachments at draw time so moving or rotating a component moves its pins. */
+    /**
+     * Resolves attachments at draw time so moving or rotating a component moves its pins. Between
+     * the user's own bends the wire takes the shortest path, leaving and reaching pins along their leads.
+     */
     fun route(wireId: String): List<CircuitPoint> {
         val wire = wires[wireId] ?: return emptyList()
         val start = position(wire.start) ?: return emptyList()
         val end = position(wire.end) ?: return emptyList()
-        return buildList {
-            add(start)
-            val anchors = wire.bends + end
-            for (next in anchors) {
-                val corner = wire.routing.corner(last(), next)
-                if (last() != corner && corner != next) add(corner)
-                if (last() != next) add(next)
-            }
+        val anchors = listOf(start) + wire.bends + end
+        val points = ArrayList<CircuitPoint>().apply { add(start) }
+        for (i in 1 until anchors.size) {
+            val leave = if (i == 1) axisAt(wire.start) else null
+            val arrive = if (i == anchors.lastIndex) axisAt(wire.end) else null
+            points += wire.routing.legs(anchors[i - 1], anchors[i], leave, arrive)
         }
+        return straightened(points)
+    }
+
+    private fun axisAt(endpoint: CircuitEndpoint): Axis? =
+        (endpoint as? CircuitEndpoint.Pin)?.let { components[it.componentId]?.pinAxis(it.index) }
+
+    /** The wire's own bends split around rendered segment [segment]: those before it and those after. */
+    fun bendsAround(wireId: String, segment: Int): Pair<List<CircuitPoint>, List<CircuitPoint>> {
+        val wire = wires[wireId] ?: return emptyList<CircuitPoint>() to emptyList()
+        val points = route(wireId)
+        // A bend the path no longer turns at (in line with its neighbours) is kept on the near side.
+        val placed = wire.bends.map { bend -> bend to points.indexOf(bend).let { if (it < 0) Int.MAX_VALUE else it } }
+        return placed.filter { it.second <= segment }.map { it.first } to
+            placed.filter { it.second > segment }.map { it.first }
     }
 
     /** Split an interior point on a rendered segment and return the diagram with an explicit junction. */
@@ -191,16 +316,12 @@ data class CircuitDiagram(
         val to = points[segment + 1]
         val split = CircuitPoint(from.x + (to.x - from.x) * fraction, from.y + (to.y - from.y) * fraction)
         val junction = CircuitEndpoint.Junction(junctionId)
+        // Only the user's own bends carry over: the corners the router made are made again.
+        val (before, after) = bendsAround(wireId, segment)
         return copy(
             wires = wires + mapOf(
-                wireId to wire.copy(
-                    end = junction,
-                    bends = points.subList(1, segment + 1).dropLastWhile { it == split }
-                ),
-                newWireId to wire.copy(
-                    start = junction,
-                    bends = points.subList(segment + 1, points.lastIndex).dropWhile { it == split }
-                )
+                wireId to wire.copy(end = junction, bends = before.filter { it != split }),
+                newWireId to wire.copy(start = junction, bends = after.filter { it != split })
             ),
             junctions = junctions + (junctionId to split)
         )
@@ -291,10 +412,9 @@ data class CircuitDiagram(
             components = components.mapValues { (_, part) ->
                 part.copy(position = turn(part.position), quarterTurns = PageTurn.normalise(part.quarterTurns + rotation))
             },
-            wires = wires.mapValues { (id, wire) ->
-                val routed = route(id)
-                val bends = if (routed.size >= 2) routed.subList(1, routed.lastIndex) else wire.bends
-                wire.copy(start = turnEnd(wire.start), end = turnEnd(wire.end), bends = bends.map(::turn))
+            // Pins turn with their parts, so the router keeps each wire's shape from the bends alone.
+            wires = wires.mapValues { (_, wire) ->
+                wire.copy(start = turnEnd(wire.start), end = turnEnd(wire.end), bends = wire.bends.map(::turn))
             },
             junctions = junctions.mapValues { (_, point) -> turn(point) }
         )

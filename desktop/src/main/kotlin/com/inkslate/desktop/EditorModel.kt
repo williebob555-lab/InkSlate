@@ -17,7 +17,12 @@ import kotlin.math.sin
  * separate op per verb - is how an undo stack ends up with a verb nobody remembered to make
  * reversible.
  */
-data class Op(val before: List<Stroke>, val after: List<Stroke>) {
+data class Op(
+    val before: List<Stroke>,
+    val after: List<Stroke>,
+    /** A page's circuit changed in the same step, if it did. */
+    val circuit: com.inkslate.core.CircuitEdit? = null
+) {
     companion object {
         fun added(vararg s: Stroke) = Op(emptyList(), s.toList())
         fun added(s: List<Stroke>) = Op(emptyList(), s)

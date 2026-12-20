@@ -1,4 +1,4 @@
-package com.inkslate.ui.editor
+package com.inkslate.editor
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -58,7 +59,7 @@ import com.inkslate.core.CircuitComponent
 import com.inkslate.core.CircuitComponentKind
 import com.inkslate.core.CircuitFamily
 import com.inkslate.core.CircuitRouting
-import com.inkslate.ink.CircuitTool
+import com.inkslate.core.CircuitTool
 import kotlin.math.abs
 
 @Composable
@@ -66,11 +67,13 @@ fun CircuitControls(
     tool: CircuitTool,
     routing: CircuitRouting,
     grid: Boolean,
+    labels: Boolean,
     selected: Boolean,
     component: CircuitComponent?,
     onTool: (CircuitTool) -> Unit,
     onRouting: (CircuitRouting) -> Unit,
     onGrid: (Boolean) -> Unit,
+    onLabels: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onRotate: () -> Unit,
     onFlip: () -> Unit,
@@ -148,6 +151,13 @@ fun CircuitControls(
                     leadingIcon = { Icon(Icons.Default.GridOn, null, Modifier.size(16.dp)) },
                     modifier = Modifier.semantics { contentDescription = "Snap to grid" }
                 )
+                FilterChip(
+                    selected = labels,
+                    onClick = { onLabels(!labels) },
+                    label = { Text("Labels") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) },
+                    modifier = Modifier.semantics { contentDescription = "New parts show their labels" }
+                )
                 if (tool == CircuitTool.Wire) {
                     val orthogonal = routing == CircuitRouting.ORTHOGONAL
                     VerticalDivider(Modifier.height(22.dp))
@@ -172,6 +182,7 @@ fun CircuitControls(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (component == null) TextButton(onClick = onEdit) { Text("Value") }
                     if (component != null) {
                         TextButton(onClick = onEdit) { Text("Edit") }
                         IconButton(onClick = onRotate) { Icon(Icons.AutoMirrored.Filled.RotateRight, "Rotate 90°") }
@@ -240,6 +251,29 @@ fun CircuitComponentDialog(
             }
         },
         confirmButton = { TextButton(onClick = { onApply(reference.text.trim(), value.text.trim(), showLabel) }) { Text("Apply") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun CircuitWireDialog(
+    value: String,
+    onApply: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Wire") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Value or name, e.g. I = 2 A or VCC") },
+                singleLine = true
+            )
+        },
+        confirmButton = { TextButton(onClick = { onApply(text.text.trim()) }) { Text("Apply") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

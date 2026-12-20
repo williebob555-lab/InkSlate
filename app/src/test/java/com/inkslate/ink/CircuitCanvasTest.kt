@@ -10,6 +10,9 @@ import com.inkslate.pdf.InkExporter
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.inkslate.core.CircuitInput
+import com.inkslate.core.CircuitSelection
+import com.inkslate.core.CircuitTool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue

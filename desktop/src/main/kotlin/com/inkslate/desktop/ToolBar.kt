@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Interests
+import androidx.compose.material.icons.filled.ElectricalServices
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Remove
@@ -109,6 +110,8 @@ class ToolBarActions(
     val onPickCustomColour: () -> Unit = {},
     /** Opens or folds the shapes tray, where the symbols also live. */
     val onToggleShapes: () -> Unit = {},
+    /** Opens or leaves circuit mode; null hides the button. */
+    val onToggleCircuit: (() -> Unit)? = null,
     /** Present only while the selection is one stamp, which can then be changed in place. */
     val onEditTable: (() -> Unit)? = null,
     val onEditStamp: (() -> Unit)? = null,
@@ -144,6 +147,8 @@ fun ToolBar(
     selectionCount: Int,
     /** The shapes tray is showing, which lights its button. */
     shapesOpen: Boolean = false,
+    /** Circuit mode is on, which lights its button and puts out the pen tools'. */
+    circuitOpen: Boolean = false,
     /** One text selected: how it looks takes the place of the pen's own settings. */
     textOptions: (@Composable () -> Unit)? = null,
     clipboard: com.inkslate.editor.ClipboardTray = remember { com.inkslate.editor.ClipboardTray {} },
@@ -273,21 +278,24 @@ fun ToolBar(
         }
     }
     val tools = buildList {
-        add(ToolItem(Icons.Default.Gesture, "Draw", cfg.tool == Tool.DRAW && !cfg.brush.isHighlighter) {
-            change { state.edit { it.tool = Tool.DRAW; if (it.brush.isHighlighter) it.toggleHighlighter() } }
+        // Picking a pen tool leaves circuit mode; while it is on, none of them is lit.
+        fun leaveCircuit() { if (circuitOpen) actions.onToggleCircuit?.invoke() }
+        add(ToolItem(Icons.Default.Gesture, "Draw", !circuitOpen && cfg.tool == Tool.DRAW && !cfg.brush.isHighlighter) {
+            leaveCircuit(); change { state.edit { it.tool = Tool.DRAW; if (it.brush.isHighlighter) it.toggleHighlighter() } }
         })
         // toggles, so leaving the highlighter is one tap and restores your pen
-        add(ToolItem(Icons.Default.BorderColor, "Marker", cfg.brush.isHighlighter && cfg.tool == Tool.DRAW) {
-            change { state.edit {
+        add(ToolItem(Icons.Default.BorderColor, "Marker", !circuitOpen && cfg.brush.isHighlighter && cfg.tool == Tool.DRAW) {
+            leaveCircuit(); change { state.edit {
                 if (it.tool == Tool.DRAW && it.brush.isHighlighter) it.toggleHighlighter()
                 else it.selectBrush(BrushType.HIGHLIGHTER)
             } }
         })
-        add(ToolItem(Icons.Default.Remove, "Erase", cfg.tool == Tool.ERASER) { change { state.edit { it.tool = Tool.ERASER } } })
-        add(ToolItem(Icons.Default.SelectAll, "Select", cfg.tool == Tool.SELECT) { change { state.edit { it.tool = Tool.SELECT } } })
-        add(ToolItem(Icons.Default.OpenWith, "Pan", cfg.tool == Tool.PAN) { change { state.edit { it.tool = Tool.PAN } } })
-        add(ToolItem(Icons.Default.TextFields, "Text", cfg.tool == Tool.TEXT) { change { state.edit { it.tool = Tool.TEXT } } })
-        add(ToolItem(Icons.Default.Interests, "Shapes", shapesOpen || cfg.tool == Tool.TABLE) { actions.onToggleShapes() })
+        add(ToolItem(Icons.Default.Remove, "Erase", !circuitOpen && cfg.tool == Tool.ERASER) { leaveCircuit(); change { state.edit { it.tool = Tool.ERASER } } })
+        add(ToolItem(Icons.Default.SelectAll, "Select", !circuitOpen && cfg.tool == Tool.SELECT) { leaveCircuit(); change { state.edit { it.tool = Tool.SELECT } } })
+        add(ToolItem(Icons.Default.OpenWith, "Pan", !circuitOpen && cfg.tool == Tool.PAN) { leaveCircuit(); change { state.edit { it.tool = Tool.PAN } } })
+        add(ToolItem(Icons.Default.TextFields, "Text", !circuitOpen && cfg.tool == Tool.TEXT) { leaveCircuit(); change { state.edit { it.tool = Tool.TEXT } } })
+        add(ToolItem(Icons.Default.Interests, "Shapes", shapesOpen || cfg.tool == Tool.TABLE) { leaveCircuit(); actions.onToggleShapes() })
+        actions.onToggleCircuit?.let { add(ToolItem(Icons.Default.ElectricalServices, "Circuit", circuitOpen) { it() }) }
         // Captures, rulers and pictures are for homework; music is marked in pen and text.
         if (!AppFlavor.musicView) {
             add(ToolItem(Icons.Default.CropFree, "Capture", cfg.tool == Tool.REGION) { actions.onCapture() })

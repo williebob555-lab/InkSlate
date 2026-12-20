@@ -1,6 +1,10 @@
 package com.inkslate.desktop
 
 import com.inkslate.core.asInk
+import com.inkslate.core.extract
+import com.inkslate.core.pickWhere
+import com.inkslate.core.withPasted
+import com.inkslate.core.without
 
 import com.inkslate.editor.NavigatorTab
 import com.inkslate.editor.BookmarkDialog
@@ -209,6 +213,18 @@ fun EditorScreen(
 
     var editingTable by remember(file) { mutableStateOf<Stroke?>(null) }
     var selection by remember(file) { mutableStateOf<Set<String>>(emptySet()) }
+
+    // ---- circuits: circuit mode, and circuit parts in the select tool's selection ----
+    var circuitMode by remember(file) { mutableStateOf(false) }
+    var circuitTool by remember { mutableStateOf<com.inkslate.core.CircuitTool>(com.inkslate.core.CircuitTool.Wire) }
+    var circuitRouting by remember { mutableStateOf(com.inkslate.core.CircuitRouting.OCTILINEAR) }
+    var circuitGrid by remember { mutableStateOf(true) }
+    var circuitLabels by remember { mutableStateOf(true) }
+    val circuitInput = remember(file) { com.inkslate.core.CircuitInput() }
+    var circuitPreview by remember(file) { mutableStateOf<Pair<Int, com.inkslate.core.CircuitDiagram>?>(null) }
+    var circuitSelection by remember(file) { mutableStateOf<com.inkslate.core.CircuitSelection?>(null) }
+    var circuitPick by remember(file) { mutableStateOf<Pair<Int, com.inkslate.core.CircuitPick>?>(null) }
+    var editingCircuit by remember(file) { mutableStateOf<com.inkslate.core.CircuitSelection?>(null) }
     var dirty by remember(file) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var status by remember(file) { mutableStateOf("Opening ${file.name}...") }
@@ -356,6 +372,33 @@ fun EditorScreen(
         redo.clear()
         dirty = true
         lastEditAt = System.currentTimeMillis()
+    }
+
+    fun circuitOn(target: Int): com.inkslate.core.CircuitDiagram = ink.circuits[target]?.diagram ?: com.inkslate.core.CircuitDiagram()
+
+    /** Change one page's circuit in the document, with no history: callers record the step. */
+    fun setCircuit(target: Int, diagram: com.inkslate.core.CircuitDiagram) {
+        val previous = ink.circuits[target]
+        if (previous?.diagram == diagram) return
+        val stamp = maxOf(System.currentTimeMillis(), (previous?.updatedUtc ?: 0L) + 1)
+        ink = ink.copy(circuits = ink.circuits + (target to com.inkslate.core.CircuitPage(diagram, stamp, deviceTag)))
+        dirty = true
+    }
+
+    /** A circuit edit as its own undo step. */
+    fun commitCircuit(target: Int, after: com.inkslate.core.CircuitDiagram) {
+        val before = circuitOn(target)
+        if (before == after) return
+        setCircuit(target, after)
+        pushOp(Op(emptyList(), emptyList(), com.inkslate.core.CircuitEdit(target, before, after)))
+    }
+
+    fun leaveCircuit() {
+        circuitMode = false
+        circuitSelection = null
+        circuitPreview = null
+        circuitInput.cancel()
+        circuitInput.clearSelection()
     }
 
     // ---- opening -------------------------------------------------------------
@@ -987,16 +1030,24 @@ fun EditorScreen(
     fun undoOnce() {
         val op = undo.removeLastOrNull() ?: return
         strokes.apply(op, forward = false)
+        op.circuit?.let { setCircuit(it.page, it.before) }
         redo.add(op)
         selection = emptySet()
+        circuitPick = null
+        circuitSelection = null
+        circuitInput.clearSelection()
         dirty = true
     }
 
     fun redoOnce() {
         val op = redo.removeLastOrNull() ?: return
         strokes.apply(op, forward = true)
+        op.circuit?.let { setCircuit(it.page, it.after) }
         undo.add(op)
         selection = emptySet()
+        circuitPick = null
+        circuitSelection = null
+        circuitInput.clearSelection()
         dirty = true
     }
 
@@ -1014,10 +1065,18 @@ fun EditorScreen(
 
     fun deleteSelection() {
         val before = selected()
-        if (before.isEmpty()) return
+        val picked = circuitPick
+        if (before.isEmpty() && picked == null) return
         strokes.applyEdit(before, emptyList())
-        pushOp(Op.removed(before))
+        val circuitEdit = picked?.let { (target, pick) ->
+            val was = circuitOn(target)
+            val now = was.without(pick)
+            setCircuit(target, now)
+            com.inkslate.core.CircuitEdit(target, was, now)
+        }
+        pushOp(Op(before, emptyList(), circuitEdit))
         selection = emptySet()
+        circuitPick = null
     }
 
     /** Put a shape or stamp in hand, with its own settings, and move it to the front of the tray. */
@@ -1138,7 +1197,19 @@ fun EditorScreen(
 
     fun duplicateSelection() {
         val before = selected()
-        if (before.isEmpty()) return
+        val picked = circuitPick
+        if (before.isEmpty() && picked == null) return
+        val circuitEdit = picked?.let { (target, pick) ->
+            val was = circuitOn(target)
+            val (now, added) = was.withPasted(was.extract(pick), 12f, 12f) { java.util.UUID.randomUUID().toString() }
+            setCircuit(target, now)
+            circuitPick = target to added
+            com.inkslate.core.CircuitEdit(target, was, now)
+        }
+        if (before.isEmpty()) {
+            circuitEdit?.let { pushOp(Op(emptyList(), emptyList(), it)) }
+            return
+        }
         val now = System.currentTimeMillis()
         // Offset a little, or the copy hides exactly on top of the original and looks like
         // nothing happened.
@@ -1146,14 +1217,15 @@ fun EditorScreen(
             before.map { it.copy(id = nextId(), updatedUtc = now).movedBy(12f, 12f, now) }
         ) { nextId() }
         strokes.addAll(copies)
-        pushOp(Op.added(copies))
+        pushOp(Op(emptyList(), copies, circuitEdit))
         selection = copies.map { it.id }.toSet()
     }
 
     fun copySelection(): Int {
         val chosen = selected()
-        ClipboardHistory.put(chosen)
-        return chosen.size
+        val circuitClip = circuitPick?.let { (target, pick) -> circuitOn(target).extract(pick) }
+        ClipboardHistory.put(chosen, circuitClip)
+        return chosen.size + (circuitPick?.second?.size ?: 0)
     }
 
     fun pasteClip(clip: InkClip, view: DocView, drop: androidx.compose.ui.geometry.Offset? = null) {
@@ -1177,7 +1249,15 @@ fun EditorScreen(
             }
         ) { nextId() }
         strokes.addAll(pasted)
-        pushOp(Op.added(pasted))
+        circuitPick = null
+        val circuitEdit = clip.circuit?.let { fragment ->
+            val was = circuitOn(target)
+            val (next, added) = was.withPasted(fragment, dx, dy) { java.util.UUID.randomUUID().toString() }
+            setCircuit(target, next)
+            circuitPick = target to added
+            com.inkslate.core.CircuitEdit(target, was, next)
+        }
+        pushOp(Op(emptyList(), pasted, circuitEdit))
         selection = pasted.map { it.id }.toSet()
         tools.edit { it.tool = Tool.SELECT }
     }
@@ -1601,6 +1681,7 @@ fun EditorScreen(
         shortcuts.delete = ::deleteSelection
         shortcuts.selectAll = {
             selection = strokes.filter { it.pageIndex == page }.map { it.id }.toSet()
+            circuitPick = circuitOn(page).pickWhere { true }.takeUnless { it.isEmpty }?.let { page to it }
             tools.edit { it.tool = Tool.SELECT }
         }
         shortcuts.zoomIn = { viewport.zoomBy(1.2f, viewport.centreOfView()) }
@@ -1869,6 +1950,53 @@ fun EditorScreen(
     val bottomBar: @Composable () -> Unit = {
         Column {
             val above: @Composable () -> Unit = {
+            if (circuitMode) {
+                val picked = circuitSelection
+                val part = picked?.takeIf { it.component }?.let { circuitOn(it.page).components[it.id] }
+                fun editPart(edit: (com.inkslate.core.CircuitComponent) -> com.inkslate.core.CircuitComponent) {
+                    val sel = picked ?: return
+                    val diagram = circuitOn(sel.page)
+                    val was = diagram.components[sel.id] ?: return
+                    commitCircuit(sel.page, diagram.copy(components = diagram.components + (sel.id to edit(was))))
+                }
+                com.inkslate.editor.CircuitControls(
+                    tool = circuitTool,
+                    routing = circuitRouting,
+                    grid = circuitGrid,
+                    labels = circuitLabels,
+                    selected = picked != null,
+                    component = part,
+                    onTool = { circuitTool = it; circuitInput.cancel() },
+                    onRouting = { circuitRouting = it },
+                    onGrid = { circuitGrid = it },
+                    onLabels = { circuitLabels = it },
+                    onEdit = { editingCircuit = picked },
+                    onRotate = { editPart { it.copy(quarterTurns = (it.quarterTurns + 1) % 4) } },
+                    onFlip = { editPart { it.copy(mirrored = !it.mirrored) } },
+                    onDuplicate = {
+                        val sel = picked ?: return@CircuitControls
+                        val diagram = circuitOn(sel.page)
+                        val was = diagram.components[sel.id] ?: return@CircuitControls
+                        val id = java.util.UUID.randomUUID().toString()
+                        val step = 2 * com.inkslate.core.DesignConfig.current.circuit.gridPitchPt
+                        val copy = was.copy(
+                            position = com.inkslate.core.CircuitPoint(was.position.x + step, was.position.y + step),
+                            reference = if (was.kind.referencePrefix != null && was.reference.isNotBlank()) diagram.nextReference(was.kind) else was.reference
+                        )
+                        commitCircuit(sel.page, diagram.copy(components = diagram.components + (id to copy)))
+                        val next = com.inkslate.core.CircuitSelection(sel.page, id, true)
+                        circuitInput.select(next)
+                        circuitSelection = next
+                    },
+                    onDelete = {
+                        val sel = picked ?: return@CircuitControls
+                        val diagram = circuitOn(sel.page)
+                        commitCircuit(sel.page, if (sel.component) diagram.withoutComponent(sel.id) else diagram.withoutWire(sel.id))
+                        circuitInput.clearSelection()
+                        circuitSelection = null
+                    }
+                )
+            }
             // Music has its page number and overview on the strip beside the page, and turns by
             // swipe, pedal or the strip - not a second row of arrows here.
             if (!AppFlavor.musicView) source?.let { src ->
@@ -1981,7 +2109,8 @@ fun EditorScreen(
                 clipboard = clipboard,
                 onPasteClip = { pasteClip(it, host.activeView) },
                 above = above,
-                selectionCount = selection.size,
+                selectionCount = selection.size + (circuitPick?.second?.size ?: 0),
+                circuitOpen = circuitMode,
                 shapesOpen = trayOpen,
                 textOptions = selectedText()?.takeIf { placedSettings == null }?.let { text -> {
                     TextOptions(TextLook.of(text), tools.customColors, ::restyleSelectedText, { pickingTextColour = it })
@@ -1990,7 +2119,7 @@ fun EditorScreen(
                     onChanged = {
                         // Leaving the select tool is also leaving the selection; a frame
                         // around something you can no longer move is just clutter.
-                        if (tools.active.tool != Tool.SELECT) selection = emptySet()
+                        if (tools.active.tool != Tool.SELECT) { selection = emptySet(); circuitPick = null }
                         // Picking another tool puts a shape away; changing the pen does not.
                         if (tools.active.tool != shapeTool.value) {
                             shapeTool.value = tools.active.tool
@@ -2027,7 +2156,16 @@ fun EditorScreen(
                             scope.launch { snackbar.showSnackbar("Cut $n object${if (n == 1) "" else "s"} - Paste is next to Undo") }
                         }
                     },
-                    onClearSelection = { selection = emptySet() },
+                    onClearSelection = { selection = emptySet(); circuitPick = null },
+                    onToggleCircuit = {
+                        if (circuitMode) leaveCircuit() else {
+                            finishTextBox()
+                            if (tools.hasArmed) closeTray()
+                            selection = emptySet()
+                            circuitPick = null
+                            circuitMode = true
+                        }
+                    },
                     onPaste = ::paste,
                     canPaste = ClipboardHistory.latest != null,
                     onPickCustomColour = { pickingColour = true },
@@ -2090,9 +2228,29 @@ fun EditorScreen(
                 DocumentCanvas(
                     source = src,
                     clipboard = clipboard,
-                    circuitInk = remember(ink.circuits) {
-                        ink.circuits.mapValues { (index, circuit) -> circuit.diagram.asInk(index) }
+                    circuitInk = remember(ink.circuits, circuitPreview, circuitPick, circuitSelection, circuitMode) {
+                        val diagrams = ink.circuits.mapValues { it.value.diagram } +
+                            listOfNotNull(circuitPreview).toMap()
+                        diagrams.mapValues { (index, diagram) ->
+                            highlightedCircuit(diagram, index,
+                                circuitPick?.takeIf { it.first == index }?.second,
+                                circuitSelection?.takeIf { circuitMode && it.page == index })
+                        }
                     },
+                    circuits = CircuitHost(
+                        input = circuitInput.also {
+                            it.grid = if (circuitGrid) com.inkslate.core.DesignConfig.current.circuit.gridPitchPt else null
+                            it.labels = circuitLabels
+                        },
+                        tool = { circuitTool.takeIf { circuitMode } },
+                        routing = { circuitRouting },
+                        get = ::circuitOn,
+                        set = ::setCircuit,
+                        preview = { target, diagram -> circuitPreview = diagram?.let { target to it } },
+                        onCircuitSelection = { circuitSelection = it },
+                        pick = { circuitPick },
+                        onPick = { target, pick -> circuitPick = pick?.takeUnless { it.isEmpty }?.let { target to it } }
+                    ),
                     modifier = Modifier.graphicsLayer {
                         // Music is never seen before it is in place: not a frame in the corner at
                         // whatever size, then a snap to the middle.
@@ -2129,6 +2287,7 @@ fun EditorScreen(
                     selection = selection,
                     onSelection = {
                         selection = it
+                        circuitPick = null
                         // Selecting something else closes the settings of the stamp that was
                         // being changed, as one undo step.
                         val group = placedSettings?.group
@@ -2642,6 +2801,32 @@ fun EditorScreen(
         )
     }
 
+    editingCircuit?.let { sel ->
+        val diagram = circuitOn(sel.page)
+        val part = diagram.components[sel.id]
+        val wire = diagram.wires[sel.id]
+        if (sel.component && part != null) androidx.compose.runtime.key(sel) {
+            com.inkslate.editor.CircuitComponentDialog(
+                component = part,
+                onApply = { reference, value, showLabel ->
+                    commitCircuit(sel.page, diagram.copy(components = diagram.components +
+                        (sel.id to part.copy(reference = reference, value = value, showLabel = showLabel))))
+                    editingCircuit = null
+                },
+                onDismiss = { editingCircuit = null }
+            )
+        } else if (!sel.component && wire != null) androidx.compose.runtime.key(sel) {
+            com.inkslate.editor.CircuitWireDialog(
+                value = wire.value,
+                onApply = { value ->
+                    commitCircuit(sel.page, diagram.copy(wires = diagram.wires + (sel.id to wire.copy(value = value))))
+                    editingCircuit = null
+                },
+                onDismiss = { editingCircuit = null }
+            )
+        } else editingCircuit = null
+    }
+
     if (versionsOpen) {
         VersionHistoryDialog(
             file = file,
@@ -2756,3 +2941,32 @@ private fun PageBar(
 
 /** The room kept clear beside a page of music for the action strip, so it never covers a note. */
 const val STRIP_LANE_DP = 64f
+
+
+/**
+ * A page's circuit drawn for the editor: what is selected, in the select tool or in circuit mode,
+ * in the accent colour, and a selected wire's whole net with it.
+ */
+internal fun highlightedCircuit(
+    diagram: com.inkslate.core.CircuitDiagram,
+    page: Int,
+    picked: com.inkslate.core.CircuitPick?,
+    selected: com.inkslate.core.CircuitSelection?
+): List<com.inkslate.core.Stroke> {
+    val ink = diagram.asInk(page)
+    val wires = picked?.wires.orEmpty() + (selected?.takeUnless { it.component }?.let { diagram.netOf(it.id)?.wires }.orEmpty())
+    val parts = picked?.components.orEmpty() + listOfNotNull(selected?.takeIf { it.component }?.id)
+    if (wires.isEmpty() && parts.isEmpty()) return ink
+    val accent = 0xFF2563EB.toInt()
+    return ink.map { stroke ->
+        val id = stroke.id
+        val owner = when {
+            id.startsWith("circuit:wire:") -> id.removePrefix("circuit:wire:").substringAfter(':').takeIf { it in wires }
+            id.startsWith("circuit:label:wire:") -> id.removePrefix("circuit:label:wire:").takeIf { it in wires }
+            id.startsWith("circuit:symbol:") -> id.removePrefix("circuit:symbol:").substringBefore(':').takeIf { it in parts }
+            id.startsWith("circuit:label:") -> id.removePrefix("circuit:label:").takeIf { it in parts }
+            else -> null
+        }
+        if (owner != null) stroke.copy(color = accent) else stroke
+    }
+}

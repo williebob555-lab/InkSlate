@@ -102,7 +102,9 @@ data class DesignConfig(
         val labelSizePt: Float = 10f,
         val junctionDotPt: Float = 5f,
         /** Snap spacing. Most symbols put their pins 24 pt from the middle, so a divisor of 24 keeps them on it. */
-        val gridPitchPt: Float = 8f
+        val gridPitchPt: Float = 8f,
+        /** Radius of the hop a wire makes over another it crosses without joining. */
+        val hopRadiusPt: Float = 3f
     )
 
     /** Reject a whole candidate instead of silently installing a partly broken design. */
@@ -161,7 +163,7 @@ data class DesignConfig(
         }
         with(circuit) {
             range(lineWidthPt, .5f, 4f); range(labelSizePt, 6f, 20f)
-            range(junctionDotPt, lineWidthPt * 2f, 10f); range(gridPitchPt, 2f, 24f)
+            range(junctionDotPt, lineWidthPt * 2f, 10f); range(gridPitchPt, 2f, 24f); range(hopRadiusPt, 1f, 8f)
         }
     }
 

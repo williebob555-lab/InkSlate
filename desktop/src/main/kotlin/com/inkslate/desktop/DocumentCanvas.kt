@@ -215,6 +215,8 @@ fun DocumentCanvas(
     hiddenId: String? = null,
     clipboard: com.inkslate.editor.ClipboardTray? = null,
     circuitInk: Map<Int, List<Stroke>> = emptyMap(),
+    /** The document's circuits, for circuit mode and the select tool and eraser. */
+    circuits: CircuitHost? = null,
     modifier: Modifier = Modifier
 ) {
     // Drawn again when the music tools change what they lay on the pages.
@@ -885,7 +887,8 @@ fun DocumentCanvas(
                             clipboard?.receiving = over
                             over
                         },
-                        hiddenId = hidden
+                        hiddenId = hidden,
+                        circuits = circuits
                     )
                 }
             }

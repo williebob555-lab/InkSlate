@@ -39,10 +39,13 @@ class CircuitDiagramTest {
         val diagram = CircuitDiagram(components = mapOf("R1" to resistor), wires = mapOf("wire" to wire))
         assertEquals(p(74, 50), diagram.route("wire").first())
         val moved = diagram.copy(components = mapOf("R1" to resistor.copy(position = p(60, 50), quarterTurns = 1)))
-        assertEquals(listOf(p(60, 74), p(76, 90), p(100, 90), p(120, 90)), moved.route("wire"))
+        // The wire leaves the turned pin along its lead, and the bend it still passes through stays.
+        assertEquals(listOf(p(60, 74), p(60, 90), p(120, 90)), moved.route("wire"))
+        assertTrue(p(100, 90).let { b -> moved.route("wire").zipWithNext().any { (a, c) -> a.y == b.y && b.x in a.x..c.x } })
         val removed = moved.withoutComponent("R1")
         assertEquals(free(60, 74), removed.wires.getValue("wire").start)
-        assertEquals(moved.route("wire"), removed.route("wire"))
+        // Loose now, its end no longer has a lead to follow; it still starts where the pin was.
+        assertEquals(p(60, 74), removed.route("wire").first())
     }
 
     @Test
@@ -105,7 +108,7 @@ class CircuitDiagramTest {
         val wire = CircuitWire(CircuitEndpoint.Pin("part", 1), free(100, 100))
         val diagram = CircuitDiagram(components = mapOf("part" to part), wires = mapOf("wire" to wire))
         val turned = diagram.turnedWithPage(1, 200f, 250f)
-        assertEquals(listOf(p(200, 74), p(174, 100), p(150, 100)), turned.route("wire"))
+        assertEquals(listOf(p(200, 74), p(200, 100), p(150, 100)), turned.route("wire"))
         assertEquals(p(200, 74), turned.components.getValue("part").pin(1))
     }
 
@@ -180,6 +183,90 @@ class CircuitDiagramTest {
         assertEquals(130f, label.points.single().x)
         assertEquals(110f, label.points.single().y)
         assertEquals(p(160, 110), part.copy(position = p(130, 100)).labelOrigin())
+    }
+
+    @Test
+    fun `wires and symbols draw as straight segments so corners stay sharp`() {
+        val diagram = CircuitDiagram(
+            components = mapOf("R" to CircuitComponent(CircuitComponentKind.RESISTOR, p(0, 100))),
+            wires = mapOf("w:1" to CircuitWire(free(0, 0), free(40, 20), routing = CircuitRouting.ORTHOGONAL))
+        )
+        val ink = diagram.asInk(0)
+        assertTrue(ink.filter { it.kind != Stroke.Kind.TEXT }.all { it.kind == Stroke.Kind.LINE && it.points.size == 2 })
+        val wire = ink.filter { it.id.startsWith("circuit:wire:") }
+        assertEquals(listOf("circuit:wire:0:w:1", "circuit:wire:1:w:1"), wire.map { it.id })
+        assertEquals(listOf(0f to 0f, 40f to 0f, 40f to 0f, 40f to 20f),
+            wire.flatMap { it.points }.map { it.x to it.y })
+    }
+
+    @Test
+    fun `a wire takes the shortest way between its bends and never doubles back`() {
+        val left = CircuitComponent(CircuitComponentKind.RESISTOR, p(0, 0))
+        val right = CircuitComponent(CircuitComponentKind.RESISTOR, p(200, 80))
+        val wire = CircuitWire(CircuitEndpoint.Pin("a", 1), CircuitEndpoint.Pin("b", 0), routing = CircuitRouting.ORTHOGONAL)
+        val diagram = CircuitDiagram(components = mapOf("a" to left, "b" to right), wires = mapOf("w" to wire))
+        // Both pins are horizontal leads: out along one, across, and in along the other.
+        assertEquals(listOf(p(24, 0), p(100, 0), p(100, 80), p(176, 80)), diagram.route("w"))
+        // A bend the wire already runs through adds no kink.
+        val inLine = diagram.copy(wires = mapOf("w" to wire.copy(bends = listOf(p(100, 0)))))
+        assertEquals(diagram.route("w"), inLine.route("w"))
+        // A bend of the user's is honoured: the wire passes through it, by the shortest way each side.
+        val bent = diagram.copy(wires = mapOf("w" to wire.copy(bends = listOf(p(60, 40)))))
+        assertEquals(listOf(p(24, 0), p(60, 0), p(60, 40), p(60, 80), p(176, 80)).let(::straightened), bent.route("w"))
+        assertTrue(bent.route("w").zipWithNext().none { (a, b) -> a == b })
+    }
+
+    @Test
+    fun `a wire hops over one it crosses but not over one it joins`() {
+        val crossing = CircuitDiagram(wires = mapOf(
+            "a" to CircuitWire(free(0, 50), free(100, 50)),
+            "b" to CircuitWire(free(50, 0), free(50, 100))
+        ))
+        val hopped = crossing.asInk(0).filter { it.id.endsWith(":b") }
+        assertTrue("the later wire arcs over", hopped.size > 2)
+        assertTrue(hopped.flatMap { it.points }.any { it.x < 50f })
+        assertEquals(1, crossing.asInk(0).count { it.id.endsWith(":a") })
+        val joined = requireNotNull(CircuitDiagram(wires = mapOf("a" to CircuitWire(free(0, 50), free(100, 50))))
+            .splitWire("a", 0, .5f, "J", "a2"))
+        val tee = joined.copy(wires = joined.wires + ("b" to CircuitWire(CircuitEndpoint.Junction("J"), free(50, 100))))
+        assertEquals(1, tee.asInk(0).count { it.id.endsWith(":b") })
+        assertEquals(1, tee.asInk(0).count { it.id == "circuit:junction:J" })
+    }
+
+    @Test
+    fun `parts and wires keep the pen's colour and width, and wires can carry a value`() {
+        val red = 0xffdc2626.toInt()
+        val diagram = CircuitDiagram(
+            components = mapOf("R" to CircuitComponent(CircuitComponentKind.RESISTOR, p(0, 0), reference = "R1", color = red, width = 3f)),
+            wires = mapOf("w" to CircuitWire(free(0, 50), free(100, 50), color = red, width = 3f, value = "I = 2 A"))
+        )
+        val ink = diagram.asInk(0)
+        assertTrue(ink.all { it.color == red })
+        assertTrue(ink.filter { it.kind == Stroke.Kind.LINE }.all { it.baseWidth == 3f })
+        assertEquals("I = 2 A", ink.single { it.id == "circuit:label:wire:w" }.text)
+        assertEquals(1.6f, circuitWidthFor(Palette.WIDTHS[Palette.WIDTHS.size / 2]), .001f)
+        assertEquals(.4f, circuitWidthFor(.05f), .001f)
+    }
+
+    @Test
+    fun `picks move, copy, paste and delete with their wires`() {
+        val r = CircuitComponent(CircuitComponentKind.RESISTOR, p(100, 100), reference = "R1")
+        val diagram = CircuitDiagram(
+            components = mapOf("R" to r),
+            wires = mapOf("w" to CircuitWire(CircuitEndpoint.Pin("R", 1), free(200, 100)))
+        )
+        assertEquals(CircuitPick(setOf("R")), diagram.pickAt(p(110, 103), 4f))
+        assertEquals(CircuitPick(wires = setOf("w")), diagram.pickAt(p(170, 102), 4f))
+        assertEquals(CircuitPick(setOf("R"), setOf("w")), diagram.pickWhere { true })
+        val moved = diagram.moved(CircuitPick(setOf("R")), 10f, 0f)
+        assertEquals(p(134, 100), moved.route("w").first())
+        val clip = diagram.extract(CircuitPick(setOf("R")))
+        assertTrue(clip.wires.isEmpty())
+        val (pasted, added) = diagram.withPasted(diagram.extract(diagram.pickWhere { true }), 0f, 60f) { java.util.UUID.randomUUID().toString() }
+        assertEquals(2, pasted.components.size)
+        assertEquals("R2", pasted.components.getValue(added.components.single()).reference)
+        assertEquals(diagram, pasted.without(added))
+        assertTrue(diagram.touchedBy(p(150, 100), 3f).wires.contains("w"))
     }
 
     private fun p(x: Int, y: Int) = CircuitPoint(x.toFloat(), y.toFloat())

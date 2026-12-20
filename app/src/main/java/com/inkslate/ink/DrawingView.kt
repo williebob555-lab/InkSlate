@@ -52,6 +52,17 @@ import com.inkslate.core.CircuitDiagram
 import com.inkslate.core.CircuitPoint
 import com.inkslate.core.CircuitRouting
 import com.inkslate.core.asInk
+import com.inkslate.core.CircuitInput
+import com.inkslate.core.CircuitSelection
+import com.inkslate.core.CircuitTool
+import com.inkslate.core.boundsOf
+import com.inkslate.core.extract
+import com.inkslate.core.moved
+import com.inkslate.core.pickAt
+import com.inkslate.core.pickWhere
+import com.inkslate.core.withPasted
+import com.inkslate.core.without
+import com.inkslate.core.touchedBy
 
 private typealias Op = InkModel.Op
 
@@ -2981,7 +2992,7 @@ class DrawingView @JvmOverloads constructor(
         // it quietly selects nothing rather than anything wrong, but the count on the toolbar
         // should not claim otherwise.
         if (selection.removeAll { id -> strokes.none { it.id == id } }) {
-            onSelectionChanged?.invoke(selection.size)
+            onSelectionChanged?.invoke(selectionCount())
         }
         invalidate()
     }
@@ -3144,6 +3155,19 @@ class DrawingView @JvmOverloads constructor(
     private val circuitGridDots = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val circuitClip = android.graphics.Rect()
     var onCircuitSelectionChanged: ((CircuitSelection?) -> Unit)? = null
+    /** Whether parts put down from now on show their reference and value. */
+    var circuitLabels: Boolean
+        get() = circuitInput.labels
+        set(value) { circuitInput.labels = value }
+
+    fun circuitWire(selection: CircuitSelection): com.inkslate.core.CircuitWire? =
+        model.circuits[selection.page]?.diagram?.wires?.get(selection.id)
+
+    fun editCircuitWire(selection: CircuitSelection, edit: (com.inkslate.core.CircuitWire) -> com.inkslate.core.CircuitWire) {
+        val circuit = model.circuits[selection.page]?.diagram ?: return
+        val before = circuit.wires[selection.id] ?: return
+        applyCircuitEdit(selection.page, circuit.copy(wires = circuit.wires + (selection.id to edit(before))))
+    }
 
     fun circuitComponent(selection: CircuitSelection): CircuitComponent? =
         model.circuits[selection.page]?.diagram?.components?.get(selection.id)
@@ -3230,20 +3254,28 @@ class DrawingView @JvmOverloads constructor(
         canvas.drawPoints(points, circuitGridDots)
     }
 
+    /** The part a circuit symbol or label stroke belongs to. Part ids never hold colons. */
+    private fun symbolOwner(id: String): String? = when {
+        id.startsWith("circuit:symbol:") -> id.removePrefix("circuit:symbol:").substringBefore(':')
+        id.startsWith("circuit:label:") -> id.removePrefix("circuit:label:")
+        else -> null
+    }
+
     private fun drawCircuit(canvas: Canvas, page: Int) {
         if (circuitTool != null) drawCircuitGrid(canvas, page)
         val preview = circuitInput.preview?.takeIf { circuitInput.page == page }
         val diagram = preview ?: model.circuits[page]?.diagram ?: return
         val selection = circuitInput.selection?.takeIf { circuitTool != null && it.page == page }
         val net = selection?.takeUnless { it.component }?.let { diagram.netOf(it.id) }
-        val selectedWires = net?.wires.orEmpty()
-        val selectedSymbol = selection?.takeIf { it.component }?.id
+        val picked = circuitPick?.takeIf { circuitPickPage == page }
+        val selectedWires = net?.wires.orEmpty() + picked?.wires.orEmpty()
+        val selectedSymbols = setOfNotNull(selection?.takeIf { it.component }?.id) + picked?.components.orEmpty()
         val ink = preview?.asInk(page) ?: circuitInkOn(page)
         for (stroke in ink) {
             val selected = (stroke.id.startsWith("circuit:wire:") &&
-                stroke.id.removePrefix("circuit:wire:") in selectedWires) ||
-                (selectedSymbol != null && (stroke.id.startsWith("circuit:symbol:$selectedSymbol:") ||
-                    stroke.id == "circuit:label:$selectedSymbol"))
+                stroke.id.removePrefix("circuit:wire:").substringAfter(':') in selectedWires) ||
+                (stroke.id.startsWith("circuit:label:wire:") && stroke.id.removePrefix("circuit:label:wire:") in selectedWires) ||
+                (selectedSymbols.isNotEmpty() && symbolOwner(stroke.id) in selectedSymbols)
             StrokeRasteriser.draw(canvas, if (selected) stroke.copy(color = circuitAccent) else stroke)
         }
         if (circuitTool == null) return
@@ -3287,6 +3319,10 @@ class DrawingView @JvmOverloads constructor(
             circuitInGutter = paperOf(page)?.contains(point.x, point.y) != true
             if (circuitInGutter) return true
             val radius = tapSlopPx / currentScale().coerceAtLeast(.01f)
+            // New wires and parts take the pen's colour and width as they are now.
+            val pen = configFor(InputMode.PEN)
+            circuitInput.color = pen.color
+            circuitInput.width = com.inkslate.core.circuitWidthFor(pen.strokeWidth)
             circuitInput.down(page, model.circuits[page]?.diagram ?: CircuitDiagram(), point, radius, chosen, circuitRouting)
             onCircuitSelectionChanged?.invoke(circuitInput.selection)
             parent?.requestDisallowInterceptTouchEvent(true)
@@ -3297,10 +3333,25 @@ class DrawingView @JvmOverloads constructor(
             }
             val page = circuitInput.page ?: return false
             val point = circuitPoint(page, event.x, event.y)
-            if (action == MotionEvent.ACTION_MOVE) circuitInput.move(point)
+            // A part carried over the toolbar is deleted when let go there, like a dropped selection.
+            val carried = circuitInput.carriedPart
+            val overBar = carried != null && overToolbar(event.x, event.y)
+            if (action == MotionEvent.ACTION_MOVE) {
+                setDropToDelete(overBar)
+                if (!overBar) circuitInput.move(point)
+            }
             if (action == MotionEvent.ACTION_UP) {
-                val result = circuitInput.up(point, model.circuits[page]?.diagram ?: CircuitDiagram())
-                if (result != null) applyCircuitEdit(page, result)
+                setDropToDelete(false)
+                val current = model.circuits[page]?.diagram ?: CircuitDiagram()
+                if (overBar && carried != null) {
+                    val placing = circuitInput.placing
+                    circuitInput.cancel()
+                    circuitInput.clearSelection()
+                    if (!placing) applyCircuitEdit(page, current.withoutComponent(carried))
+                } else {
+                    val result = circuitInput.up(point, current)
+                    if (result != null) applyCircuitEdit(page, result)
+                }
                 onCircuitSelectionChanged?.invoke(circuitInput.selection)
             }
         }
@@ -3318,7 +3369,61 @@ class DrawingView @JvmOverloads constructor(
     fun isEmpty(): Boolean = model.isEmpty()
     fun canUndo() = undoStack.isNotEmpty()
     fun canRedo() = redoStack.isNotEmpty()
-    fun selectionCount() = selection.size
+    fun selectionCount() = selection.size + (circuitPick?.size ?: 0)
+
+    // ---- circuit parts in the selection ----------------------------------------
+
+    /** Circuit parts and wires selected with the select tool, all on [circuitPickPage]. */
+    private var circuitPick: com.inkslate.core.CircuitPick? = null
+    private var circuitPickPage = -1
+    /** The picked page's circuit as a drag found it, so the drag can be undone or put back. */
+    private var circuitAtGrab: CircuitDiagram? = null
+    /** The circuit's move was just recorded and the ink moved with it joins that step. */
+    private var pendingCircuitJoin = false
+
+    private fun hasSelection() = selection.isNotEmpty() || circuitPick != null
+
+    private fun pickCircuit(page: Int, pick: com.inkslate.core.CircuitPick?) {
+        circuitPick = pick?.takeUnless { it.isEmpty }
+        circuitPickPage = if (circuitPick == null) -1 else page
+    }
+
+    private fun pickedDiagram(): CircuitDiagram? =
+        circuitPick?.let { model.circuits[circuitPickPage]?.diagram }
+
+    /** Change the picked page's circuit as one undo step, or as part of the step just recorded. */
+    private fun commitCircuit(page: Int, before: CircuitDiagram, after: CircuitDiagram, joinLast: Boolean) {
+        if (before == after) return
+        if (model.circuits[page]?.diagram != after) model.setCircuit(page, after)
+        growCanvasForAll(circuitInkOn(page))
+        mergingSelectionEdit = joinLast
+        try { recordOp(Op(emptyList(), emptyList(), circuit = InkModel.CircuitEdit(page, before, after))) }
+        finally { mergingSelectionEdit = false }
+    }
+
+    /** Removes the picked circuit objects; [joinLast] folds it into the step just recorded. */
+    private fun deletePickedCircuit(joinLast: Boolean) {
+        val pick = circuitPick ?: return
+        val page = circuitPickPage
+        val before = model.circuits[page]?.diagram ?: return
+        pickCircuit(-1, null)
+        commitCircuit(page, before, before.without(pick), joinLast)
+    }
+
+    /** Where a press lands on a circuit object, for the select tool. */
+    private fun circuitAt(page: Int, x: Float, y: Float): com.inkslate.core.CircuitPick? =
+        model.circuits[page]?.diagram?.pickAt(CircuitPoint(x, y), tapSlopPx / currentScale().coerceAtLeast(.01f))
+
+    private fun ringHolds(ring: List<Float>, x: Float, y: Float): Boolean {
+        var inside = false
+        var j = ring.size - 2
+        for (i in ring.indices step 2) {
+            val xi = ring[i]; val yi = ring[i + 1]; val xj = ring[j]; val yj = ring[j + 1]
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
+            j = i
+        }
+        return inside
+    }
     fun selectedStrokes(): List<Stroke> = strokes.filter { it.id in selection }
 
     /** A transferred selection keeps its channel even when the next pen contact resolves a filter. */
@@ -3375,8 +3480,8 @@ class DrawingView @JvmOverloads constructor(
 
     fun clearSelection() {
         endSelectionSession()
-        if (selection.isEmpty()) return
-        selection.clear(); onSelectionChanged?.invoke(0); invalidate()
+        if (selection.isEmpty() && circuitPick == null) return
+        selection.clear(); pickCircuit(-1, null); onSelectionChanged?.invoke(0); invalidate()
     }
 
     fun selectAll() {
@@ -3384,7 +3489,8 @@ class DrawingView @JvmOverloads constructor(
         selection.clear()
         strokes.filter { (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0 }
             .forEach { selection.add(it.id) }
-        onSelectionChanged?.invoke(selection.size); invalidate()
+        pickCircuit(currentPage, model.circuits[currentPage]?.diagram?.pickWhere { true })
+        onSelectionChanged?.invoke(selectionCount()); invalidate()
     }
 
     /**
@@ -3392,17 +3498,22 @@ class DrawingView @JvmOverloads constructor(
      * back to where it was before it was selected - not to wherever it was dropped last.
      */
     private fun deleteSelectionInSession(grabbed: List<Stroke>) {
-        if (selection.isEmpty()) return
+        if (!hasSelection()) return
         val ids = grabbed.mapTo(HashSet()) { it.id }
-        mergingSelectionEdit = selectionSessionOp != null && undoStack.lastOrNull() === selectionSessionOp &&
+        val joinSession = selectionSessionOp != null && undoStack.lastOrNull() === selectionSessionOp &&
             selectionSessionIds == ids
-        try { removeFromLayer(selectedStrokes(), selectedLayer()) } finally { mergingSelectionEdit = false }
+        val depth = undoStack.size
+        mergingSelectionEdit = joinSession
+        try { if (selection.isNotEmpty()) removeFromLayer(selectedStrokes(), selectedLayer()) } finally { mergingSelectionEdit = false }
+        deletePickedCircuit(joinLast = joinSession || (undoStack.size > depth))
         clearSelection(); changed()
     }
 
     fun deleteSelection() {
-        if (selection.isEmpty()) return
-        removeFromLayer(selectedStrokes(), selectedLayer())
+        if (!hasSelection()) return
+        val depth = undoStack.size
+        if (selection.isNotEmpty()) removeFromLayer(selectedStrokes(), selectedLayer())
+        deletePickedCircuit(joinLast = undoStack.size > depth)
         clearSelection(); changed()
     }
 
@@ -3426,7 +3537,16 @@ class DrawingView @JvmOverloads constructor(
     }
 
     fun duplicateSelection() {
-        if (selection.isEmpty()) return
+        if (!hasSelection()) return
+        if (selection.isEmpty()) {
+            val page = circuitPickPage
+            val before = pickedDiagram() ?: return
+            val (after, copied) = before.withPasted(before.extract(circuitPick!!), 14f, 14f) { java.util.UUID.randomUUID().toString() }
+            commitCircuit(page, before, after, joinLast = false)
+            pickCircuit(page, copied)
+            onSelectionChanged?.invoke(selectionCount()); changed()
+            return
+        }
         val m = Matrix().apply { setTranslate(14f, 14f) }
         val targetLayer = selectedLayer()
         val copies = Stamps.regroup(
@@ -3437,7 +3557,14 @@ class DrawingView @JvmOverloads constructor(
         growCanvasForAll(copies)
         pushOp(Op(copies, emptyList()))
         selection.clear(); copies.forEach { selection.add(it.id) }
-        onSelectionChanged?.invoke(selection.size); changed()
+        circuitPick?.let { pick ->
+            val page = circuitPickPage
+            val before = pickedDiagram() ?: return@let
+            val (after, copied) = before.withPasted(before.extract(pick), 14f, 14f) { java.util.UUID.randomUUID().toString() }
+            commitCircuit(page, before, after, joinLast = true)
+            pickCircuit(page, copied)
+        }
+        onSelectionChanged?.invoke(selectionCount()); changed()
     }
 
     fun transferSelectionLayer(target: Int, copy: Boolean) {
@@ -3448,7 +3575,7 @@ class DrawingView @JvmOverloads constructor(
         selection.clear(); edit.selected.forEach { selection.add(it.id) }
         liveLayerMask = AnnotationLayers.recordingLayer(target)
         pushOp(Op(edit.added, edit.removed))
-        onSelectionChanged?.invoke(selection.size); changed()
+        onSelectionChanged?.invoke(selectionCount()); changed()
     }
 
     /** Direct properties belong to the selected object, including a stamp's stored settings. */
@@ -3469,7 +3596,7 @@ class DrawingView @JvmOverloads constructor(
         selection.clear(); after.forEach { selection.add(it.id) }
         growCanvasForAll(after)
         pushOp(Op(untouched + after, before))
-        onSelectionChanged?.invoke(selection.size); changed()
+        onSelectionChanged?.invoke(selectionCount()); changed()
     }
 
     /** Restyle everything currently selected, as one undo step. */
@@ -3852,10 +3979,11 @@ class DrawingView @JvmOverloads constructor(
 
     fun copySelection(): Int {
         val sel = selectedStrokes()
-        if (sel.isEmpty()) return 0
+        val circuit = circuitPick?.let { pick -> pickedDiagram()?.extract(pick) }
+        if (sel.isEmpty() && circuit == null) return 0
         val targetLayer = selectedLayer()
-        InkClipboard.put(sel.map { it.copy(layerMask = targetLayer) }, pageWidthPt, pageHeightPt)
-        return sel.size
+        InkClipboard.put(sel.map { it.copy(layerMask = targetLayer) }, pageWidthPt, pageHeightPt, circuit)
+        return sel.size + (circuitPick?.size ?: 0)
     }
 
     fun cutSelection(): Int {
@@ -3890,28 +4018,50 @@ class DrawingView @JvmOverloads constructor(
             slot?.width ?: pageWidthPt, slot?.height ?: pageHeightPt, clip)) { ids.next() }
             // The page it was copied from means nothing here: it goes on the one being looked at.
             .map { it.copy(layerMask = target, pageIndex = livePage) }
-        if (pasted.isEmpty()) return 0
-        strokes.addAll(pasted)
-        growCanvasForAll(pasted)
-        pushOp(Op(pasted, emptyList()))
+        val circuitClip = clip.circuit
+        if (pasted.isEmpty() && circuitClip == null) return 0
+        val depth = undoStack.size
+        if (pasted.isNotEmpty()) {
+            strokes.addAll(pasted)
+            growCanvasForAll(pasted)
+            pushOp(Op(pasted, emptyList()))
+        }
         selection.clear(); pasted.forEach { selection.add(it.id) }
+        pickCircuit(-1, null)
+        if (circuitClip != null) {
+            // Parts keep their size: they are moved to where the clip is dropped, never scaled.
+            val from = clip.bounds
+            val before = model.circuits[livePage]?.diagram ?: CircuitDiagram()
+            val (after, added) = before.withPasted(circuitClip, c[0] - (from.left + from.right) / 2,
+                c[1] - (from.top + from.bottom) / 2) { java.util.UUID.randomUUID().toString() }
+            commitCircuit(livePage, before, after, joinLast = undoStack.size > depth)
+            pickCircuit(livePage, added)
+        }
         liveLayerMask = target
         tool = Tool.SELECT
-        onSelectionChanged?.invoke(selection.size)
+        onSelectionChanged?.invoke(selectionCount())
         changed()
-        return pasted.size
+        return selectionCount()
     }
 
     /** Nudge the selection by whole page points, for keyboard arrows and fine positioning. */
     fun nudgeSelection(dx: Float, dy: Float) {
-        if (selection.isEmpty()) return
+        if (!hasSelection()) return
+        circuitPick?.let { pick ->
+            val before = pickedDiagram() ?: return@let
+            commitCircuit(circuitPickPage, before, before.moved(pick, dx, dy), joinLast = false)
+        }
+        if (selection.isEmpty()) { changed(); return }
+        val joinCircuit = circuitPick != null
         val before = selectedStrokes()
         val m = Matrix().apply { setTranslate(dx, dy) }
         val after = before.map { it.transformed(m).copy(updatedUtc = now()) }
         strokes.removeAll(before.toSet()); strokes.addAll(after)
         growCanvasForAll(after)
         selection.clear(); after.forEach { selection.add(it.id) }
-        pushOp(Op(after, before)); changed()
+        mergingSelectionEdit = joinCircuit
+        try { pushOp(Op(after, before)) } finally { mergingSelectionEdit = false }
+        changed()
     }
 
     fun deleteStroke(target: Stroke) {
@@ -3920,7 +4070,7 @@ class DrawingView @JvmOverloads constructor(
         val bounds = target.bounds()
         removeFromLayer(listOf(strokes[i]), writeLayerMask(target.pageIndex, bounds.centerX(), bounds.centerY()))
         selection.remove(target.id)
-        onSelectionChanged?.invoke(selection.size)
+        onSelectionChanged?.invoke(selectionCount())
         changed()
     }
 
@@ -4793,6 +4943,13 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun drawSelectionChrome(canvas: Canvas) {
+        if (circuitPick != null) {
+            // Circuit parts turn and size by their own controls, so the frame offers moving only.
+            val b = selectionBounds() ?: return
+            val v = RectF(b); pageToView.mapRect(v)
+            canvas.drawRect(v, selFrame)
+            return
+        }
         if (selection.isEmpty()) return
         // A lone line gets a handle on each end and no frame: a frame around a diagonal line is
         // mostly empty space, and aiming a line is moving its ends.
@@ -4830,8 +4987,12 @@ class DrawingView @JvmOverloads constructor(
     /** Selection bounds in DOCUMENT space, so the frame lands correctly on any page. */
     private fun selectionBounds(): RectF? {
         val sel = selectedStrokes()
-        if (sel.isEmpty()) return null
-        sel.singleOrNull()?.takeIf { it.kind == StrokeKind.TEXT }?.let { st ->
+        val circuitBox = circuitPick?.let { pick -> pickedDiagram()?.boundsOf(pick) }?.let { b ->
+            val o = originOf(circuitPickPage)
+            RectF(b[0] + o[0], b[1] + o[1], b[2] + o[0], b[3] + o[1])
+        }
+        if (sel.isEmpty()) return circuitBox
+        if (circuitBox == null) sel.singleOrNull()?.takeIf { it.kind == StrokeKind.TEXT }?.let { st ->
             val o = originOf(st.pageIndex)
             return st.frameBox().toRectF().also { it.offset(o[0], o[1]) }
         }
@@ -4842,6 +5003,7 @@ class DrawingView @JvmOverloads constructor(
             r.offset(o[0], o[1])
             if (out == null) out = r else out.union(r)
         }
+        circuitBox?.let { out?.union(it) }
         return out
     }
 
@@ -5561,7 +5723,7 @@ class DrawingView @JvmOverloads constructor(
         growCanvasForAll(built)
         pushOp(Op(built, emptyList()))
         selection.clear(); built.forEach { selection.add(it.id) }
-        onSelectionChanged?.invoke(selection.size)
+        onSelectionChanged?.invoke(selectionCount())
         changed()
     }
 
@@ -5671,7 +5833,7 @@ class DrawingView @JvmOverloads constructor(
         }
         when (t) {
             Tool.ERASER -> {
-                if (erasedThisGesture.isNotEmpty()) {
+                if (erasedThisGesture.isNotEmpty() || circuitBeforeErase != null) {
                     pushEraseOp(); changed()
                 }
                 eraserCursor = null
@@ -5868,8 +6030,10 @@ class DrawingView @JvmOverloads constructor(
             }
             contentMoved()
         }
+        circuitAtGrab?.let { if (circuitPickPage >= 0) model.setCircuit(circuitPickPage, it); contentMoved() }
+        circuitAtGrab = null
 
-        if (erasedThisGesture.isNotEmpty()) {
+        if (erasedThisGesture.isNotEmpty() || circuitBeforeErase != null) {
             pushEraseOp()
             onContentChanged?.invoke()
         }
@@ -6174,7 +6338,28 @@ class DrawingView @JvmOverloads constructor(
      *
      * [pagePoints] is a flat list of x, y pairs in page coordinates.
      */
-    private fun eraseAlong(pagePoints: List<Float>) = eraseAlong(pagePoints) { false }
+    /** The eraser tool also takes circuit parts and wires; a scratch-out (the two-argument pass) never does. */
+    private fun eraseAlong(pagePoints: List<Float>) {
+        eraseCircuitAlong(pagePoints)
+        eraseAlong(pagePoints) { false }
+    }
+
+    /** The page's circuit before this eraser gesture first touched it; the gesture is one undo step. */
+    private var circuitBeforeErase: Pair<Int, CircuitDiagram>? = null
+
+    private fun eraseCircuitAlong(pagePoints: List<Float>) {
+        val page = livePage
+        val diagram = model.circuits[page]?.diagram?.takeUnless { it.isEmpty } ?: return
+        var hit = com.inkslate.core.CircuitPick()
+        for (i in 0 until pagePoints.size - 1 step 2) {
+            hit += diagram.touchedBy(CircuitPoint(pagePoints[i], pagePoints[i + 1]), liveEraser)
+        }
+        if (hit.isEmpty) return
+        if (circuitBeforeErase?.first != page) circuitBeforeErase = page to diagram
+        model.setCircuit(page, diagram.without(hit))
+        contentMoved()
+        invalidate()
+    }
 
     /** [spare] marks what this pass leaves alone whatever it crosses. */
     private fun eraseAlong(pagePoints: List<Float>, spare: (Stroke) -> Boolean) {
@@ -6486,7 +6671,7 @@ class DrawingView @JvmOverloads constructor(
 
     private fun leaveTemporarySelection(vx: Float, vy: Float): Boolean {
         val finish = onSelectionOutsideDown ?: return false
-        if (selection.isEmpty() || handleAt(vx, vy) != Grab.NONE) return false
+        if (!hasSelection() || handleAt(vx, vy) != Grab.NONE) return false
         val bounds = selectionBounds() ?: return false
         toDoc(vx, vy)
         if (bounds.contains(tmpPts[0], tmpPts[1])) return false
@@ -6501,6 +6686,7 @@ class DrawingView @JvmOverloads constructor(
         grabStartView = floatArrayOf(e.x, e.y)
         selBoundsAtGrab = selectionBoundsLocal() ?: RectF()
         selectionAtGrab = selectedStrokes()
+        circuitAtGrab = pickedDiagram()
         rememberGrabIndices()
         grabIsStamp = Stamps.stampOf(selectionAtGrab) != null &&
             selectionAtGrab.all { it.rotation == 0f }
@@ -6517,7 +6703,7 @@ class DrawingView @JvmOverloads constructor(
 
         // Anywhere inside the selection frame moves the whole selection, not just the pixels of
         // a drawn object. Requiring a hit on ink itself makes moving sparse handwriting fiddly.
-        if (selection.isNotEmpty() &&
+        if (hasSelection() &&
             selBoundsAtGrab.contains(grabStartPage[0], grabStartPage[1])
         ) {
             grab = Grab.MOVE
@@ -6525,6 +6711,18 @@ class DrawingView @JvmOverloads constructor(
         }
 
         val hit = topmostAt(grabStartPage[0], grabStartPage[1])
+        val circuitHit = if (hit == null) circuitAt(livePage, grabStartPage[0], grabStartPage[1]) else null
+        if (circuitHit != null) {
+            clearSelection()
+            pickCircuit(livePage, circuitHit)
+            onSelectionChanged?.invoke(selectionCount())
+            selectionAtGrab = emptyList()
+            circuitAtGrab = pickedDiagram()
+            selBoundsAtGrab = selectionBoundsLocal() ?: RectF()
+            rememberGrabIndices()
+            grab = Grab.MOVE
+            return
+        }
         if (hit == null) {
             clearSelection()
             grab = Grab.MARQUEE
@@ -6555,8 +6753,10 @@ class DrawingView @JvmOverloads constructor(
 
         if (hit.id !in selection) {
             selection.clear()
+            pickCircuit(-1, null)
+            circuitAtGrab = null
             selection.addAll(Stamps.selectionIds(strokes, listOf(hit)))
-            onSelectionChanged?.invoke(selection.size)
+            onSelectionChanged?.invoke(selectionCount())
             selectionAtGrab = selectedStrokes()
             selBoundsAtGrab = selectionBoundsLocal() ?: RectF()
             rememberGrabIndices()
@@ -6756,6 +6956,13 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun applyLiveTransform(m: Matrix, addRotation: Float = 0f) {
+        val grabbedCircuit = circuitAtGrab
+        val pick = circuitPick
+        if (grabbedCircuit != null && pick != null && grab == Grab.MOVE) {
+            val v = FloatArray(9).also(m::getValues)
+            model.setCircuit(circuitPickPage, grabbedCircuit.moved(pick, v[Matrix.MTRANS_X], v[Matrix.MTRANS_Y]))
+            contentMoved()
+        }
         if (selectionAtGrab.isEmpty()) return
         contentMoved()
         val at = grabIndices
@@ -6775,7 +6982,11 @@ class DrawingView @JvmOverloads constructor(
     private fun endSelectGesture(cancelled: Boolean) {
         val toClipboard = clipboardTray?.receiving == true
         val toDelete = !toClipboard && toolbarDrop?.armed == true
-        if (!cancelled && grab == Grab.MOVE && selectionAtGrab.isNotEmpty() && (toClipboard || toDelete)) {
+        if (!cancelled && grab == Grab.MOVE && (selectionAtGrab.isNotEmpty() || circuitAtGrab != null) &&
+            (toClipboard || toDelete)) {
+            // Put the circuit back where the drag found it, so Undo of the delete restores it there.
+            circuitAtGrab?.let { if (circuitPickPage >= 0) model.setCircuit(circuitPickPage, it) }
+            circuitAtGrab = null
             // Remove the pre-drag selection so a single Undo returns it to its starting
             // position, including any copies still visible on other annotation layers.
             selectionAtGrab.forEachIndexed { n, original ->
@@ -6792,7 +7003,26 @@ class DrawingView @JvmOverloads constructor(
             return
         }
         var completedAction = cancelled && grab != Grab.MARQUEE && grab != Grab.NONE &&
-            selectionAtGrab.isNotEmpty()
+            (selectionAtGrab.isNotEmpty() || circuitAtGrab != null)
+        // A circuit carried with the selection: back where it was if cancelled, else one step.
+        circuitAtGrab?.let { grabbed ->
+            val page = circuitPickPage
+            if (grab == Grab.MOVE && page >= 0) {
+                val now = model.circuits[page]?.diagram ?: grabbed
+                if (cancelled) model.setCircuit(page, grabbed)
+                else if (now != grabbed) {
+                    model.setCircuit(page, grabbed)
+                    val strokesMoved = selectionAtGrab.isNotEmpty() &&
+                        selectedStrokes().zip(selectionAtGrab).any { (a, b) -> a != b }
+                    // Recorded first; the ink's move below joins this step.
+                    commitCircuit(page, grabbed, now, joinLast = false)
+                    pendingCircuitJoin = strokesMoved
+                    completedAction = true
+                    onContentChanged?.invoke()
+                }
+            }
+            circuitAtGrab = null
+        }
         when (grab) {
             Grab.MARQUEE -> {
                 marquee?.let { r ->
@@ -6802,7 +7032,8 @@ class DrawingView @JvmOverloads constructor(
                             (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0 &&
                             it.insideRect(r)
                     }))
-                    onSelectionChanged?.invoke(selection.size)
+                    pickCircuit(livePage, model.circuits[livePage]?.diagram?.pickWhere { r.contains(it.x, it.y) })
+                    onSelectionChanged?.invoke(selectionCount())
                 }
                 lasso?.let { ring ->
                     if (!cancelled && ring.size >= 6) {
@@ -6824,7 +7055,8 @@ class DrawingView @JvmOverloads constructor(
                                 (AnnotationLayers.normalise(it.layerMask) and liveLayerMask) != 0 &&
                                 Lasso.catches(it, ring)
                         }))
-                        onSelectionChanged?.invoke(selection.size)
+                        pickCircuit(livePage, model.circuits[livePage]?.diagram?.pickWhere { ringHolds(ring, it.x, it.y) })
+                        onSelectionChanged?.invoke(selectionCount())
                     }
                 }
                 marquee = null
@@ -6857,7 +7089,12 @@ class DrawingView @JvmOverloads constructor(
                     }
                     if (moved) {
                         completedAction = true
-                        pushSelectionOp(Op(after, selectionAtGrab), selectionAtGrab)
+                        if (pendingCircuitJoin) {
+                            mergingSelectionEdit = true
+                            try { pushOp(Op(after, selectionAtGrab)) } finally { mergingSelectionEdit = false }
+                            selectionSessionOp = undoStack.lastOrNull()
+                            selectionSessionIds = HashSet(selection)
+                        } else pushSelectionOp(Op(after, selectionAtGrab), selectionAtGrab)
                         onContentChanged?.invoke()
                         if (kind == Stamps.Kind.BOX || kind == Stamps.Kind.OVAL) {
                             after.singleOrNull()?.rectBox()?.let { onStampSized?.invoke(kind, it.width, it.height) }
@@ -6871,6 +7108,7 @@ class DrawingView @JvmOverloads constructor(
         }
         grab = Grab.NONE
         selectionAtGrab = emptyList()
+        pendingCircuitJoin = false
         if (completedAction) onSelectionActionFinished?.invoke()
     }
 
@@ -6893,6 +7131,7 @@ class DrawingView @JvmOverloads constructor(
     }
 
     private fun handleAt(vx: Float, vy: Float): Grab {
+        if (circuitPick != null) return Grab.NONE
         if (controlAt(vx, vy) >= 0) return Grab.PARAMETER
         lineEndsInView()?.let { ends ->
             val r = handleRadiusPx * 1.8f
@@ -7303,6 +7542,19 @@ class DrawingView @JvmOverloads constructor(
      * back half-erased pieces the user never saw stay.
      */
     private fun pushEraseOp() {
+        val circuitErase = circuitBeforeErase
+        circuitBeforeErase = null
+        val depth = undoStack.size
+        try { pushStrokeEraseOp() } finally {
+            circuitErase?.let { (page, before) ->
+                val after = model.circuits[page]?.diagram ?: CircuitDiagram()
+                model.setCircuit(page, before)
+                commitCircuit(page, before, after, joinLast = undoStack.size > depth)
+            }
+        }
+    }
+
+    private fun pushStrokeEraseOp() {
         val final = strokes.filter { it.id in eraseOriginals }.associateBy { it.id }
         val netAdded = final.values.filter { it != eraseOriginals[it.id] }
         val netRemoved = eraseOriginals.values.filterNotNull().filter { it != final[it.id] }
@@ -7447,7 +7699,14 @@ class DrawingView @JvmOverloads constructor(
             added = first.added.filter { it !in thenRemoved } + then.added,
             removed = first.removed + then.removed.filter { it !in firstAdded },
             canvasBefore = first.canvasBefore ?: then.canvasBefore,
-            canvasAfter = then.canvasAfter ?: first.canvasAfter
+            canvasAfter = then.canvasAfter ?: first.canvasAfter,
+            circuit = when {
+                first.circuit == null -> then.circuit
+                then.circuit == null -> first.circuit
+                first.circuit.page == then.circuit.page ->
+                    InkModel.CircuitEdit(first.circuit.page, first.circuit.before, then.circuit.after)
+                else -> then.circuit
+            }
         )
     }
 
