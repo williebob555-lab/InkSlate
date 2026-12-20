@@ -150,14 +150,23 @@ class MusicDockInPlaceTest {
                         }
                     }
                     if(category==ShelfWidget.PLAYBACK) {
-                        onNodeWithText("Playback sound").performScrollTo().assertIsDisplayed().performClick()
+                        onNodeWithContentDescription("Playback sound").assertIsDisplayed().performClick()
                         onNodeWithContentDescription("Back to category").assertIsDisplayed()
                         runOnIdle {assertEquals(ShelfWidget.PLAYBACK,state.expandedMusicCategory);assertEquals(compactRail,p.rail,.01f)}
                         onNodeWithContentDescription("Back to category").performClick()
                     }
                     if(category==ShelfWidget.SCORE) {
                         onNodeWithTag("score-tools-body").assertExists()
-                        onNodeWithText("Read part again").performScrollTo().assertIsDisplayed()
+                        onNodeWithText("Read part").assertIsDisplayed()
+                        onNodeWithText("Review").assertIsDisplayed()
+                        onNodeWithText("Mask").assertIsDisplayed()
+                        val rescan=hasContentDescription("Read part again")
+                        repeat(3) {
+                            if(onAllNodes(rescan).fetchSemanticsNodes().isEmpty())
+                                onNodeWithText("More").assertIsDisplayed().performClick()
+                        }
+                        onNode(rescan).assertIsDisplayed()
+                        if(onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()) onNodeWithText("Back").performClick()
                     }
                     shot("${c.name}-${category.name.lowercase()}")
                 }

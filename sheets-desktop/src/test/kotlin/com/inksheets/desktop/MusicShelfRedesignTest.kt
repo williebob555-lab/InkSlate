@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -129,6 +131,7 @@ class MusicShelfRedesignTest {
 
     @Test fun `arrangement can reorder hide reset and keeps active transport when all widgets hidden`() {
         val (state, platform) = setup("arrangement")
+        state.shelf.useCompact(false) // Exercise the optional detailed shelf and its resize handle.
         val player = Player()
         Recording.player = player
         try {
@@ -174,8 +177,51 @@ class MusicShelfRedesignTest {
         assertEquals(ShelfWidget.SETTINGS,MusicShelfPreferences.decode("SCORE,bogus,SCORE").last())
     }
 
+    @Test fun `compact phone has direct access without scrolling`() {
+        val (state,_)=setup("compact-shortcuts")
+        runDesktopComposeUiTest(width=360,height=640) {
+            setContent { MaterialTheme { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
+            onNodeWithText("More").assertIsDisplayed().performClick()
+            onNodeWithText("Annotate").assertIsDisplayed().performClick()
+            for(name in listOf("Pen","Highlight","Erase","Undo","Redo","All tools"))
+                onNodeWithText(name).assertIsDisplayed()
+            onNodeWithContentDescription("Compact categories").performClick()
+            onNodeWithText("More").performClick()
+            onNodeWithText("Tuner").assertIsDisplayed()
+            onNodeWithText("Connections").assertIsDisplayed()
+            onNodeWithContentDescription("Timing settings").assertIsDisplayed().performClick()
+            onNodeWithText("Start").assertIsDisplayed()
+            onNodeWithText("Count in").assertIsDisplayed()
+        }
+    }
+
+    @Test fun `landmark and route entry fit without scrolling`() {
+        for((width,height) in listOf(360 to 640,640 to 360)) {
+            val (state,_)=setup("rehearsal-$width")
+            val previous=com.inkslate.core.Perform.jumpTo
+            var page=-1
+            com.inkslate.core.Perform.jumpTo={_,p->page=p}
+            try {
+                runDesktopComposeUiTest(width=width,height=height) {
+                    setContent { MaterialTheme { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
+                    onNodeWithText("1 / 3").assertIsDisplayed().performClick()
+                    onNodeWithText("Mark page").assertIsDisplayed().performClick()
+                    onAllNodes(hasSetTextAction())[0].assertIsDisplayed().performTextInput("G")
+                    onAllNodes(hasSetTextAction())[1].assertIsDisplayed().performTextInput("42")
+                    onNodeWithText("Save").assertIsDisplayed().performClick()
+                    runOnIdle {assertEquals(42,state.rehearsalForPart()?.marks?.single()?.bar)}
+                    onNodeWithText("Page order").assertIsDisplayed().performClick()
+                    onNode(hasSetTextAction()).assertIsDisplayed().performTextInput("2 1 3")
+                    onNodeWithText("Start").assertIsDisplayed().performClick()
+                    runOnIdle {assertEquals(1,page)}
+                }
+            } finally {com.inkslate.core.Perform.jumpTo=previous}
+        }
+    }
+
     @Test fun `phone widget shortcuts expose distant tools without opening layout settings`() {
         val (state,_)=setup("phone-shortcuts")
+        state.shelf.useCompact(false) // Exercise the optional detailed shelf and its resize handle.
         runDesktopComposeUiTest(width=360,height=640) {
             setContent { MaterialTheme { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
             onNodeWithContentDescription("Connections quick tab").performScrollTo().performClick()
@@ -195,6 +241,7 @@ class MusicShelfRedesignTest {
 
     @Test fun `portrait dock boundary resizes and a decisive pull closes and resets`() {
         val (state,platform)=setup("portrait-resize")
+        state.shelf.useCompact(false) // Exercise the optional detailed shelf and its resize handle.
         var resets=0
         com.inkslate.core.Perform.recentre={resets++}
         try {

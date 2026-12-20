@@ -4,6 +4,13 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+Local verification on December 17 covered the Android debug assembly and 42 targeted desktop tests, including simulated touch and phone-sized rehearsal entry. The desktop UI audit reported zero findings in 168 scene and size combinations. Gradle could not read the original binary results at report time. The 42 functional tests passed with a separate results directory. The audit checks layout, not the accuracy of recognition or live following. Physical Android, microphone, pedal and watch behavior remain unverified.
+
+- **InkSheets reader.** Compact controls fit the available space, with More for additional actions. Arrange workspace can restore detailed controls. Page, annotation, tempo and device shortcuts replace the current controls in place.
+- **Rehearsal.** Tap the page count to mark a page, jump, or start a custom page order. A named mark can carry a bar number for relative jumps such as G − 4 when the target has been recognized. Names and page orders are local to this device and part. Start each order explicitly. At the boundary use Stop order to return to normal page turns.
+- **Setlists.** Choose Part and start page on an entry. Check set verifies local files, page ranges and upcoming instrument changes. Play once follows the selected sort without saving it. Save this order changes the list permanently.
+- **Experimental Listen.** With Listen enabled, open Pages and choose Test Listen. It records up to 200 predicted turns for the current trial without moving the score. Reopen Test Listen to review reference times. A real microphone and live rehearsal are still needed to evaluate accuracy.
+
 - **Tabs on top.** The Brush, Colors, Layers, Input and View tabs stand on the top edge of their panel, over the page, as rounded tabs with their names in full. The open tab and the outline round the panel are one shape. The page island sits level with them where there is room; where there is not, it goes above and the tabs move to the right under it.
 - **Clipboard is a tab.** It holds the last twelve things copied or cut, shown as they look. Tap one to paste it, or drag it out to where it should go, on either half of a split view. Drag a selection onto the open Clipboard tab to cut it. More are an arrow away, and one Undo reverses each. It is shared between documents and lasts until the app closes. The Clipboard button beside Paste is gone.
 - **Fullscreen stays on between tabs.** Switching tabs, or opening another document, no longer leaves fullscreen. Going Home still shows the bars, and returning to a document goes fullscreen again. In InkSheets a clean page stays clean from song to song.

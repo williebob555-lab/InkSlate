@@ -106,6 +106,11 @@ interface SheetsPlatform {
 
     /** [file]'s pages as pictures, to read without opening it as a song; null where it cannot be read. */
     fun peek(file: File): PagePeek? = null
+    fun embeddedMarks(file: File): com.inkslate.core.InkDocument? = null
+    fun workingMarks(file: File): com.inkslate.core.InkDocument? = null
+    fun embedMarks(file: File, marks: com.inkslate.core.InkDocument) {
+        error("Cannot embed annotations on this device")
+    }
 
     /** Bluetooth broadcasts for Play together (experimental); null where there are none. */
     fun meshRadio(): MeshRadio? = null
@@ -295,6 +300,7 @@ interface PagePeek : java.io.Closeable {
      */
     val readingPixelBudget: Int get() = Int.MAX_VALUE
     fun render(index: Int, widthPx: Int): androidx.compose.ui.graphics.ImageBitmap?
+    fun dimensions(index: Int): Pair<Float,Float>? = null
     /** What page [index]'s PDF says is printed on it, where it writes its notes as music-font characters; null otherwise. */
     fun printed(index: Int): com.inksheets.core.omr.Printed? = null
 }

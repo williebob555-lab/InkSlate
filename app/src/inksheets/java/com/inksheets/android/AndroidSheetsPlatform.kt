@@ -256,10 +256,17 @@ class AndroidSheetsPlatform(
     override fun meshRadio(): com.inksheets.ui.MeshRadio? =
         if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE)) mesh else null
 
+    override fun embeddedMarks(file: File) = com.inkslate.data.InkEmbedder.read(file)
+    override fun workingMarks(file: File) = com.inkslate.data.InkJournal(context).load(file)
+    override fun embedMarks(file: File, marks: com.inkslate.core.InkDocument) {
+        com.inkslate.data.InkEmbedder.write(file, marks).getOrThrow()
+    }
+
     override fun peek(file: File): com.inksheets.ui.PagePeek? {
         val source = com.inkslate.pdf.PageSources.open(file) ?: return null
         return object : com.inksheets.ui.PagePeek {
             override val pageCount = source.pageCount
+            override fun dimensions(index: Int) = source.pageDim(index).let { it.width to it.height }
             override val readingPixelBudget: Int get() = Companion.readingPixelBudget()
             override fun render(index: Int, widthPx: Int): androidx.compose.ui.graphics.ImageBitmap? = try {
                 source.renderPage(index, widthPx)?.asImageBitmap()

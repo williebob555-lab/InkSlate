@@ -59,7 +59,7 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
     val active=Recording.session || SelfRecorder.recording || SharedMetronome.running || Listener.active || ScoreTools.barNow()!=null || Click.counting>0 || Transcriber.busy!=null
     val issue=Recording.issue!=null && Recording.issue?.root==state.root?.absolutePath
     val expanded=!state.stripCollapsed && !state.homeInFront
-    val visible=(expanded || active || issue || Recording.loading || panels.open || state.expandedMusicCategory!=null) && !state.homeInFront && !ScoreTools.checking
+    val visible=(state.edgeNotice!=null || expanded || active || issue || Recording.loading || panels.open || state.expandedMusicCategory!=null) && !state.homeInFront && !ScoreTools.checking
     var position by remember { mutableStateOf(0L) }
     LaunchedEffect(Recording.session) { while(Recording.session) { position=Recording.player?.positionMs ?:0;delay(100) } }
     DisposableEffect(state) { onDispose {
@@ -73,7 +73,7 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
         val viewportHeight=maxHeight
         val portrait=viewportHeight>=viewportWidth
         val annotation=Perform.isOn!=null && !Perform.on(PerformAction.FULLSCREEN)
-        val essentials=annotation && maxHeight<340.dp
+        val essentials=annotation && maxHeight<340.dp && !state.shelf.compact
         val category=state.expandedMusicCategory
         val configuredWidgets=state.shelf.order.filter { it!=ShelfWidget.SETTINGS && it !in state.shelf.hidden && (it!=ShelfWidget.SCORE ||state.readMusic) && (it!=ShelfWidget.SESSION || state.companion.leading || state.companion.following!=null) }+ShelfWidget.SETTINGS
         val workspace=expanded && !essentials && !panels.open && !SelfRecorder.recording &&
@@ -81,14 +81,20 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
         val widgets=if(workspace && category==null && !issue)configuredWidgets else emptyList()
         // Opening a category changes the dock's content, never the edge chosen for it. Auto
         // compares against one compact footprint rather than reconsidering for each menu.
-        val layout=if(!workspace && category==null)MusicDockView.SHELF else chooseMusicDock(state.shelf.view,maxWidth.value,maxHeight.value,state.pageAspect,176f)
+        val compact=state.shelf.compact
+        val layout=if(!workspace && category==null)MusicDockView.SHELF else chooseMusicDock(state.shelf.view,maxWidth.value,maxHeight.value,state.pageAspect,if(compact) 60f else 176f,state.shelf.landscapeWidth)
         val rail=visible && layout==MusicDockView.STUDIO
         val railRight=state.shelf.railSide==StudioRailSide.RIGHT
         val showLiveStatus=active && !(category==ShelfWidget.RECORDING && Recording.session &&
             !SelfRecorder.recording && !SharedMetronome.running && !Listener.active && ScoreTools.barNow()==null && Click.counting==0 && Transcriber.busy==null)
-        val footerAllowance=if(viewportWidth<600.dp)88.dp else 48.dp
-        val contentLimit=(viewportHeight-footerAllowance-128.dp-(if(showLiveStatus)48.dp else 0.dp)).coerceAtLeast(96.dp)
+        val footerAllowance=if(compact) 0.dp else if(viewportWidth<600.dp)88.dp else 48.dp
+        val activeHeight=if(!showLiveStatus) 0.dp else if(compact && ScoreTools.barNow()!=null && viewportWidth<608.dp) 96.dp else 52.dp
+        val contentLimit=(viewportHeight-footerAllowance-128.dp-activeHeight).coerceAtLeast(96.dp)
         val workspaceHeight=minOf(when {
+            compact && category==null && state.moreReaderTools -> if(viewportWidth<380.dp) 220.dp else 160.dp
+            compact && category==null -> if(viewportHeight<500.dp) 80.dp else 72.dp
+            compact && portrait -> 192.dp
+            compact && viewportHeight<500.dp -> 176.dp
             portrait -> (if(category!=null)maxOf(state.shelf.portraitHeight,232f) else state.shelf.portraitHeight).dp
             // A landscape phone should still be mostly music. The category strip and every
             // primary action fit this height, while the body itself remains scrollable.
@@ -128,11 +134,13 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                         } else Column {
                             if(state.companion.leading || state.companion.following!=null) SessionQuickActions(state,quick=true)
                             BoxWithConstraints(Modifier.weight(1f)) {
-                                val cellHeight=maxOf(132.dp,maxHeight/widgets.size.coerceAtLeast(1))
-                                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                    widgets.forEach { widget ->
-                                        Box(Modifier.fillMaxWidth().height(cellHeight)) { MusicDockWidget(state,widget,position,controllers,goTo) }
-                                        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.45f))
+                                if(compact) ReaderShortcuts(state,widgets,true) else {
+                                    val cellHeight=maxOf(132.dp,maxHeight/widgets.size.coerceAtLeast(1))
+                                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                        widgets.forEach { widget ->
+                                            Box(Modifier.fillMaxWidth().height(cellHeight)) { MusicDockWidget(state,widget,position,controllers,goTo) }
+                                            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.45f))
+                                        }
                                     }
                                 }
                             }
@@ -159,7 +167,7 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
         if(visible) Surface(tonalElevation=3.dp,shadowElevation=2.dp,modifier=Modifier.align(Alignment.BottomStart).fillMaxWidth()
             .onSizeChanged { bottom=with(density){it.height.toDp().value} }) {
             Column {
-                if(portrait && expanded && !rail) {
+                if(portrait && expanded && !rail && !compact) {
                     Box(Modifier.fillMaxWidth().height(12.dp)
                         .testTag("music-dock-resize").semantics {contentDescription="Resize dock; pull down to close and reset view"}
                         .pointerInput(Unit) {
@@ -171,6 +179,9 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                         Box(Modifier.align(Alignment.Center).width(48.dp).height(3.dp)
                             .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.5f),MaterialTheme.shapes.small))
                     }
+                }
+                if(expanded) state.edgeNotice?.let { notice ->
+                    Text(notice,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp),style=MaterialTheme.typography.labelMedium,maxLines=1)
                 }
                 PlaybackProblem(state)
                 if(category!=null && !rail) Box(Modifier.fillMaxWidth().height(workspaceHeight).testTag("music-dock-shelf")) {
@@ -189,52 +200,63 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                     DockAction(Icons.Default.LibraryMusic,"Audio","Choose recording") {state.audioOpen=true}
                     DockAction(Icons.Default.Devices,"Devices") {state.companionOpen=true}
                 }
-                val shelfScroll=rememberScrollState()
-                val scope=rememberCoroutineScope()
-                var selectedWidget by remember(widgets) {mutableStateOf(widgets.firstOrNull())}
-                var selectingWidget by remember {mutableStateOf(false)}
-                val cellWidth=if(viewportWidth>=1000.dp)maxOf(236.dp,viewportWidth/widgets.size.coerceAtLeast(1))else 236.dp
-                val tabs=widgets.size>1 && viewportWidth<cellWidth*widgets.size
-                LaunchedEffect(shelfScroll.isScrollInProgress) {
-                    if(!shelfScroll.isScrollInProgress && !selectingWidget && shelfScroll.maxValue>0 && widgets.isNotEmpty()) {
-                        val index=(shelfScroll.value.toFloat()/shelfScroll.maxValue*(widgets.lastIndex)).toInt().coerceIn(widgets.indices)
-                        selectedWidget=widgets[index]
-                    }
-                }
-                // The compact and expanded shelf occupy the same reserved workspace. Tabs make
-                // horizontally offscreen categories reachable without guessing a swipe.
-                if(!rail && widgets.isNotEmpty()) Column(Modifier.fillMaxWidth().height(workspaceHeight).testTag("music-dock-shelf")) {
-                if(tabs) Row(Modifier.fillMaxWidth().height(44.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-                    val stride=with(density){(cellWidth+1.dp).toPx()}
-                    widgets.forEachIndexed { index,widget ->
-                        val offset=stride*index
-                        val selected=widget==selectedWidget
-                        Text(widget.label,Modifier.widthIn(min=84.dp).fillMaxHeight()
-                            .semantics {this.selected=selected;contentDescription="${widget.label} quick tab"}
-                            .background(if(selected && widget!=ShelfWidget.SETTINGS)widgetColor(widget).copy(alpha=.13f)else MaterialTheme.colorScheme.surface)
-                            .clickable {scope.launch{
-                                selectingWidget=true;selectedWidget=widget
-                                // A tab is a direct navigation command: move its workspace in the
-                                // same turn so the highlight can never outrun the controls.
-                                shelfScroll.scrollTo(offset.toInt().coerceAtMost(shelfScroll.maxValue))
-                                selectedWidget=widget;selectingWidget=false
-                            }}.padding(top=13.dp),
-                            textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=widgetColor(widget),style=MaterialTheme.typography.labelSmall)
-                    }
-                }
-                val widgetHeight=workspaceHeight-(if(tabs)44.dp else 0.dp)
-                Row(Modifier.fillMaxWidth().horizontalScroll(shelfScroll)) {
-                    widgets.forEach { widget ->
-                        Box(Modifier.width(cellWidth).height(widgetHeight)) {
-                            CompositionLocalProvider(LocalDockDense provides (widgetHeight<132.dp)) { MusicDockWidget(state,widget,position,controllers,goTo) }
+                if(compact) {
+                    if(!rail && widgets.isNotEmpty()) {
+                        Box(Modifier.fillMaxWidth().height(workspaceHeight).testTag("music-dock-shelf")) {
+                            ReaderShortcuts(state,widgets,false)
                         }
-                        VerticalDivider(Modifier.height(widgetHeight).padding(vertical=8.dp),color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.4f))
                     }
-                }
+                } else {
+                    val shelfScroll=rememberScrollState()
+                    val scope=rememberCoroutineScope()
+                    var selectedWidget by remember(widgets) {mutableStateOf(widgets.firstOrNull())}
+                    var selectingWidget by remember {mutableStateOf(false)}
+                    val cellWidth=if(viewportWidth>=1000.dp)maxOf(236.dp,viewportWidth/widgets.size.coerceAtLeast(1))else 236.dp
+                    val tabs=widgets.size>1 && viewportWidth<cellWidth*widgets.size
+                    LaunchedEffect(shelfScroll.isScrollInProgress) {
+                        if(!shelfScroll.isScrollInProgress && !selectingWidget && shelfScroll.maxValue>0 && widgets.isNotEmpty()) {
+                            val index=(shelfScroll.value.toFloat()/shelfScroll.maxValue*(widgets.lastIndex)).toInt().coerceIn(widgets.indices)
+                            selectedWidget=widgets[index]
+                        }
+                    }
+                    // Detailed controls can overflow the available width. Tabs make
+                    // horizontally offscreen categories reachable without guessing a swipe.
+                    if(!rail && widgets.isNotEmpty()) Column(Modifier.fillMaxWidth().height(workspaceHeight).testTag("music-dock-shelf")) {
+                    if(tabs) Row(Modifier.fillMaxWidth().height(44.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+                        val stride=with(density){(cellWidth+1.dp).toPx()}
+                        widgets.forEachIndexed { index,widget ->
+                            val offset=stride*index
+                            val selected=widget==selectedWidget
+                            Text(widget.label,Modifier.widthIn(min=84.dp).fillMaxHeight()
+                                .semantics {this.selected=selected;contentDescription="${widget.label} quick tab"}
+                                .background(if(selected && widget!=ShelfWidget.SETTINGS)widgetColor(widget).copy(alpha=.13f)else MaterialTheme.colorScheme.surface)
+                                .clickable {scope.launch{
+                                    selectingWidget=true;selectedWidget=widget
+                                    // A tab is a direct navigation command: move its workspace in the
+                                    // same turn so the highlight can never outrun the controls.
+                                    shelfScroll.scrollTo(offset.toInt().coerceAtMost(shelfScroll.maxValue))
+                                    selectedWidget=widget;selectingWidget=false
+                                }}.padding(top=13.dp),
+                                textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=widgetColor(widget),style=MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    val widgetHeight=workspaceHeight-(if(tabs)44.dp else 0.dp)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(shelfScroll)) {
+                        widgets.forEach { widget ->
+                            Box(Modifier.width(cellWidth).height(widgetHeight)) {
+                                CompositionLocalProvider(LocalDockDense provides (widgetHeight<132.dp)) { MusicDockWidget(state,widget,position,controllers,goTo) }
+                            }
+                            VerticalDivider(Modifier.height(widgetHeight).padding(vertical=8.dp),color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.4f))
+                        }
+                    }
+                    }
                 }
                 if(expanded && !rail && categoryCompact && (state.companion.leading || state.companion.following!=null)) SessionQuickActions(state,quick=true)
-                if(showLiveStatus) MusicLiveStatus(state,position)
-                if(!expanded) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                if(showLiveStatus) {
+                    if(compact) ActiveTools(state,position) else MusicLiveStatus(state,position)
+                }
+                if(!expanded && showLiveStatus) state.edgeNotice?.let { Text(it,style=MaterialTheme.typography.labelSmall) }
+                if(!expanded && !showLiveStatus) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     IconButton(onClick={state.stripCollapsed=false}) {Icon(Icons.Default.UnfoldMore,"Show buttons")}
                     Text(state.edgeNotice ?: "Page ${state.pageShown.first+1} of ${state.pageShown.second}",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
                 }
@@ -252,6 +274,7 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
         while(Transcriber.busy!=null) {readingProgress=Transcriber.smoothProgress() ?: 0f;delay(150)}
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).background(MaterialTheme.colorScheme.primary.copy(alpha=.045f)),verticalAlignment=Alignment.CenterVertically) {
+        if(state.stripCollapsed) IconButton(onClick={state.stripCollapsed=false}) {Icon(Icons.Default.UnfoldMore,"Show buttons")}
         Transcriber.busy?.let { reading ->
             Column(Modifier.width(190.dp).padding(horizontal=10.dp,vertical=6.dp)) {
                 Text(reading,style=MaterialTheme.typography.labelSmall,maxLines=1)
@@ -270,32 +293,36 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
             IconButton(onClick={Recording.pause(state);Click.stop(state)}) {Icon(Icons.Default.Close,"Cancel count-in")}
         }
         if(Recording.session) {
-            IconButton(onClick={Recording.replay(state)}) {Icon(Icons.Default.Replay,"From the start again",Modifier.size(18.dp))}
+            if(!state.shelf.compact) IconButton(onClick={Recording.replay(state)}) {Icon(Icons.Default.Replay,"From the start again",Modifier.size(18.dp))}
             IconButton(onClick={Recording.playPause(state)}) {Icon(if(Recording.playing)Icons.Default.Pause else Icons.Default.PlayArrow,"Pause or resume active recording",Modifier.size(20.dp))}
-            Column(Modifier.widthIn(min=110.dp,max=210.dp).padding(vertical=4.dp)) {
+            Column(Modifier.widthIn(min=110.dp,max=210.dp).clickable {state.expandMusicCategory(ShelfWidget.RECORDING)}.padding(vertical=4.dp)) {
                 Text(Recording.interruption ?: if(Recording.playing)"Playing recording"else"Recording paused",style=MaterialTheme.typography.labelMedium)
                 Text("${dockClock(position)} / ${dockClock(Recording.player?.durationMs ?:0)}",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick={Recording.skip(-5.0)},modifier=Modifier.testTag("recording-live-back")) {Icon(Icons.Default.FastRewind,"Recording back five seconds",Modifier.size(18.dp))}
-            IconButton(onClick={Recording.skip(5.0)}) {Icon(Icons.Default.FastForward,"Recording forward five seconds",Modifier.size(18.dp))}
+            if(!state.shelf.compact) {
+                IconButton(onClick={Recording.skip(-5.0)},modifier=Modifier.testTag("recording-live-back")) {Icon(Icons.Default.FastRewind,"Recording back five seconds",Modifier.size(18.dp))}
+                IconButton(onClick={Recording.skip(5.0)}) {Icon(Icons.Default.FastForward,"Recording forward five seconds",Modifier.size(18.dp))}
+            }
             IconButton(onClick={Recording.end(state)}) {Icon(Icons.Default.Stop,"Stop recording playback",Modifier.size(18.dp))}
             PlayAlong.hint?.let {TextButton(onClick={PlayAlong.toggle(state)}) {Text(it,style=MaterialTheme.typography.labelSmall)}}
         }
         if(SharedMetronome.running && Click.counting==0) {
             IconButton(onClick={Click.stop(state)}) {Icon(Icons.Default.Stop,"Stop active metronome",Modifier.size(18.dp))}
-            Text("${SharedMetronome.bpm.toInt()} BPM",Modifier.padding(end=8.dp),style=MaterialTheme.typography.labelSmall)
+            TextButton(onClick={state.expandMusicCategory(ShelfWidget.TIMING)}) {Text("${SharedMetronome.bpm.toInt()} BPM")}
         }
         if(SelfRecorder.recording) TextButton(onClick={SelfRecorder.stop(state)}) {Text("Stop recording · ${SelfRecorder.seconds}s",color=MaterialTheme.colorScheme.error)}
         if(ScoreTools.barNow()!=null) {
             IconButton(onClick={if(ScoreTools.playing!=null)ScoreTools.pause(state)else ScoreTools.resume(state)}) {Icon(if(ScoreTools.playing!=null)Icons.Default.Pause else Icons.Default.PlayArrow,"Pause or resume notes",Modifier.size(18.dp))}
-            Column(Modifier.width(110.dp).padding(vertical=4.dp)) {
+            Column(Modifier.width(110.dp).clickable { state.expandMusicCategory(ShelfWidget.PLAYBACK) }.padding(vertical=4.dp)) {
                 Text("${if(ScoreTools.playing!=null)"Playing"else"Paused"} · bar ${ScoreTools.visibleBar(state)}",style=MaterialTheme.typography.labelSmall)
                 LinearProgressIndicator(progress={ScoreTools.playbackProgress},modifier=Modifier.fillMaxWidth().height(3.dp))
             }
+            if(!state.shelf.compact) {
             IconButton(onClick={ScoreTools.stepBars(state,-1)}) {Icon(Icons.Default.SkipPrevious,"Back a bar",Modifier.size(18.dp))}
             IconButton(onClick={ScoreTools.stepBars(state,1)}) {Icon(Icons.Default.SkipNext,"On a bar",Modifier.size(18.dp))}
             TextButton(onClick={ScoreTools.nudgeTempo(state,-4)}) {Text("− BPM",style=MaterialTheme.typography.labelSmall)}
             TextButton(onClick={ScoreTools.nudgeTempo(state,4)}) {Text("+ BPM",style=MaterialTheme.typography.labelSmall)}
+            }
             IconButton(onClick={ScoreTools.stop(state)}) {Icon(Icons.Default.Stop,"Stop notes",Modifier.size(18.dp))}
         }
         if(Listener.active) {
@@ -308,6 +335,10 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
 @Composable private fun DockWorkspaceEditor(state:SheetsState,close:()->Unit) {
     SheetDialog("Arrange workspace",onDismiss=close,chromeInScroll=true,buttons={TextButton(onClick={state.shelf.reset();state.shelf.chooseView(MusicDockView.AUTO)}) {Text("Reset")};TextButton(onClick=close){Text("Done")}}) {
         Column {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text("Compact controls",Modifier.weight(1f))
+                Switch(state.shelf.compact,state.shelf::useCompact)
+            }
             Text("View",style=MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 MusicDockView.entries.forEach {view ->FilterChip(selected=state.shelf.view==view,onClick={state.shelf.chooseView(view)},label={Text(view.label)})}

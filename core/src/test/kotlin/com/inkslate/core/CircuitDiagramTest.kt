@@ -9,6 +9,40 @@ import org.junit.Test
 
 class CircuitDiagramTest {
     @Test
+    fun `branching keeps the original route and the one wire annotation`() {
+        val part = CircuitComponent(CircuitComponentKind.RESISTOR, p(0, 0))
+        val wire = CircuitWire(CircuitEndpoint.Pin("a", 1), CircuitEndpoint.Pin("b", 0),
+            routing = CircuitRouting.ORTHOGONAL, value = "Vout")
+        val before = CircuitDiagram(components = mapOf("a" to part, "b" to part.copy(position = p(200, 80))),
+            wires = mapOf("main" to wire))
+        val split = requireNotNull(before.splitWire("main", 0, .5f, "j", "tail"))
+        assertEquals(before.route("main"), straightened(split.route("main") + split.route("tail")))
+        val labeled = split.wires.entries.single { it.value.hasLabel }
+        assertEquals(before.wireLabelOrigin("main"), split.wireLabelOrigin(labeled.key))
+    }
+
+    @Test
+    fun `a wire going behind a resistor first leaves its pin away from the body`() {
+        val part = CircuitComponent(CircuitComponentKind.RESISTOR, p(0, 0))
+        val wire = CircuitWire(CircuitEndpoint.Pin("a", 1), free(-70, 0), routing = CircuitRouting.ORTHOGONAL)
+        val diagram = CircuitDiagram(components = mapOf("a" to part), wires = mapOf("w" to wire))
+        val path = diagram.route("w")
+        assertEquals(p(24, 0), path.first())
+        assertTrue(path[1].x > path.first().x)
+        assertEquals(0f, path[1].y, .001f)
+        assertEquals(p(-70, 0), path.last())
+    }
+
+    @Test
+    fun `recent parts survive a restart and move to the front when used again`() {
+        val cell = CircuitComponentKind.CELL
+        val fuse = CircuitComponentKind.FUSE
+        val restored = CircuitRecents.decode(CircuitRecents().used(cell).used(fuse).used(cell).encode())
+        assertEquals(listOf(cell, fuse), restored.parts)
+        assertEquals(listOf(cell), CircuitRecents.decode("CELL,FUTURE_PART").parts)
+    }
+
+    @Test
     fun `each library pin terminates a visible lead and keeps its index on rotation`() {
         for (kind in CircuitComponentKind.entries) {
             val original = CircuitComponent(kind, p(0, 0))

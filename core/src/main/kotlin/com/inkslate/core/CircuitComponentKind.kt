@@ -104,7 +104,8 @@ enum class CircuitComponentKind(
         path(-24, 0, 24, 0), path(-10, -4, 10, -4, 10, 4, -10, 4, -10, -4)
     ), CircuitFamily.SWITCH),
     CELL("Cell", "Voltage", "V", twoPins(), listOf(
-        path(-24, 0, -3, 0), path(-3, -10, -3, 10), path(3, -5, 3, 5), path(3, 0, 24, 0)
+        path(-24, 0, -3, 0), path(-3, -10, -3, 10), path(3, -5, 3, 5), path(3, 0, 24, 0),
+        path(-17, -8, -11, -8), path(-14, -11, -14, -5)
     ), CircuitFamily.SOURCE),
     SWITCH_CLOSED("Switch (closed)", null, null, twoPins(), listOf(
         path(-24, 0, -8, 0, 8, -2), path(8, 0, 24, 0), circle(-8, 0, 1.5f), circle(8, 0, 1.5f)
@@ -164,6 +165,36 @@ enum class CircuitComponentKind(
 
     /** Symbols whose pins are one node wherever they are drawn, keyed by value: grounds, rails, net labels. */
     val joinsByName: Boolean get() = this == GROUND || this == SUPPLY || this == NET_LABEL
+
+    fun pinName(index: Int): String {
+        val names = when (this) {
+            BATTERY, CELL, DC_SOURCE, POLARIZED_CAPACITOR -> listOf("Positive", "Negative")
+            DIODE, LED, ZENER_DIODE, SCHOTTKY_DIODE -> listOf("Anode", "Cathode")
+            POTENTIOMETER -> listOf("End 1", "End 2", "Wiper")
+            TRANSFORMER -> listOf("Primary 1", "Primary 2", "Secondary 1", "Secondary 2")
+            NPN, PNP -> listOf("Base", "Collector", "Emitter")
+            NMOS, PMOS -> listOf("Gate", "Drain", "Source")
+            OP_AMP -> listOf("Inverting input", "Non-inverting input", "Output", "Positive supply", "Negative supply")
+            AND_GATE, NAND_GATE, OR_GATE, NOR_GATE, XOR_GATE -> listOf("Input 1", "Input 2", "Output")
+            NOT_GATE -> listOf("Input", "Output")
+            GROUND, SUPPLY, NET_LABEL -> listOf("Terminal")
+            else -> emptyList()
+        }
+        return names.getOrNull(index) ?: "Pin ${index + 1}"
+    }
+}
+
+/** The symbols actually placed most recently. The enum names make the preference portable. */
+data class CircuitRecents(val parts: List<CircuitComponentKind> = emptyList()) {
+    fun used(kind: CircuitComponentKind): CircuitRecents = CircuitRecents((listOf(kind) + parts).distinct().take(6))
+    fun encode(): String = parts.joinToString(",") { it.name }
+
+    companion object {
+        fun decode(value: String?): CircuitRecents {
+            val byName = CircuitComponentKind.entries.associateBy { it.name }
+            return CircuitRecents(value.orEmpty().split(',').mapNotNull(byName::get).distinct().take(6))
+        }
+    }
 }
 
 private fun twoPins() = listOf(CircuitPoint(-24f, 0f), CircuitPoint(24f, 0f))

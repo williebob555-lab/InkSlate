@@ -61,6 +61,12 @@ internal object Listener {
         internal set
 
     @Volatile private var run: Any? = null
+    var testing by mutableStateOf(false)
+        private set
+    var trialPath by mutableStateOf<String?>(null)
+        private set
+    var predictions by mutableStateOf<List<Pair<Long,Int>>>(emptyList())
+        private set
 
     /** The recordings' notes, worked out once each: the last few kept. */
     private val cache = object : LinkedHashMap<String, List<Chroma.Frame>>(4, 0.75f, true) {
@@ -102,12 +108,13 @@ internal object Listener {
         return words + if (f.source == "guessed") " (guessed)" else ""
     }
 
-    fun start(state: SheetsState, practice: Boolean = false) {
+    fun start(state: SheetsState, practice: Boolean = false, trial:Boolean=false) {
         if (active) return
         practising = practice
         val song = state.current ?: return
         // The music read off this part (experimental), when it has been: turns without teaching.
-        val partFile = state.currentPath?.let { java.io.File(it) }
+        val path=state.currentPath
+        val partFile = path?.let { java.io.File(it) }
         val score = if (state.readMusic && partFile != null) Transcriber.known(partFile) else null
         // Practising: the music as read is followed, even where there is a recording - the microphone hears the player alone.
         val track = if (practice) null else (PlayAlong.currentTrack(state)
@@ -124,6 +131,11 @@ internal object Listener {
         val microphone = state.platform.microphone ?: run { say(state, "No microphone here"); return }
         val me = Any()
         val rate = microphone.sampleRate
+        if(trial) {
+            predictions=emptyList()
+            trialPath=path
+        }
+        testing=trial
         run = me
         active = true
         status = "Getting ready..."
@@ -154,7 +166,7 @@ internal object Listener {
                 practice -> played?.let { com.inksheets.core.omr.ScoreAudio.frames(it, bpm, myTranspose) }
                 else -> com.inksheets.core.omr.BandAudio.frames(score, myTranspose, band, bpm)
             }
-            if (reference == null || reference.isEmpty()) { state.platform.onMain { stop(state, "Couldn't read the recording") }; return@Thread }
+            if (reference == null || reference.isEmpty()) { state.platform.onMain { if(run===me) stop(state, "Couldn't read the recording") }; return@Thread }
             val (page0, pages) = state.pageShown
             // Where the turns come from: learned by playing along; else from the music read (lined
             // up with the recording, or the music itself); else guessed.
@@ -170,7 +182,20 @@ internal object Listener {
             }.getOrNull() else null
             val goesBack = changes != null && changes.zipWithNext().any { (a, b) -> b.second < a.second }
             val fromMusic = if (changes != null && !goesBack) changes.map { it.first }.takeIf { it.size >= pages - 1 } else null
-            val path = state.currentPath
+            if(run!==me) return@Thread
+            // A trial follows its own page even when the player turns manually.
+            var simulated=page0
+            fun turn(target:Int,at:Long,forward:Boolean=false) {
+                if(target !in 0 until pages) return
+                if(trial) simulated=target
+                state.platform.onMain {
+                    if(run===me && state.currentPath==path && state.current?.id==song.id) {
+                        if(trial) predictions=(predictions+(at to target)).takeLast(200)
+                        else if(forward) Perform.run(PerformAction.NEXT_PAGE)
+                        else if(path!=null) Perform.jumpTo?.invoke(path,target)
+                    }
+                }
+            }
             val plan = TurnPlan(learned ?: fromMusic ?: emptyList(), pages, reference.size * Chroma.FRAME_MS)
             val source = when { learned != null -> "learned"; fromMusic != null || goesBack -> "from the music"; else -> "guessed" }
             val startMs = if (page0 <= 0) 0L else plan.turnAt(page0 - 1) ?: 0L
@@ -210,14 +235,14 @@ internal object Listener {
                         val off = check.doubtful()
                         state.platform.onMain { if (run === me && off != offBars) { offBars = off; ScoreTools.marksMoved() } }
                     }
-                    val page = state.pageShown.first
+                    val page = if(trial) simulated else state.pageShown.first
                     if (goesBack && changes != null && path != null) {
                         // To whichever page comes next - on, or back for a repeat.
                         val c = changes.getOrNull(next)
                         if (c != null && at >= c.first - lead && follower.locked && !follower.suspect && follower.turnSafe && System.currentTimeMillis() - turnedAt > 2_500) {
                             next++
                             turnedAt = System.currentTimeMillis()
-                            state.platform.onMain { if (run === me) Perform.jumpTo?.invoke(path, c.second) }
+                            turn(c.second,at)
                         }
                     }
                     val turn = if (goesBack) changes?.getOrNull(next)?.first else plan.turnAt(page)
@@ -239,14 +264,14 @@ internal object Listener {
                                 turnedFrom = want - 1
                                 turnedAt = System.currentTimeMillis()
                                 wantPage = -1
-                                state.platform.onMain { if (run === me) Perform.jumpTo?.invoke(path, want) }
+                                turn(want,at)
                             }
                         } else wantPage = -1
                     }
                     if (!goesBack && turn != null && page != turnedFrom && at >= turn - lead && trusted && calm && (want == page + 1 || explained)) {
                         turnedFrom = page
                         turnedAt = System.currentTimeMillis()
-                        state.platform.onMain { if (run === me) Perform.run(PerformAction.NEXT_PAGE) }
+                        turn(page+1,at,forward=true)
                     }
                     val now = System.currentTimeMillis()
                     if (now - shownAt >= 200) {
@@ -259,19 +284,18 @@ internal object Listener {
                         state.platform.onMain { if (run === me) follow = shown }
                     }
                     val why = when {
-                        state.current?.id != song.id -> "Stopped: another song"
+                        state.current?.id != song.id || state.currentPath!=path -> "Stopped: another song or part"
                         presence.stopped -> "Two minutes without music - stopped"
                         at >= follower.lengthMs - 500 && presence.quiet(f) -> "The end of the recording"
                         else -> null
                     }
                     if (why != null) {
-                        run = null
-                        state.platform.onMain { stop(state, why) }
+                        state.platform.onMain { if(run===me) stop(state, why) }
                         return@listen
                     }
                 }
             }
-            if (!opened) state.platform.onMain { stop(state, "The microphone could not be opened") }
+            if (!opened) state.platform.onMain { if(run===me) stop(state, "The microphone could not be opened") }
             else if (run !== me) Ears.stop(WHO)
         }, "listen").apply { isDaemon = true; start() }
     }
@@ -283,6 +307,11 @@ internal object Listener {
         run = null
         Thread({ Ears.stop(WHO) }, "listen-stop").apply { isDaemon = true; start() }
         if (active) why?.let { state.platform.log("Listen: $it") }
+        if(testing) {
+            state.edgeNotice="Test finished · ${predictions.size} predicted turns"
+            state.edgeNoticeAt=System.currentTimeMillis()
+        }
+        testing=false
         active = false
         follow = null
         say(state, why)
@@ -290,6 +319,10 @@ internal object Listener {
 
     private fun say(state: SheetsState, text: String?) {
         status = text
+        if(!active && text!=null) {
+            state.edgeNotice=text
+            state.edgeNoticeAt=System.currentTimeMillis()
+        }
         if (text != null) java.util.Timer("listen-status", true).schedule(object : java.util.TimerTask() {
             override fun run() = state.platform.onMain { if (!active && status == text) status = null }
         }, 5_000L)

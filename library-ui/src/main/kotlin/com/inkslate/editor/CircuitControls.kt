@@ -78,12 +78,20 @@ fun CircuitControls(
     onRotate: () -> Unit,
     onFlip: () -> Unit,
     onDuplicate: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    recentParts: List<CircuitComponentKind> = emptyList(),
+    routeActive: Boolean = false,
+    routeCanFinish: Boolean = false,
+    onFinishWire: () -> Unit = {},
+    onCancelWire: () -> Unit = {}
 ) {
     var libraryOpen by remember { mutableStateOf(false) }
     val palette = MaterialTheme.colorScheme
     val placement = (tool as? CircuitTool.Place)?.kind
-    val shortcuts = listOfNotNull(CircuitComponentKind.RESISTOR, CircuitComponentKind.BATTERY, placement).distinct()
+    val cell = CircuitComponentKind.CELL
+    val shortcuts = (listOfNotNull(placement) + recentParts +
+        listOf(CircuitComponentKind.RESISTOR, CircuitComponentKind.BATTERY))
+        .distinct().filter { it != cell }.take(4)
     Surface(
         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp),
         color = palette.surfaceContainerHigh,
@@ -97,29 +105,24 @@ fun CircuitControls(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilterChip(
+                    selected = tool == CircuitTool.Build,
+                    onClick = { onTool(CircuitTool.Build) },
+                    label = { Text("Build") },
+                    leadingIcon = { Icon(Icons.Default.NearMe, null, Modifier.size(16.dp)) }
+                )
+                FilterChip(
                     selected = tool == CircuitTool.Wire,
                     onClick = { onTool(CircuitTool.Wire) },
                     label = { Text("Wire") },
                     leadingIcon = { Icon(Icons.Default.Timeline, null, Modifier.size(16.dp)) }
                 )
-                FilterChip(
-                    selected = tool == CircuitTool.Select,
-                    onClick = { onTool(CircuitTool.Select) },
-                    label = { Text("Edit circuit") },
-                    leadingIcon = { Icon(Icons.Default.NearMe, null, Modifier.size(16.dp)) }
-                )
                 VerticalDivider(Modifier.height(22.dp))
-                for (kind in shortcuts) {
-                    IconToggleButton(
-                        checked = kind == placement,
-                        onCheckedChange = { onTool(CircuitTool.Place(kind)) },
-                        colors = IconButtonDefaults.iconToggleButtonColors(
-                            checkedContainerColor = palette.primaryContainer,
-                            checkedContentColor = palette.onPrimaryContainer
-                        ),
-                        modifier = Modifier.size(42.dp).semantics { contentDescription = "Place ${kind.label.lowercase()}" }
-                    ) { CircuitSymbolIcon(kind, if (kind == placement) palette.onPrimaryContainer else palette.onSurfaceVariant) }
-                }
+                FilterChip(
+                    selected = placement == cell,
+                    onClick = { onTool(CircuitTool.Place(cell)) },
+                    label = { Text(cell.label) },
+                    leadingIcon = { CircuitSymbolIcon(cell) }
+                )
                 Box {
                     AssistChip(
                         onClick = { libraryOpen = true },
@@ -144,6 +147,20 @@ fun CircuitControls(
                     }
                 }
                 VerticalDivider(Modifier.height(22.dp))
+                for (kind in shortcuts) {
+                    IconToggleButton(
+                        checked = kind == placement,
+                        onCheckedChange = { onTool(CircuitTool.Place(kind)) },
+                        colors = IconButtonDefaults.iconToggleButtonColors(
+                            checkedContainerColor = palette.primaryContainer,
+                            checkedContentColor = palette.onPrimaryContainer
+                        ),
+                        modifier = Modifier.size(42.dp).semantics {
+                            contentDescription = if (kind in recentParts) "Recently used: ${kind.label}" else "Place ${kind.label.lowercase()}"
+                        }
+                    ) { CircuitSymbolIcon(kind, if (kind == placement) palette.onPrimaryContainer else palette.onSurfaceVariant) }
+                }
+                VerticalDivider(Modifier.height(22.dp))
                 FilterChip(
                     selected = grid,
                     onClick = { onGrid(!grid) },
@@ -158,7 +175,7 @@ fun CircuitControls(
                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) },
                     modifier = Modifier.semantics { contentDescription = "New parts show their labels" }
                 )
-                if (tool == CircuitTool.Wire) {
+                if (tool == CircuitTool.Wire || tool == CircuitTool.Build) {
                     val orthogonal = routing == CircuitRouting.ORTHOGONAL
                     VerticalDivider(Modifier.height(22.dp))
                     AssistChip(
@@ -168,7 +185,17 @@ fun CircuitControls(
                     )
                 }
             }
-            if (selected) {
+            if (routeActive) {
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Tap a corner or terminal", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = onFinishWire, enabled = routeCanFinish) { Text("Finish wire") }
+                    TextButton(onClick = onCancelWire) { Text("Cancel") }
+                }
+            } else if (selected) {
                 HorizontalDivider()
                 Row(
                     Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),

@@ -269,11 +269,13 @@ suspend fun AwaitPointerEventScope.handlePageGesture(
             circuits.preview(index, input.preview)
         }
         val n = toPage(end)
+        val placing = input.placing
         val result = input.up(com.inkslate.core.CircuitPoint(n.x, n.y), circuits.get(index))
-        circuits.preview(index, null)
+        circuits.preview(index, input.preview)
         if (result != null && result != before) {
             circuits.set(index, result)
             onCommitted(Op(emptyList(), emptyList(), com.inkslate.core.CircuitEdit(index, before, result)))
+            if (placing) circuits.onPartPlaced()
         }
         circuits.onCircuitSelection(input.selection)
         return

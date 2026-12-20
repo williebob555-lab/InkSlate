@@ -11,6 +11,14 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import com.inkslate.ink.DrawingView
 import com.inkslate.core.Tool
+import com.inkslate.core.CircuitComponent
+import com.inkslate.core.CircuitComponentKind
+import com.inkslate.core.CircuitDiagram
+import com.inkslate.core.CircuitEndpoint
+import com.inkslate.core.CircuitPoint
+import com.inkslate.core.CircuitTool
+import com.inkslate.core.CircuitWire
+import com.inkslate.core.InputMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -87,6 +95,44 @@ class NoteGridSectionMoveTest {
         assertEquals(cell(1, 1) to (40f to 30f), view.placed("a-section"))
     }
 
+    @Test fun `finger select moves a chapter section with its divider while the pen is in Build`() {
+        val view = laidOut()
+        view.penConfig.tool = Tool.DRAW
+        view.touchConfig.tool = Tool.SELECT
+        view.circuitTools = mapOf(InputMode.PEN to CircuitTool.Build)
+        val r1 = CircuitComponent(CircuitComponentKind.RESISTOR, CircuitPoint(460f, 68f), quarterTurns = 1, reference = "R1")
+        val r2 = r1.copy(position = CircuitPoint(460f, 163f), reference = "R2")
+        val midpoint = CircuitEndpoint.Junction("mid")
+        val diagram = CircuitDiagram(
+            components = mapOf("r1" to r1, "r2" to r2),
+            wires = mapOf(
+                "upper" to CircuitWire(CircuitEndpoint.Pin("r1", 1), midpoint),
+                "lower" to CircuitWire(midpoint, CircuitEndpoint.Pin("r2", 0)),
+                "out" to CircuitWire(midpoint, CircuitEndpoint.Free(CircuitPoint(552f, 115f)))
+            ),
+            junctions = mapOf("mid" to CircuitPoint(460f, 115f))
+        )
+        view.model.setCircuit(0, diagram)
+        val from = boxGrip(view, 360f, 0f)
+        val to = view.pageToScreen(0, 90f, 465f)
+        drag(view, from, to, finger = true)
+        val after = view.model.circuits.getValue(0).diagram
+        val movedPart = after.components.getValue("r1").position
+        assertEquals(cell(2, 0), view.canvas!!.noteGrid!!.cellAt(movedPart.x, movedPart.y))
+        assertEquals(cell(2, 0) to (40f to 30f), view.placed("a-section"))
+        val dx = movedPart.x - r1.position.x
+        val dy = movedPart.y - r1.position.y
+        fun CircuitPoint.shifted() = CircuitPoint(x + dx, y + dy)
+        assertEquals(r2.position.shifted(), after.components.getValue("r2").position)
+        assertEquals(diagram.position(midpoint)?.shifted(), after.position(midpoint))
+        assertEquals(diagram.route("out").map { it.shifted() }, after.route("out"))
+        assertEquals(CircuitEndpoint.Pin("r2", 0), after.wires.getValue("lower").end)
+        view.undo()
+        assertEquals(diagram, view.model.circuits.getValue(0).diagram)
+        assertEquals(cell(0, 1) to (40f to 30f), view.placed("a-section"))
+        assertFalse(view.canUndo())
+    }
+
     @Test fun `a section joins another topic after its header`() {
         val view = view()
         assertTrue(view.moveNoteGridSections(listOf(cell(0, 1)), NoteGrid.Drop.InRow(1, 1)))
@@ -108,20 +154,23 @@ class NoteGridSectionMoveTest {
         penConfig.tool = Tool.SELECT
     }
 
-    private fun touch(view: DrawingView, action: Int, p: PointF, at: Long) {
-        val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+    private fun touch(view: DrawingView, action: Int, p: PointF, at: Long, finger: Boolean = false) {
+        val properties = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = if (finger) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_STYLUS
+        }
         val coordinates = MotionEvent.PointerCoords().apply { x = p.x; y = p.y; pressure = .6f; size = 1f }
         val event = MotionEvent.obtain(at, at, action, 1, arrayOf(properties), arrayOf(coordinates),
-            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+            0, 0, 1f, 1f, 0, 0, if (finger) InputDevice.SOURCE_TOUCHSCREEN else InputDevice.SOURCE_STYLUS, 0)
         try { view.onTouchEvent(event) } finally { event.recycle() }
     }
 
-    private fun drag(view: DrawingView, from: PointF, to: PointF) {
+    private fun drag(view: DrawingView, from: PointF, to: PointF, finger: Boolean = false) {
         val at = SystemClock.uptimeMillis()
-        touch(view, MotionEvent.ACTION_DOWN, from, at)
+        touch(view, MotionEvent.ACTION_DOWN, from, at, finger)
         for (i in 1..8) touch(view, MotionEvent.ACTION_MOVE,
-            PointF(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8), at + i * 10)
-        touch(view, MotionEvent.ACTION_UP, to, at + 100)
+            PointF(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8), at + i * 10, finger)
+        touch(view, MotionEvent.ACTION_UP, to, at + 100, finger)
     }
 
     private fun tap(view: DrawingView, p: PointF) {

@@ -36,6 +36,12 @@ internal enum class ShelfWidget(val label: String) {
 
 /** Device-local layout preferences. A missing/corrupt preference always leaves a usable shelf. */
 internal class MusicShelfPreferences(private val platform: SheetsPlatform) {
+    var compact by mutableStateOf(platform.pref("sheets_compact_dock") != "false")
+        private set
+    fun useCompact(value:Boolean) {
+        compact=value
+        platform.setPref("sheets_compact_dock",value.toString())
+    }
     var portraitHeight by mutableFloatStateOf(platform.pref("sheets_dock_portrait_height")?.toFloatOrNull()?.coerceIn(132f,420f) ?: 160f)
         private set
     fun resizePortrait(by:Float) {

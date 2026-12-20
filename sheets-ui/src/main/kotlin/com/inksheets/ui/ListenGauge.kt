@@ -38,7 +38,7 @@ internal fun ListenGauge(state: SheetsState) {
     Row(Modifier.width(270.dp).padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (Ears.deaf) Icons.Default.MicOff else Icons.Default.Hearing, "Listening status", Modifier.size(20.dp), tint = color)
         Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(status.title, style = MaterialTheme.typography.labelMedium, color = color)
+            Text(if(Listener.testing) "Test · ${Listener.predictions.size} predicted" else status.title, style = MaterialTheme.typography.labelMedium, color = color)
             Text(status.detail, style = MaterialTheme.typography.labelSmall)
             status.confidence?.let { confidence ->
                 LinearProgressIndicator(progress = { confidence.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(3.dp), color = color)

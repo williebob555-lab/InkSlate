@@ -1,5 +1,15 @@
 # InkSheets — TODO (the workstation)
 
+## December reader and rehearsal pass
+
+- [x] Default to fitted reader controls and retain the detailed layout through Arrange workspace.
+- [x] Consolidate library sorting and filters. Setlist part and page choices are scoped to an entry. Check set and Play once are available.
+- [x] Save device-local rehearsal landmarks and the last page order per part. Bar offsets use the existing recognized score.
+- [x] Check gesture paths and add Listen trial predictions. A trial is advisory and never issues a page turn.
+- [ ] Validate real microphone alignment, manual turns during trials and rapid pedal reversals on hardware.
+- [ ] Remaining design work includes overlapping page turns, custom breaks within a page, saved crop, and the deeper recording, connection and recognition editors.
+- [ ] Keep PDF migration separate until alignment and recovery can be verified on representative revised scans.
+
 Release requirement: maintain TEST-BUILDS.md with concrete user-visible changes and verification limits for every test build. Advance the previous Next entry to its published version before preparing the next one. Preserve recent history; the publisher embeds this log and Updates links to it even when already up to date.
 
 ## Corrective follow-up — 2026-10-29

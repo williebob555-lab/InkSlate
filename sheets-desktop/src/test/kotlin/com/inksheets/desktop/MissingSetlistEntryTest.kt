@@ -26,6 +26,63 @@ class MissingSetlistEntryTest {
         override fun onMain(block: () -> Unit) = block()
         override fun openSet(parts: List<Pair<File, String>>, focus: Int) { openedSets++ }
     }
+    @Test fun `temporary order and part assignments stay in their entry`() {
+        val folder=tmp.newFolder("set")
+        listOf("A","B","Bass").forEach { File(folder,"$it.pdf").writeText("fixture") }
+        val state=SheetsState(Platform(folder))
+        var id=""
+        val bass=Part(file="Bass.pdf",instrument="bass")
+        state.change {
+            val a=addSong("A",listOf(Part(file="A.pdf"),bass))
+            val b=addSong("B",listOf(Part(file="B.pdf")))
+            id=addSetlist("Set").id
+            addToSetlist(id,a.id)
+            addToSetlist(id,b.id)
+        }
+        val original=state.library!!.setlist(id)!!.entries.map { it.id }
+        state.setEntryPage(id,original.first(),3,bass.id)
+        state.playSetlist(id,1,once=original.reversed())
+        assertEquals("B",state.current?.title)
+        assertTrue(state.step(1))
+        assertEquals("A",state.current?.title)
+        assertFalse(state.step(1))
+        assertTrue(state.step(-1))
+        val saved=state.library!!.setlist(id)!!.entries
+        assertEquals(original,saved.map { it.id })
+        assertEquals(bass.id,saved.first().part)
+        assertEquals(3,saved.first().page)
+        assertNull(saved.last().part)
+        state.stopPlaying()
+    }
+
+    @Test fun `repeats reverse exactly and invalid jumps release the route`() {
+        val platform=Platform(tmp.newFolder("rehearsal"))
+        val book=Rehearsal(platform,"a")
+        val order=parseOrder("1, 2, 3, 2, 4",1..4)!!
+        assertNull(parseOrder("1 2 2",1..4))
+        assertNull(parseOrder("1 2 5",1..4))
+        assertNull(parseOrder("1 2",2..4))
+        book.start(order)
+        var page=0
+        val previous=com.inkslate.core.Perform.pageRoute
+        try {
+            com.inkslate.core.Perform.pageRoute={_,p,count,by ->book.turn(p,count,by)}
+            for((direction,want) in listOf(1 to 1,1 to 2,1 to 1,1 to 3,1 to 3,-1 to 1,-1 to 2,-1 to 1,-1 to 0)) {
+                assertTrue(com.inkslate.core.Perform.turn("a",page,4,direction){page=it})
+                assertEquals(want,page)
+            }
+            assertNull(book.turn(3,4,1))
+            assertTrue(book.sequence.isEmpty())
+        } finally { com.inkslate.core.Perform.pageRoute=previous }
+        book.update("G",Landmark("G",3,42))
+        val reopened=Rehearsal(platform,"a")
+        assertTrue(reopened.sequence.isEmpty())
+        assertEquals(38,barFor("g − 4",reopened.marks))
+        assertEquals(45,barFor("G+3",reopened.marks))
+        assertNull(barFor("G-45",reopened.marks))
+        assertNull(barFor("G-4",Rehearsal(platform,"b").marks))
+    }
+
     @Test fun `missing selection never substitutes another available song or advances the set`() {
         val folder=tmp.newFolder("music")
         File(folder,"Available.pdf").writeText("fixture")

@@ -18,7 +18,9 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun TogetherCategory(state:SheetsState,onClose:()->Unit) {
     val group=state.companion
-    var followChoice by remember {mutableStateOf(group.following!=null)}
+    var followChoice by remember(state.musicCategoryPage) {
+        mutableStateOf(group.following!=null || state.musicCategoryPage=="follow")
+    }
     var details by remember {mutableStateOf<String?>(null)}
     var problem by remember {mutableStateOf<String?>(null)}
     var now by remember {mutableStateOf(System.currentTimeMillis())}

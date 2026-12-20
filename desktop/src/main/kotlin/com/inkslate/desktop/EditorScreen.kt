@@ -216,7 +216,8 @@ fun EditorScreen(
 
     // ---- circuits: circuit mode, and circuit parts in the select tool's selection ----
     var circuitMode by remember(file) { mutableStateOf(false) }
-    var circuitTool by remember { mutableStateOf<com.inkslate.core.CircuitTool>(com.inkslate.core.CircuitTool.Wire) }
+    var circuitTool by remember { mutableStateOf<com.inkslate.core.CircuitTool>(com.inkslate.core.CircuitTool.Build) }
+    var circuitRoute by remember { mutableStateOf<Pair<Boolean, Boolean>>(false to false) }
     var circuitRouting by remember { mutableStateOf(com.inkslate.core.CircuitRouting.OCTILINEAR) }
     var circuitGrid by remember { mutableStateOf(true) }
     var circuitLabels by remember { mutableStateOf(true) }
@@ -398,6 +399,7 @@ fun EditorScreen(
         circuitSelection = null
         circuitPreview = null
         circuitInput.cancel()
+        circuitRoute = false to false
         circuitInput.clearSelection()
     }
 
@@ -1966,8 +1968,32 @@ fun EditorScreen(
                     labels = circuitLabels,
                     selected = picked != null,
                     component = part,
-                    onTool = { circuitTool = it; circuitInput.cancel() },
-                    onRouting = { circuitRouting = it },
+                    recentParts = tools.circuitRecents.parts,
+                    routeActive = circuitRoute.first,
+                    routeCanFinish = circuitRoute.second,
+                    onCancelWire = {
+                        circuitInput.cancel()
+                        circuitPreview = null
+                        circuitRoute = false to false
+                    },
+                    onFinishWire = {
+                        circuitInput.page?.let { target ->
+                            circuitInput.finishWire(circuitOn(target))?.let { commitCircuit(target, it) }
+                        }
+                        circuitPreview = null
+                        circuitRoute = false to false
+                    },
+                    onTool = {
+                        circuitTool = it
+                        circuitInput.cancel()
+                        circuitPreview = null
+                        circuitRoute = false to false
+                    },
+                    onRouting = {
+                        circuitRouting = it
+                        circuitInput.changeWireRouting(it)
+                        circuitPreview = circuitInput.page?.let { target -> circuitInput.preview?.let { target to it } }
+                    },
                     onGrid = { circuitGrid = it },
                     onLabels = { circuitLabels = it },
                     onEdit = { editingCircuit = picked },
@@ -2247,7 +2273,14 @@ fun EditorScreen(
                         get = ::circuitOn,
                         set = ::setCircuit,
                         preview = { target, diagram -> circuitPreview = diagram?.let { target to it } },
-                        onCircuitSelection = { circuitSelection = it },
+                        onCircuitSelection = {
+                            circuitSelection = it
+                            circuitRoute = circuitInput.routingWire to circuitInput.canFinishWire
+                        },
+                        onPartPlaced = {
+                            (circuitTool as? com.inkslate.core.CircuitTool.Place)?.let { tools.noteCircuitPart(it.kind) }
+                            circuitTool = com.inkslate.core.CircuitTool.Build
+                        },
                         pick = { circuitPick },
                         onPick = { target, pick -> circuitPick = pick?.takeUnless { it.isEmpty }?.let { target to it } }
                     ),

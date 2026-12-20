@@ -58,7 +58,65 @@ internal fun ScoreToolsPanel(state: SheetsState, onClose: () -> Unit) {
     }
     SheetDialog(title = "Score tools", wide = true, onDismiss = onClose,
         buttons = if(inline)null else {{ TextButton(onClick = onClose) { Text("Done") } }}) {
-        Column(Modifier.verticalScroll(rememberScrollState()).testTag("score-tools-body"), verticalArrangement = Arrangement.spacedBy(if(inline)6.dp else 12.dp)) {
+        val recognition=listOf(
+            ScoreAction("Read whole part", "Every page in this file", Icons.Default.MenuBook,
+                enabled = file != null && busy == null, action = { read() }),
+            ScoreAction("Read page ${here + 1}", "This page only", Icons.Default.Description,
+                enabled = file != null && busy == null, action = { read(setOf(here)) }),
+            ScoreAction("Review reading", "Colour confidence; tap a bar to correct it", Icons.Default.Spellcheck,
+                enabled = ready && busy == null, selected = ScoreTools.colours,
+                action = { usePage { ScoreTools.toggleCheck(state) } })
+        )
+        val cleaning=listOf(
+            ScoreAction("Clean view", "Show or hide the cleaned notation", Icons.Default.AutoFixHigh,
+                enabled = ready, selected = ScoreTools.cleanEnabled(state), action = { ScoreTools.toggleClean(state) }),
+            ScoreAction("Clean whole part", "Redraw every read bar, including outside your brush mask", Icons.Default.AutoAwesome,
+                enabled = ready, selected = ScoreTools.cleanedWhole(state), action = { ScoreTools.cleanWhole(state, true) }),
+            ScoreAction("Mask brush", "Brush cleaned notation in; erase to restore print", Icons.Default.Brush,
+                enabled = ready, selected = ScoreTools.maskBrushEnabled,
+                action = { usePage { ScoreTools.toggleMaskBrush(state) } }),
+            ScoreAction("Select bars", ScoreTools.selection?.let { "Selected ${it.first}–${it.last} · tap to return" } ?: "Drag across the bars to work on",
+                Icons.Default.SelectAll, enabled = ready, selected = ScoreTools.tool == ScoreTools.Tool.SELECT,
+                action = { usePage { ScoreTools.choose(ScoreTools.Tool.SELECT) } })
+        )
+        val exports=listOf(
+            ScoreAction("Cue notes", "Show notes before each entry", Icons.Default.MusicNote, enabled = available,
+                selected = ScoreTools.cues, action = { ScoreTools.showCues(state, !ScoreTools.cues) }),
+            ScoreAction("Save MIDI", "Export the notes read from this part", Icons.Default.Piano, enabled = available,
+                action = { if (file != null && score != null) ScoreTools.said = exportMidi(state, file, score) }),
+            ScoreAction("Save ensemble MIDI", "One track per already-read instrument", Icons.Default.QueueMusic,
+                enabled = state.current?.parts?.size?.let { it > 1 } == true,
+                action = { ensembleMidiOpen = true },
+                popup = { if (ensembleMidiOpen) state.current?.let { song ->
+                    EnsembleMidiDialog(state, song, onClose = { ensembleMidiOpen = false }) { ScoreTools.said = it }
+                } }),
+            ScoreAction("Stage & microphones", "Place cached parts in a stereo scene", Icons.Default.SpatialAudio,
+                enabled = state.current != null, action = { stageOpen = true },
+                popup = { if (stageOpen) StageEditorForSong(state, onClose = { stageOpen = false }) {
+                    ScoreTools.said = it
+                } }),
+            ScoreAction("Clean PDF", "Print the notation afresh", Icons.Default.PictureAsPdf, enabled = available,
+                action = { if (file != null && score != null) ScoreTools.said = cleanPrint(state, file, score) }),
+            ScoreAction("PDF for another instrument", "Transpose and print for a different instrument", Icons.Default.SwapHoriz, enabled = available,
+                action = { printingFor = true }),
+            ScoreAction("Reading details", "Notes read and bars worth checking", Icons.Default.FindInPage, enabled = available,
+                action = { state.readMusicOpen = true; onClose() }),
+            ScoreAction("Read page ${here + 1} again", "Refresh this page; keep manual corrections", Icons.Default.Refresh,
+                enabled = file != null && busy == null, action = { read(setOf(here), again = true) }),
+            ScoreAction("Read part again", "Refresh every page; keep manual corrections", Icons.Default.RestartAlt,
+                enabled = file != null && busy == null, action = { read(again = true) })
+        ) + if (older.isNotEmpty()) listOf(ScoreAction("Update older readings", "Refresh cached pages", Icons.Default.Update,
+            enabled = file != null && busy == null, action = { read(older) })) else emptyList()
+        if(inline && state.shelf.compact) {
+            val clear=ScoreTools.selection?.let { ScoreAction("Deselect","Clear selection",Icons.Default.Deselect,action={ScoreTools.clearSelection()}) }
+            val actions=recognition + cleaning + listOfNotNull(clear) + exports
+            Box(Modifier.fillMaxSize().testTag("score-tools-body")) {
+                CompactScoreActions(actions)
+            }
+            LaunchedEffect(ScoreTools.said) {
+                ScoreTools.said?.let { state.edgeNotice=it;state.edgeNoticeAt=System.currentTimeMillis();ScoreTools.said=null }
+            }
+        } else Column(Modifier.verticalScroll(rememberScrollState()).testTag("score-tools-body"), verticalArrangement = Arrangement.spacedBy(if(inline)6.dp else 12.dp)) {
             val statusColor = when { busy != null -> MaterialTheme.colorScheme.primary; ready -> Color(0xFF2C8A6B); else -> MaterialTheme.colorScheme.tertiary }
             Surface(color = statusColor.copy(alpha = .09f), shape = RoundedCornerShape(10.dp)) {
                 Row(Modifier.fillMaxWidth().padding(if(inline)4.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -80,64 +138,18 @@ internal fun ScoreToolsPanel(state: SheetsState, onClose: () -> Unit) {
                 }
             }
             ScoreSection("Recognition", Icons.Default.MenuBook, MaterialTheme.colorScheme.primary) {
-                ScoreActionGrid(listOf(
-                    ScoreAction("Read whole part", "Every page in this file", Icons.Default.MenuBook,
-                        enabled = file != null && busy == null, action = { read() }),
-                    ScoreAction("Read page ${here + 1}", "This page only", Icons.Default.Description,
-                        enabled = file != null && busy == null, action = { read(setOf(here)) }),
-                    ScoreAction("Review reading", "Colour confidence; tap a bar to correct it", Icons.Default.Spellcheck,
-                        enabled = ready && busy == null, selected = ScoreTools.colours,
-                        action = { usePage { ScoreTools.toggleCheck(state) } })
-                ))
+                ScoreActionGrid(recognition)
                 if (older.isNotEmpty()) Text("${older.size} pages have an older reading" + if (here in older) ", including this page." else ".",
                     color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
             }
             ScoreSection("Cleaned score & mask", Icons.Default.AutoFixHigh, Color(0xFF3B7F72)) {
-                ScoreActionGrid(listOf(
-                    ScoreAction("Clean view", "Show or hide the cleaned notation", Icons.Default.AutoFixHigh,
-                        enabled = ready, selected = ScoreTools.cleanEnabled(state), action = { ScoreTools.toggleClean(state) }),
-                    ScoreAction("Clean whole part", "Redraw every read bar, including outside your brush mask", Icons.Default.AutoAwesome,
-                        enabled = ready, selected = ScoreTools.cleanedWhole(state), action = { ScoreTools.cleanWhole(state, true) }),
-                    ScoreAction("Mask brush", "Brush cleaned notation in; erase to restore print", Icons.Default.Brush,
-                        enabled = ready, selected = ScoreTools.maskBrushEnabled,
-                        action = { usePage { ScoreTools.toggleMaskBrush(state) } }),
-                    ScoreAction("Select bars", ScoreTools.selection?.let { "Selected ${it.first}–${it.last} · tap to return" } ?: "Drag across the bars to work on",
-                        Icons.Default.SelectAll, enabled = ready, selected = ScoreTools.tool == ScoreTools.Tool.SELECT,
-                        action = { usePage { ScoreTools.choose(ScoreTools.Tool.SELECT) } })
-                ))
+                ScoreActionGrid(cleaning)
                 ScoreTools.selection?.let { selection ->
                     TextButton(onClick = { ScoreTools.clearSelection() }) { Text("Clear selection ${selection.first}–${selection.last}") }
                 }
             }
             ScoreSection("Arrange & export", Icons.Default.IosShare, MaterialTheme.colorScheme.tertiary) {
-                ScoreActionGrid(listOf(
-                    ScoreAction("Cue notes", "Show notes before each entry", Icons.Default.MusicNote, enabled = available,
-                        selected = ScoreTools.cues, action = { ScoreTools.showCues(state, !ScoreTools.cues) }),
-                    ScoreAction("Save MIDI", "Export the notes read from this part", Icons.Default.Piano, enabled = available,
-                        action = { if (file != null && score != null) ScoreTools.said = exportMidi(state, file, score) }),
-                    ScoreAction("Save ensemble MIDI", "One track per already-read instrument", Icons.Default.QueueMusic,
-                        enabled = state.current?.parts?.size?.let { it > 1 } == true,
-                        action = { ensembleMidiOpen = true },
-                        popup = { if (ensembleMidiOpen) state.current?.let { song ->
-                            EnsembleMidiDialog(state, song, onClose = { ensembleMidiOpen = false }) { ScoreTools.said = it }
-                        } }),
-                    ScoreAction("Stage & microphones", "Place cached parts in a stereo scene", Icons.Default.SpatialAudio,
-                        enabled = state.current != null, action = { stageOpen = true },
-                        popup = { if (stageOpen) StageEditorForSong(state, onClose = { stageOpen = false }) {
-                            ScoreTools.said = it
-                        } }),
-                    ScoreAction("Clean PDF", "Print the notation afresh", Icons.Default.PictureAsPdf, enabled = available,
-                        action = { if (file != null && score != null) ScoreTools.said = cleanPrint(state, file, score) }),
-                    ScoreAction("PDF for another instrument", "Transpose and print for a different instrument", Icons.Default.SwapHoriz, enabled = available,
-                        action = { printingFor = true }),
-                    ScoreAction("Reading details", "Notes read and bars worth checking", Icons.Default.FindInPage, enabled = available,
-                        action = { state.readMusicOpen = true; onClose() }),
-                    ScoreAction("Read page ${here + 1} again", "Refresh this page; keep manual corrections", Icons.Default.Refresh,
-                        enabled = file != null && busy == null, action = { read(setOf(here), again = true) }),
-                    ScoreAction("Read part again", "Refresh every page; keep manual corrections", Icons.Default.RestartAlt,
-                        enabled = file != null && busy == null, action = { read(again = true) })
-                ) + if (older.isNotEmpty()) listOf(ScoreAction("Update older readings", "Read all ${older.size} older pages with the newer reader", Icons.Default.Update,
-                    enabled = file != null && busy == null, action = { read(older) })) else emptyList(), accent = MaterialTheme.colorScheme.tertiary)
+                ScoreActionGrid(exports,accent=MaterialTheme.colorScheme.tertiary)
             }
             ScoreTools.said?.let { message ->
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(8.dp)) {
@@ -177,7 +189,43 @@ internal fun PlaybackCategory(state:SheetsState,onClose:()->Unit) {
         }
     }
     SheetDialog("Playback",wide=true,onDismiss=onClose,buttons=if(inline)null else {{TextButton(onClick=onClose){Text("Done")}}}) {
-        Column(Modifier.verticalScroll(rememberScrollState()).testTag("playback-tools-body"),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        val playing=ScoreTools.playing!=null
+        val transport=listOf(
+            ScoreAction(if(playing)"Stop playback" else "Play","Selected bars, or from this page",if(playing)Icons.Default.Stop else Icons.Default.PlayArrow,
+                enabled=ready||playing,selected=playing,action={if(playing)ScoreTools.stop(state)else returnToMusic{ScoreTools.playSelected(state)}}),
+            ScoreAction("Loop","Repeat the chosen passage",Icons.Default.Repeat,
+                enabled=ready,selected=ScoreTools.loop,action={ScoreTools.loop=!ScoreTools.loop}),
+            ScoreAction("Tempo ramp","${ScoreTools.rampFrom}% start · +${ScoreTools.rampStep} BPM each loop",Icons.Default.FastForward,
+                enabled=ready,selected=ScoreTools.ramp&&ScoreTools.loop,action={speeding=true},
+                popup={SpeedUpMenu(speeding){speeding=false}}),
+            ScoreAction("Playback sound",ScoreTools.soundAs?.removePrefix(SampledInstruments.PICKED) ?: "The part's own instrument",Icons.Default.LibraryMusic,
+                enabled=available,selected=ScoreTools.soundAs!=null,action={sounds=true},
+                popup={SoundMenu(state,sounds){sounds=false}})
+        )
+        val band=listOf(
+            ScoreAction("Band accompaniment","Play the other selected parts",Icons.Default.Groups,
+                enabled=ready,selected=ScoreTools.band,action={ScoreTools.toggleBand(state)}),
+            ScoreAction("Band instruments","${ScoreTools.selectedBandPartIds(state).size} selected",Icons.Default.QueueMusic,
+                enabled=ready&&ScoreTools.bandCandidates(state).isNotEmpty(),action={bandPartsOpen=true},
+                popup={if(bandPartsOpen)BandPartsDialog(state){bandPartsOpen=false}}),
+            ScoreAction("Band mixer","Balance every instrument",Icons.Default.Tune,
+                enabled=ready&&ScoreTools.bandCandidates(state).isNotEmpty(),action={bandMixerOpen=true},
+                popup={if(bandMixerOpen)BandMixerDialog(state){bandMixerOpen=false}}),
+            ScoreAction("Include my part",if(ScoreTools.bandWithMe)"Your part plays with the band" else "Leave your part for you to play",Icons.Default.Person,
+                enabled=ready&&ScoreTools.band,selected=ScoreTools.bandWithMe,action={ScoreTools.chooseBandWithMe(state,!ScoreTools.bandWithMe)})
+        )
+        if(inline && state.shelf.compact) {
+            var navigating by remember {mutableStateOf(false)}
+            val extras=listOf(
+                ScoreAction("Go to bar","Jump to a measure",Icons.Default.Tag,enabled=available,action={navigating=true}),
+                ScoreAction("Tempo","Tempo controls",Icons.Default.Timer,action={state.expandMusicCategory(ShelfWidget.TIMING)}),
+                ScoreAction("Reading","Read a part",Icons.Default.MenuBook,action={state.expandMusicCategory(ShelfWidget.SCORE)})
+            )
+            Box(Modifier.fillMaxSize().testTag("playback-tools-body")) {
+                CompactScoreActions(transport+extras+band)
+            }
+            if(navigating) GoToBar(state){navigating=false}
+        } else Column(Modifier.verticalScroll(rememberScrollState()).testTag("playback-tools-body"),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Surface(color=widgetColor(ShelfWidget.PLAYBACK).copy(alpha=.09f),shape=RoundedCornerShape(10.dp)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Icon(if(ScoreTools.playing!=null)Icons.Default.PlayCircle else Icons.Default.QueueMusic,null,tint=widgetColor(ShelfWidget.PLAYBACK))
@@ -191,19 +239,7 @@ internal fun PlaybackCategory(state:SheetsState,onClose:()->Unit) {
                 }
             }
             ScoreSection("Transport & tempo",Icons.Default.PlayArrow,widgetColor(ShelfWidget.PLAYBACK)) {
-                val playing=ScoreTools.playing!=null
-                ScoreActionGrid(listOf(
-                    ScoreAction(if(playing)"Stop playback" else "Play","Selected bars, or from this page",if(playing)Icons.Default.Stop else Icons.Default.PlayArrow,
-                        enabled=ready||playing,selected=playing,action={if(playing)ScoreTools.stop(state)else returnToMusic{ScoreTools.playSelected(state)}}),
-                    ScoreAction("Loop","Repeat the chosen passage",Icons.Default.Repeat,
-                        enabled=ready,selected=ScoreTools.loop,action={ScoreTools.loop=!ScoreTools.loop}),
-                    ScoreAction("Tempo ramp","${ScoreTools.rampFrom}% start · +${ScoreTools.rampStep} BPM each loop",Icons.Default.FastForward,
-                        enabled=ready,selected=ScoreTools.ramp&&ScoreTools.loop,action={speeding=true},
-                        popup={SpeedUpMenu(speeding){speeding=false}}),
-                    ScoreAction("Playback sound",ScoreTools.soundAs?.removePrefix(SampledInstruments.PICKED) ?: "The part's own instrument",Icons.Default.LibraryMusic,
-                        enabled=available,selected=ScoreTools.soundAs!=null,action={sounds=true},
-                        popup={SoundMenu(state,sounds){sounds=false}})
-                ),accent=widgetColor(ShelfWidget.PLAYBACK))
+                ScoreActionGrid(transport,accent=widgetColor(ShelfWidget.PLAYBACK))
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick={ScoreTools.nudgeTempo(state,-5)}){Text("−5")}
                     TextButton(onClick={ScoreTools.nudgeTempo(state,-1)}){Text("−1")}
@@ -213,18 +249,7 @@ internal fun PlaybackCategory(state:SheetsState,onClose:()->Unit) {
                 }
             }
             ScoreSection("Band",Icons.Default.Groups,Color(0xFF4B769E)) {
-                ScoreActionGrid(listOf(
-                    ScoreAction("Band accompaniment","Play the other selected parts",Icons.Default.Groups,
-                        enabled=ready,selected=ScoreTools.band,action={ScoreTools.toggleBand(state)}),
-                    ScoreAction("Band instruments","${ScoreTools.selectedBandPartIds(state).size} selected",Icons.Default.QueueMusic,
-                        enabled=ready&&ScoreTools.bandCandidates(state).isNotEmpty(),action={bandPartsOpen=true},
-                        popup={if(bandPartsOpen)BandPartsDialog(state){bandPartsOpen=false}}),
-                    ScoreAction("Band mixer","Balance every instrument",Icons.Default.Tune,
-                        enabled=ready&&ScoreTools.bandCandidates(state).isNotEmpty(),action={bandMixerOpen=true},
-                        popup={if(bandMixerOpen)BandMixerDialog(state){bandMixerOpen=false}}),
-                    ScoreAction("Include my part",if(ScoreTools.bandWithMe)"Your part plays with the band" else "Leave your part for you to play",Icons.Default.Person,
-                        enabled=ready&&ScoreTools.band,selected=ScoreTools.bandWithMe,action={ScoreTools.chooseBandWithMe(state,!ScoreTools.bandWithMe)})
-                ),accent=Color(0xFF4B769E))
+                ScoreActionGrid(band,accent=Color(0xFF4B769E))
                 ScoreTools.bandReading?.let {progress ->
                     Text("${if(progress.phase==ScoreTools.BandReadPhase.CHECKING)"Checking"else"Reading"} ${progress.done} of ${progress.total} band parts",
                         style=MaterialTheme.typography.bodySmall)
@@ -343,6 +368,37 @@ internal fun ScoreSection(title: String, icon: ImageVector, accent: Color, conte
         }
         content()
     }
+}
+
+@Composable
+private fun CompactScoreActions(actions:List<ScoreAction>) {
+    FittedTools(actions.map { item ->
+        val label=when(item.title) {
+            "Play","Loop","Tempo","Reading","Deselect" -> item.title
+            "Playback sound" -> "Sound"
+            "Stop playback" -> "Stop"
+            "Tempo ramp" -> "Ramp"
+            "Band accompaniment" -> "Band"
+            "Band instruments" -> "Parts"
+            "Band mixer" -> "Mixer"
+            "Include my part" -> "My part"
+            "Read whole part" -> "Read part"
+            "Review reading" -> "Review"
+            "Clean whole part" -> "Clean all"
+            "Mask brush" -> "Mask"
+            "Save ensemble MIDI" -> "Band MIDI"
+            "Stage & microphones" -> "Stage"
+            "PDF for another instrument" -> "Transpose"
+            "Reading details" -> "Details"
+            "Read part again" -> "Rescan all"
+            "Update older readings" -> "Update"
+            else -> if(item.title.startsWith("Read page")) {
+                if(item.title.endsWith("again")) "Rescan" else "Read page"
+            } else item.title
+        }
+        Shortcut(label,item.icon,item.selected,item.title,item.enabled,item.action)
+    })
+    actions.forEach { it.popup?.invoke() }
 }
 
 @Composable

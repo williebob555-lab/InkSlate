@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
@@ -165,6 +167,7 @@ fun SheetsHome(state: SheetsState, onOpenSettings: () -> Unit) = Box(Modifier.fi
                 }
                 // Each opens its window and closes it again; lit while it is open.
                 val tunerShown = showTuner || state.tunerOpen
+                if (!compactHeader || showMetronome)
                 IconButton(
                     onClick = { showMetronome = !showMetronome },
                     modifier = if (showMetronome) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, androidx.compose.foundation.shape.CircleShape) else Modifier
@@ -187,9 +190,9 @@ fun SheetsHome(state: SheetsState, onOpenSettings: () -> Unit) = Box(Modifier.fi
                 Box {
                     IconButton(onClick = { more = true }) { Icon(Icons.Default.MoreVert, "More") }
                     DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-                        if (narrow && Recording.session) DropdownMenuItem(
-                            text = { Text("Tuner") }, leadingIcon = { Icon(Icons.Default.GraphicEq, null) },
-                            onClick = { more = false; if (tunerShown) { showTuner = false; state.tunerOpen = false } else showTuner = true }
+                        if (compactHeader && !showMetronome) DropdownMenuItem(
+                            text = { Text("Metronome") }, leadingIcon = { Icon(Icons.Default.Timer, null) },
+                            onClick = { more = false; showMetronome = true }
                         )
                         DropdownMenuItem(
                             text = { Text("Change library...") },
@@ -526,35 +529,32 @@ private fun SongsPane(state: SheetsState) {
         )
         }
         HomeResumeStrip(state)
-        // How the list is ordered, then what it is narrowed to - not on a screen this short, where
-        // the list itself needs the room (the order last chosen stays).
-        if (!state.lowScreen) Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SongSort.entries.forEach { o ->
-                androidx.compose.material3.FilterChip(selected = sort == o, onClick = { sortName = o.name }, label = { Text(o.label) })
+        if(!state.lowScreen) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+            var sorting by remember {mutableStateOf(false)}
+            var filtering by remember {mutableStateOf(false)}
+            val n=listOf(withRecording,notInSet,noInstrument,noTempo,missingOnly).count { it }
+            Box {
+                TextButton(onClick={sorting=true}) {Icon(Icons.Default.Sort,null);Text(sort.label)}
+                DropdownMenu(sorting,{sorting=false}) {
+                    SongSort.entries.forEach { o ->
+                        DropdownMenuItem(text={Text(o.label)},onClick={sortName=o.name;sorting=false})
+                    }
+                }
             }
-            androidx.compose.material3.VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
-            fun useful(n: Int, on: Boolean) = on || (n in 1 until counts.total)
-            if (useful(counts.recording, withRecording)) {
-                androidx.compose.material3.FilterChip(selected = withRecording, onClick = { withRecording = !withRecording }, label = { Text("Has a recording") })
+            Box {
+                TextButton(onClick={filtering=true}) {Icon(Icons.Default.FilterList,null);Text(if(n==0)"Filter" else "Filter ($n)")}
+                DropdownMenu(filtering,{filtering=false}) {
+                    @Composable fun option(title:String,checked:Boolean,change:()->Unit) {
+                        DropdownMenuItem(text={Text(title)},trailingIcon={if(checked) Icon(Icons.Default.Check,"Selected")},onClick=change)
+                    }
+                    option("Has a recording",withRecording){withRecording=!withRecording}
+                    option("In no setlist",notInSet){notInSet=!notInSet}
+                    option("No instrument (${counts.noInstrument})",noInstrument){noInstrument=!noInstrument}
+                    option("No tempo (${counts.noTempo})",noTempo){noTempo=!noTempo}
+                    option("File missing (${counts.missing.size})",missingOnly){missingOnly=!missingOnly}
+                }
             }
-            if (useful(counts.notInSet, notInSet)) {
-                androidx.compose.material3.FilterChip(selected = notInSet, onClick = { notInSet = !notInSet }, label = { Text("In no setlist") })
-            }
-            // Details worth filling in, offered only while some are missing.
-            // Only while some - not all - are missing it: "No tempo" on every song says nothing.
-            if (useful(counts.noInstrument, noInstrument)) {
-                androidx.compose.material3.FilterChip(selected = noInstrument, onClick = { noInstrument = !noInstrument }, label = { Text("No instrument (${counts.noInstrument})") })
-            }
-            if (useful(counts.noTempo, noTempo)) {
-                androidx.compose.material3.FilterChip(selected = noTempo, onClick = { noTempo = !noTempo }, label = { Text("No tempo (${counts.noTempo})") })
-            }
-            if (counts.missing.isNotEmpty() || missingOnly) {
-                androidx.compose.material3.FilterChip(selected = missingOnly, onClick = { missingOnly = !missingOnly }, label = { Text("File missing (${counts.missing.size})") })
-            }
+            if(n>0) TextButton(onClick={withRecording=false;notInSet=false;noInstrument=false;noTempo=false;missingOnly=false}) {Text("Clear")}
         }
         if (songs.isEmpty()) {
             Text(
@@ -788,21 +788,16 @@ internal fun SongRow(
     ) {
         ColourBar(song.color)
         Column(Modifier.weight(1f)) {
-            Text(song.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = listOfNotNull(
-                song.composers.joinToString(", ").takeIf { it.isNotEmpty() },
-                song.key?.let { "in $it" },
-                song.tempo?.let { "♩=$it" }
-            ).joinToString("  ·  ")
-            if (detail.isNotEmpty()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text(song.title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val partsLine = onPart != null && song.parts.size > 1
+            val detail = song.composers.joinToString(", ")
+            if (detail.isNotBlank() && note == null) Text(detail, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (note != null) {
                 Text(note, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (standIn != null && !partsLine) {
-                Text("Opens the $standIn part - there is none for yours", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Substitute · $standIn", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (missing) {
                 Text("A file is not on this device", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
@@ -813,8 +808,8 @@ internal fun SongRow(
                 var open by remember(song.id) { mutableStateOf(false) }
                 val opens = chosenPart?.let { Instruments.partName(it) }
                 Text(
-                    (if (open) "\u25BE " else "\u25B8 ") + "${song.parts.size} parts" + (opens?.let { "  \u00B7  opens $it" + if (standIn != null) " instead" else "" } ?: "") +
-                        if (unsure) "  \u00B7  some not yet named" else "",
+                    (if (open) "▾ " else "▸ ") + (opens ?: "Choose part") + "  ·  ${song.parts.size} parts" +
+                        (if (standIn != null) "  ·  substitute" else if (unsure) "  ·  unnamed parts" else ""),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (unsure) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -884,7 +879,7 @@ internal fun SongRow(
                     }
                     HorizontalDivider()
                     onAddToSetlist?.let { DropdownMenuItem(text = { Text("Add to setlist...") }, leadingIcon = { Icon(Icons.Default.PlaylistAdd, null) }, onClick = { menu = false; it() }) }
-                    onStartPage?.let { DropdownMenuItem(text = { Text("Open at page...") }, leadingIcon = { Icon(Icons.Default.Bookmark, null) }, onClick = { menu = false; it() }) }
+                    onStartPage?.let { DropdownMenuItem(text = { Text("Part and start page…") }, leadingIcon = { Icon(Icons.Default.Bookmark, null) }, onClick = { menu = false; it() }) }
                     onTakeOutOfSetlist?.let { DropdownMenuItem(text = { Text("Take out of this setlist") }, leadingIcon = { Icon(Icons.Default.Close, null) }, onClick = { menu = false; it() }) }
                     onNotes?.let { DropdownMenuItem(text = { Text(if (song.notes == null) "Add notes..." else "Notes...") }, leadingIcon = { Icon(Icons.Default.Notes, null) }, onClick = { menu = false; it() }) }
                     onColour?.let { DropdownMenuItem(text = { Text(colourLabel) }, leadingIcon = { Icon(Icons.Default.Palette, null) }, onClick = { menu = false; it() }) }

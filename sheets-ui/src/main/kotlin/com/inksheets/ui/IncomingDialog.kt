@@ -39,7 +39,7 @@ import java.io.File
 internal sealed interface Fate {
     data class NewSong(val title: String) : Fate
     data class AddTo(val songId: String) : Fate
-    data class Replace(val songId: String, val partId: String) : Fate
+    data class Replace(val songId:String,val partId:String,val check:EditionCheck):Fate
     data object Skip : Fate
 }
 
@@ -50,6 +50,9 @@ internal sealed interface Fate {
  */
 @Composable
 internal fun IncomingDialog(state: SheetsState) {
+    state.importProblem?.let { message ->
+        SheetDialog("Import problem",onDismiss={state.importProblem=null}) { Text(message) }
+    }
     val files = state.incoming ?: return
     val songs = remember(state.version) { state.library?.songs.orEmpty() }
     val planned = remember(files) { files.map { ImportPlan.readPart(it.name) } }
@@ -73,17 +76,19 @@ internal fun IncomingDialog(state: SheetsState) {
 
     SheetDialog(
         title = if (files.size == 1) "Add ${files.first().name}" else "Add ${files.size} files",
-        onDismiss = { state.incoming = null },
+        onDismiss = { if(!working) state.incoming = null },
         wide = true,
         buttons = {
-            TextButton(onClick = { state.incoming = null }) { Text("Cancel") }
+            TextButton(enabled=!working,onClick = { state.incoming = null }) { Text("Cancel") }
             TextButton(enabled = !working && fates.any { it != Fate.Skip }, onClick = {
                 working = true
                 val chosen = fates.toList()
                 val list = if (intoSetlist) setlist?.id else null
                 Thread({
-                    state.takeIn(files, chosen, list)
-                    state.platform.onMain { state.incoming = null }
+                    val problem=try {
+                        state.takeIn(files,chosen,list).joinToString("\n").ifEmpty { null }
+                    } catch(e:Exception) { e.message ?: "Import interrupted" }
+                    state.platform.onMain { state.incoming=null;state.importProblem=problem }
                 }, "take-in").apply { isDaemon = true; start() }
             }) { Text(if (working) "Adding..." else "Add") }
         }
@@ -152,31 +157,24 @@ internal fun IncomingDialog(state: SheetsState) {
         )
     }
     replacingFor?.let { i ->
-        var song by remember { mutableStateOf<com.inksheets.core.Song?>(null) }
-        val chosen = song
-        if (chosen == null) {
-            PickSongDialog(
-                state, title = "Replace a part of which song?", exclude = null, near = ImportPlan.titleOf(files[i].name),
-                onChosen = { s -> if (s.parts.size == 1) { fates[i] = Fate.Replace(s.id, s.parts.first().id); replacingFor = null } else song = s },
-                onDismiss = { replacingFor = null }
-            )
-        } else {
-            SheetDialog(title = "Replace which part of ${chosen.title}?", onDismiss = { replacingFor = null }) {
-                Column {
-                    chosen.parts.forEach { p ->
-                        Text(
-                            Instruments.partName(p) + " - " + p.file.substringAfterLast('/'),
-                            modifier = Modifier.fillMaxWidth().clickable { fates[i] = Fate.Replace(chosen.id, p.id); replacingFor = null }.padding(vertical = 10.dp)
-                        )
+        var song by remember(i) { mutableStateOf<com.inksheets.core.Song?>(null) }
+        var part by remember(i) { mutableStateOf<Part?>(null) }
+        val chosen=song
+        val selected=part
+        if(chosen==null) {
+            PickSongDialog(state,title="Replace a part of which song?",exclude=null,near=ImportPlan.titleOf(files[i].name),
+                onChosen={ song=it;part=it.parts.singleOrNull() },onDismiss={replacingFor=null})
+        } else if(selected==null) {
+            SheetDialog(title="Replace which part of ${chosen.title}?",onDismiss={replacingFor=null}) {
+                LazyColumn(Modifier.heightIn(max=420.dp)) {
+                    items(chosen.parts) { p ->
+                        TextButton(onClick={part=p}) { Text(Instruments.partName(p)+" · "+p.file.substringAfterLast('/')) }
                     }
-                    Text(
-                        "The new file takes the old one's place. Markings on the old one do not carry over.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
-        }
+        } else RevisionReview(state,selected,files[i],onClose={replacingFor=null},
+            keepBoth={fates[i]=Fate.AddTo(chosen.id);replacingFor=null},
+            replace={check-> fates[i]=Fate.Replace(chosen.id,selected.id,check.copy(before=null,after=null));replacingFor=null})
     }
     renaming?.let { i ->
         val current = (fates[i] as? Fate.NewSong)?.title ?: ImportPlan.titleOf(files[i].name)

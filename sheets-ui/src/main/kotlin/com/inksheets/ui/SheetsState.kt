@@ -21,10 +21,23 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
     /** Called by the host when the OS asks the app to shed rebuildable memory. */
     fun trimMemory() = Transcriber.trimMemory(this)
 
+    internal var moreReaderTools by mutableStateOf(false)
     internal val shelf = MusicShelfPreferences(platform)
+    private var rehearsalOwner:String?=null
+    private var rehearsal:Rehearsal?=null
+    internal fun rehearsalForPart():Rehearsal? {
+        val part=partShown() ?: return null
+        val owner="${root?.absolutePath}|${current?.id}|${part.id}"
+        if(owner!=rehearsalOwner) {
+            rehearsal=Rehearsal(platform,owner)
+            rehearsalOwner=owner
+        }
+        return rehearsal
+    }
     internal var expandedMusicCategory by mutableStateOf<ShelfWidget?>(null)
     internal var musicCategoryPage by mutableStateOf<String?>(null)
     internal fun expandMusicCategory(category:ShelfWidget,page:String?=null) {
+        moreReaderTools=false
         expandedMusicCategory=category;musicCategoryPage=page;stripCollapsed=false
         audioOpen=false;metronomeOpen=false;tunerOpen=false;companionOpen=false
         scorePanelOpen=false;readMusicOpen=false;groupMessageOpen=false
@@ -130,12 +143,12 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
     }
 
     /** Have an entry open at [page] (1-based) of the part it opens now, or at the start again for null. */
-    fun setEntryPage(setlistId: String, entryId: String, page: Int?) = change {
+    fun setEntryPage(setlistId: String, entryId: String, page: Int?, partId:String?=null) = change {
         val entries = setlist(setlistId)?.entries ?: return@change
         editSetlist(setlistId) {
             this.entries = entries.map { e ->
                 if (e.id != entryId) e
-                else e.opening(page, song(e.songId)?.let { entryPart(e, it)?.id }, e.label.takeIf { e.page == page })
+                else e.opening(page, partId ?: song(e.songId)?.let { entryPart(e, it)?.id }, e.label.takeIf { e.page == page })
             }
         }
     }
@@ -214,7 +227,8 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         get() = stripCollapsedState
         set(v) {
             stripCollapsedState = v
-            if(v) { expandedMusicCategory=null; musicCategoryPage=null }
+            if(!v) com.inkslate.core.Perform.dismissPreview()
+            if(v) { expandedMusicCategory=null; musicCategoryPage=null; moreReaderTools=false }
             platform.setPref(K_COLLAPSED, v.toString())
             platform.setStripLane(false)
         }
@@ -427,6 +441,25 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         controllers.start()
         platform.pref(K_LIBRARY)?.let(::File)?.takeIf { it.isDirectory }?.let { if (openLater) openInBackground(it) else open(it) }
         // Song turns and the metronome from a pedal, whatever screen is in front.
+        com.inkslate.core.Perform.previewFraction = preview@{ path,page ->
+            if(homeInFront || currentPath!=path || !stripCollapsed || Listener.active || Recording.playing ||
+                ScoreTools.barNow()!=null || ScoreTools.checking || companion.following!=null ||
+                com.inkslate.core.Perform.musicTool) return@preview null
+            val book=rehearsal ?: return@preview null
+            if(book.sequence.isNotEmpty() || pageShown.first!=page) return@preview null
+            book.split(page+1)?.div(100f)
+        }
+        com.inkslate.core.Perform.pageRoute = route@{ path,page,count,step ->
+            val active=rehearsal ?: return@route null
+            if(active.sequence.isEmpty() || path!=currentPath || homeInFront) return@route null
+            if((Listener.active && !Listener.testing) || Recording.playing) { active.stop(); return@route null }
+            val target=active.turn(page,count,step)
+            if(target==page) {
+                edgeNotice=if(step>0) "End of page order" else "Start of page order"
+                edgeNoticeAt=System.currentTimeMillis()
+            }
+            target
+        }
         com.inkslate.core.Perform.app = { action ->
             when (action) {
                 com.inkslate.core.PerformAction.NEXT_SONG -> step(1)
@@ -458,18 +491,21 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         // leading tablet tells its followers about.
         com.inkslate.core.Perform.onPosition = { page, count ->
             pageShown = page to count
+            rehearsalForPart()
             rememberSetlistPosition(frontEntry, page, currentPath)
             companion.applyPendingInk()
         }
         // Markings brought across from MobileSheets, handed to a part when it is opened.
         com.inkslate.core.Perform.importedInk = { path, pageSize -> ImportedInk.strokes(importedMarksFor(path), pageSize) }
         com.inkslate.core.Perform.onPage = { path, page ->
+            com.inkslate.core.Perform.dismissPreview()
             // A page turned to (or a file opened) is drawn before any reading goes on.
             com.inkslate.core.RenderGate.touch()
             Listener.pageChanged(this, path, page)
             PracticeLog.touch()
             // A whole read of this part cut off part way (the app closed) carries on.
             if (currentPath != path) {
+                rehearsal?.stop()
                 // Playback belongs to the part that started it. Stop before the next PDF opens so
                 // an ensemble cannot consume the cores needed to draw the new song.
                 ScoreTools.leaveSong(this)
@@ -491,7 +527,7 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
      * Open a setlist as tabs - every song, in order, with your instrument's part - and bring entry
      * [index] to the front. Remembered for the pedals, the strip and companion mode.
      */
-    fun playSetlist(setlistId: String, index: Int, resumePage: Int? = null) {
+    fun playSetlist(setlistId: String, index: Int, resumePage: Int? = null, once:List<String>?=null) {
         val lib = library ?: return
         val entries = lib.setlist(setlistId)?.entries ?: return
         val entry = entries.getOrNull(index) ?: return
@@ -506,10 +542,13 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         }
         val tabs = ArrayList<Pair<File, String>>()
         var focus = 0
-        entries.forEachIndexed { i, e ->
-            val s = lib.song(e.songId) ?: return@forEachIndexed
-            val part = entryPart(e, s) ?: return@forEachIndexed
-            val file = partFile(s, part) ?: return@forEachIndexed
+        temporaryOrder=once?.let { setlistId to it }
+        val order=playOrder(setlistId,entries)
+        order.forEach { i ->
+            val e=entries[i]
+            val s = lib.song(e.songId) ?: return@forEach
+            val part = entryPart(e, s) ?: return@forEach
+            val file = partFile(s, part) ?: return@forEach
             if (i == index) focus = tabs.size
             if (tabs.none { it.first == file }) {
                 // Every song of a set opens at its start - not wherever it was last read, which put
@@ -521,6 +560,7 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
             }
         }
         // Last, so it stands: several places in one book are one tab, and this is the one wanted.
+        rehearsal?.stop()
         val startPage = resumePage ?: entryStart(entry, selectedPart)
         partFile(song, selectedPart)?.let { com.inkslate.core.Perform.requestPage(it.absolutePath, startPage) }
         // Opened to play, for "Recently opened" - once per set, not on every song turned to.
@@ -640,6 +680,7 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
      * sharing a file keep their order among themselves; ones with no tab stay where they are last.
      */
     fun tabsMoved(files: List<File>) {
+        if(temporaryOrder!=null) return
         val (id, index) = playing ?: return
         val before = entryFiles(id)
         if (before.isEmpty()) return
@@ -676,6 +717,11 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         playSetlist(id, now)
     }
     private var frontEntry: String? = null
+    private var temporaryOrder:Pair<String,List<String>>?=null
+    private fun playOrder(id:String, entries:List<com.inksheets.core.SetlistEntry>):List<Int> {
+        val positions=temporaryOrder?.takeIf { it.first==id }?.second?.withIndex()?.associate { it.value to it.index }
+        return if(positions==null) entries.indices.toList() else entries.indices.sortedBy { positions[entries[it].id] ?: Int.MAX_VALUE }
+    }
 
     /** For "Recently opened". Never in the way of opening: a failure to note it is only lost. */
     fun noteOpened(song: com.inksheets.core.Song) {
@@ -695,6 +741,8 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
 
     /** Put the setlist away: its tabs are saved and closed, and it is no longer being played. */
     fun closeSetlist() {
+        temporaryOrder=null
+        rehearsal?.stop()
         playing = null
         platform.closeSet()
     }
@@ -705,22 +753,26 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
 
     /** A song opened from the library rather than a setlist ends any setlist being played. */
     fun stopPlaying() {
+        temporaryOrder=null
+        rehearsal?.stop()
         playing = null
     }
 
     /** Move through the setlist being played. False at either end, or with none. */
     fun step(by: Int): Boolean {
         val (setlistId, index) = playing ?: return false
-        val size = library?.setlist(setlistId)?.entries?.size ?: return false
-        val next = index + by
+        val entries=library?.setlist(setlistId)?.entries ?: return false
+        val order=playOrder(setlistId,entries)
+        val at=frontEntry?.let { id -> entries.indexOfFirst { it.id==id }.takeIf { it>=0 } } ?: index
+        val next=order.getOrNull(order.indexOf(at)+by)
         // Past either end of the set: said, for a moment, rather than nothing happening.
-        if (next !in 0 until size) { edgeNotice = if (by > 0) "End of the set" else "Start of the set"; edgeNoticeAt = System.currentTimeMillis(); return false }
+        if (next == null) { edgeNotice = if (by > 0) "End of the set" else "Start of the set"; edgeNoticeAt = System.currentTimeMillis(); return false }
         // The set's songs are open as tabs already: turn to the next one, rather than working out
         // every song's part and file again and handing the whole set over anew - which is what
         // made each turn to another song stop the screen.
         val lib = library ?: return false
-        val entry = lib.setlist(setlistId)?.entries?.getOrNull(next)
-        val song = entry?.let { lib.song(it.songId) }
+        val entry = entries[next]
+        val song = lib.song(entry.songId)
         val part = song?.let { entryPart(entry, it) }
         val file = song?.let { s -> part?.let { partFile(s, it) } }
         if (song == null || part == null || file == null) {
@@ -730,10 +782,16 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         }
         // A song turned to starts at its start, or the page it is in the set for, whatever page
         // its tab was left on.
+        rehearsal?.stop()
+        val from=partShown()?.instrument
+        if(from!=null && part.instrument!=null && from!=part.instrument) {
+            edgeNotice="Switch to ${Instruments.partName(part)}"
+            edgeNoticeAt=System.currentTimeMillis()
+        }
         val start = entryStart(entry, part)
         com.inkslate.core.Perform.requestPage(file.absolutePath, start)
         steppedAt = System.currentTimeMillis()
-        if (entry != null && song != null && file != null && platform.focusSetTab(file)) {
+        if (platform.focusSetTab(file)) {
             playing = setlistId to next
             frontEntry = entry.id
             current = song
@@ -741,7 +799,7 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
             companion.pageTurned(start)
             return true
         }
-        playSetlist(setlistId, next)
+        playSetlist(setlistId, next,once=temporaryOrder?.second)
         return true
     }
 
@@ -969,7 +1027,16 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
     fun switchThisSong(part: com.inksheets.core.Part) {
         val song = current ?: return
         // A part chosen by hand is wanted over the page this song is in the set for.
-        playing?.let { (id, _) -> frontEntry?.let { e -> if (library?.setlist(id)?.entries?.firstOrNull { it.id == e }?.part != null) setEntryPage(id, e, null) } }
+        playing?.let { (id,index) ->
+            frontEntry?.let { e ->
+                val entry=library?.setlist(id)?.entries?.firstOrNull { it.id==e && it.songId==song.id }
+                if(entry!=null) {
+                    if(entryPart(entry,song)?.id!=part.id) setEntryPage(id,e,part.firstPage ?: 1,part.id)
+                    playSetlist(id,index,once=temporaryOrder?.second)
+                    return
+                }
+            }
+        }
         savePicks(partPicks + (song.id to part.id))
         showAgain(song)
     }
@@ -1278,6 +1345,7 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
 
     /** Files handed in from outside, waiting for the person to say what each is. */
     var incoming by mutableStateOf<List<File>?>(null)
+    internal var importProblem by mutableStateOf<String?>(null)
 
     /**
      * Files handed to InkSheets from outside - shared from another app, picked, dropped on the
@@ -1313,9 +1381,10 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
      * Inbox, and made new songs, parts of songs already here, or new editions of parts; with
      * [setlistId], the songs are added to that setlist too. Off the UI thread.
      */
-    internal fun takeIn(files: List<File>, fates: List<Fate>, setlistId: String? = null) {
-        val base = root ?: return
-        val lib = library ?: return
+    internal fun takeIn(files:List<File>,fates:List<Fate>,setlistId:String?=null):List<String> {
+        val base=root ?: return listOf("No library open")
+        val lib=library ?: return listOf("No library open")
+        val problems=mutableListOf<String>()
         val inbox = File(base, "Inbox")
         val made = HashMap<String, String>()
         val touched = ArrayList<String>()
@@ -1325,12 +1394,28 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
                 when (fate) {
                     Fate.Skip -> Unit
                     is Fate.Replace -> {
-                        val part = lib.song(fate.songId)?.parts?.firstOrNull { it.id == fate.partId } ?: return@forEach
-                        // The old file - and the marks in it - kept in the trash first, for 30 days.
-                        runCatching { trash()?.keepFile(part.file, "${lib.song(fate.songId)?.title ?: ""} - ${com.inksheets.core.Instruments.partName(part)} (replaced)") }
-                        runCatching { f.copyTo(File(base, part.file), overwrite = true) }
-                            .onFailure { platform.log("Could not replace ${part.file}: ${it.message}") }
-                        touched += fate.songId
+                        try {
+                            val song=checkNotNull(lib.song(fate.songId)) { "Song unavailable" }
+                            val part=checkNotNull(song.parts.firstOrNull { it.id==fate.partId }) { "Part unavailable" }
+                            val old=File(base,part.file)
+                            check(old.canonicalFile.toPath().startsWith(base.canonicalFile.toPath())) { "Part is outside the library" }
+                            check(openFiles.none { it.canonicalFile==old.canonicalFile }) { "Close this part before replacing it." }
+                            check(lib.songs.sumOf { item -> item.parts.count { it.file==part.file } }==1) {
+                                "Other parts share this file. Add the revision separately."
+                            }
+                            val bin=com.inksheets.core.LibraryTrash(base,lib)
+                            replaceEdition(platform,old,f,fate.check,File(base,".inksheets/staging")) {
+                                val kept=checkNotNull(bin.keepFile(part.file,"${song.title} - ${Instruments.partName(part)} (replaced)")) {
+                                    "Recovery copy failed"
+                                }
+                                File(File(base,".inksheets/trash/${kept.folder}"),part.file)
+                            }
+                            Transcriber.forgetEdition(old)
+                            touched+=fate.songId
+                        } catch(e:Exception) {
+                            problems+="${f.name} · ${e.message ?: "Could not replace this part"}"
+                            platform.log(problems.last())
+                        }
                     }
                     is Fate.NewSong, is Fate.AddTo -> {
                         inbox.mkdirs()
@@ -1372,12 +1457,13 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
                     if (more.isNotEmpty()) lib.editSetlist(setlistId) { entries = list.entries + more }
                 }
             }
-            platform.log("Took in ${files.size} files")
+            platform.log("Took in ${touched.size} files")
         } finally {
             importing--
         }
         platform.onMain { version = lib.version }
         if (touched.isNotEmpty()) { runCatching { readUnknownParts() }; runCatching { readTempos() } }
+        return problems
     }
 
     /** Parts whose file is not on this device. */

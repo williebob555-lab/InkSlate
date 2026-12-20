@@ -75,7 +75,12 @@ internal val LocalMusicCategoryRail=staticCompositionLocalOf{false}
             IconButton(onClick=::back,modifier=Modifier.size(48.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack,if(state.musicCategoryPage==null && host.order.size<=1)"Compact categories"else"Back to category")
             }
-            Text(category.label,Modifier.weight(1f),
+            val heading=when {
+                category==ShelfWidget.TIMING && state.shelf.compact -> if(state.musicCategoryPage=="tuner") "Tuner" else "Tempo"
+                category==ShelfWidget.DEVICES && LocalMusicCategoryRail.current -> "Devices"
+                else -> category.label
+            }
+            Text(heading,Modifier.weight(1f),
                 style=if(LocalMusicCategoryRail.current)MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleSmall,
                 fontSize=if(LocalMusicCategoryRail.current)11.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                 color=widgetColor(category),maxLines=1)
@@ -100,12 +105,12 @@ internal val LocalMusicCategoryRail=staticCompositionLocalOf{false}
             }
         }
         HorizontalDivider(color=widgetColor(category).copy(alpha=.35f))
-        if(category==ShelfWidget.DEVICES) Row(Modifier.fillMaxWidth().height(44.dp).horizontalScroll(rememberScrollState())) {
+        if(category==ShelfWidget.DEVICES && !state.shelf.compact) Row(Modifier.fillMaxWidth().height(44.dp).horizontalScroll(rememberScrollState())) {
             TextButton(onClick={state.musicCategoryPage=null},modifier=Modifier.height(44.dp)){Text("Connections",style=MaterialTheme.typography.labelMedium)}
             TextButton(onClick={state.musicCategoryPage="controllers"},modifier=Modifier.height(44.dp)){Text("Pedals & watch",style=MaterialTheme.typography.labelMedium)}
             TextButton(onClick={state.remote.remoteOpen=true},modifier=Modifier.height(44.dp)){Text("Use as remote",style=MaterialTheme.typography.labelMedium)}
         }
-        if(category==ShelfWidget.TIMING) Row(Modifier.height(44.dp)) {
+        if(category==ShelfWidget.TIMING && !state.shelf.compact) Row(Modifier.height(44.dp)) {
             TextButton(onClick={state.musicCategoryPage=null},modifier=Modifier.height(44.dp)){Text("Metronome",style=MaterialTheme.typography.labelMedium)}
             TextButton(onClick={state.musicCategoryPage="tuner"},modifier=Modifier.height(44.dp)){Text("Tuner",style=MaterialTheme.typography.labelMedium)}
         }
@@ -122,7 +127,11 @@ internal val LocalMusicCategoryRail=staticCompositionLocalOf{false}
                     ShelfWidget.PAGES -> PagesCategory(state)
                     ShelfWidget.PARTS -> PartsCategory(state)
                     ShelfWidget.PLAYBACK -> PlaybackCategory(state,close)
-                    ShelfWidget.TIMING -> if(state.musicCategoryPage=="tuner")TunerDialog(state,close)else MetronomeDialog(state,close)
+                    ShelfWidget.TIMING -> when {
+                        state.musicCategoryPage=="tuner" -> TunerDialog(state,close)
+                        state.shelf.compact && state.musicCategoryPage==null -> TempoTools(state)
+                        else -> MetronomeDialog(state,close)
+                    }
                     ShelfWidget.RECORDING -> RecordingCategory(state,close)
                     ShelfWidget.SCORE -> when(state.musicCategoryPage) {
                         "reading" -> ReadMusicPanel(state,close)
@@ -130,9 +139,18 @@ internal val LocalMusicCategoryRail=staticCompositionLocalOf{false}
                         else -> ScoreToolsPanel(state,close)
                     }
                     ShelfWidget.ANNOTATION -> AnnotationCategory(state)
-                    ShelfWidget.DEVICES -> if(state.musicCategoryPage=="controllers")SheetDialog("Pedals & watch",onDismiss={state.musicCategoryPage=null}) {
-                        Column(Modifier.verticalScroll(rememberScrollState())){ControllerSettings(state);WatchSettings(state)}
-                    }else TogetherCategory(state,close)
+                    ShelfWidget.DEVICES -> when {
+                        state.musicCategoryPage=="controllers" -> SheetDialog("Pedals & watch",onDismiss={state.musicCategoryPage=null}) {
+                            Column(Modifier.verticalScroll(rememberScrollState())){ControllerSettings(state);WatchSettings(state)}
+                        }
+                        state.shelf.compact && state.musicCategoryPage==null -> FittedTools(listOf(
+                            Shortcut("Lead",Icons.Default.Campaign,state.companion.leading){state.musicCategoryPage="lead"},
+                            Shortcut("Follow",Icons.Default.Groups,state.companion.following!=null){state.musicCategoryPage="follow"},
+                            Shortcut("Pedals",Icons.Default.Gamepad){state.musicCategoryPage="controllers"},
+                            Shortcut("Remote",Icons.Default.Devices){state.remote.remoteOpen=true}
+                        ))
+                        else -> TogetherCategory(state,close)
+                    }
                     ShelfWidget.SESSION -> if(state.musicCategoryPage=="message")SendNoteDialog(state){state.musicCategoryPage=null}else TogetherCategory(state,close)
                     ShelfWidget.SETTINGS -> ReaderDockControls(state)
                 }
@@ -142,7 +160,7 @@ internal val LocalMusicCategoryRail=staticCompositionLocalOf{false}
                     Surface(modifier=Modifier.fillMaxSize().zIndex(index.toFloat()).alpha(if(top)1f else 0f).then(accessibility)
                         .pointerInput(Unit){detectTapGestures{}}) {
                         Column(Modifier.fillMaxSize().padding(horizontal=12.dp)) {
-                            if(category==ShelfWidget.SCORE || category==ShelfWidget.PLAYBACK || host.order.size>1 || state.musicCategoryPage !in listOf(null,"tuner"))
+                            if((!state.shelf.compact && category in listOf(ShelfWidget.SCORE,ShelfWidget.PLAYBACK)) || host.order.size>1 || state.musicCategoryPage !in listOf(null,"tuner"))
                                 Text(page.title,style=MaterialTheme.typography.titleSmall,color=widgetColor(category),maxLines=1,
                                     overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,modifier=Modifier.padding(vertical=5.dp))
                             Box(Modifier.weight(1f).fillMaxWidth().testTag("music-category-content")) {

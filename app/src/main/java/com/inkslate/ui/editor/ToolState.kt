@@ -633,6 +633,16 @@ class ToolState(private val context: Context) {
     var stampShelf by mutableStateOf(StampShelf.decode(sp.getString(K_SHELF, null)))
         private set
 
+    var circuitRecents by mutableStateOf(com.inkslate.core.CircuitRecents.decode(sp.getString("circuit_recents", null)))
+        private set
+
+    fun noteCircuitPart(kind: com.inkslate.core.CircuitComponentKind) {
+        val next = circuitRecents.used(kind)
+        if (next == circuitRecents) return
+        circuitRecents = next
+        sp.edit().putString("circuit_recents", next.encode()).apply()
+    }
+
     fun stampOptionsFor(kind: Stamps.Kind): Stamps.StampOptions = stampShelf.optionsFor(kind)
 
     fun editStampShelf(block: (StampShelf) -> StampShelf) {

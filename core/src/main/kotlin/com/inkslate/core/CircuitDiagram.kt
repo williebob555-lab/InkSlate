@@ -276,17 +276,53 @@ data class CircuitDiagram(
         val start = position(wire.start) ?: return emptyList()
         val end = position(wire.end) ?: return emptyList()
         val anchors = listOf(start) + wire.bends + end
-        val points = ArrayList<CircuitPoint>().apply { add(start) }
-        for (i in 1 until anchors.size) {
-            val leave = if (i == 1) axisAt(wire.start) else null
-            val arrive = if (i == anchors.lastIndex) axisAt(wire.end) else null
-            points += wire.routing.legs(anchors[i - 1], anchors[i], leave, arrive)
-        }
-        return straightened(points)
+        val startAxis = axisAt(wire.start)
+        val endAxis = axisAt(wire.end)
+        fun trace(points: List<CircuitPoint>, startEscape: Int = 0, endEscape: Int = 0) = straightened(buildList {
+            add(start)
+            for (i in 1 until points.size) {
+                val leave = startAxis.takeIf { i == 1 || startEscape > 0 && i == startEscape + 1 }
+                val arrive = endAxis.takeIf { i == points.lastIndex || endEscape > 0 && i == points.lastIndex - endEscape }
+                addAll(wire.routing.legs(points[i - 1], points[i], leave, arrive))
+            }
+        })
+        val direct = trace(anchors)
+        if (direct.size < 2) return direct
+        val leave = outwardLead(wire.start, start, direct[1], anchors[1])
+        val arrive = outwardLead(wire.end, end, direct[direct.lastIndex - 1], anchors[anchors.lastIndex - 1])
+        if (leave.isEmpty() && arrive.isEmpty()) return direct
+        return trace(listOf(start) + leave + wire.bends + arrive.asReversed() + end, leave.size, arrive.size)
     }
 
     private fun axisAt(endpoint: CircuitEndpoint): Axis? =
         (endpoint as? CircuitEndpoint.Pin)?.let { components[it.componentId]?.pinAxis(it.index) }
+
+    /** When a destination is behind a pin, get outside the symbol before turning toward it. */
+    private fun outwardLead(
+        endpoint: CircuitEndpoint, pin: CircuitPoint, adjacent: CircuitPoint, toward: CircuitPoint
+    ): List<CircuitPoint> {
+        val attached = endpoint as? CircuitEndpoint.Pin ?: return emptyList()
+        val part = components[attached.componentId] ?: return emptyList()
+        val horizontal = part.pinAxis(attached.index) == Axis.HORIZONTAL
+        val direction = if (horizontal) sign(pin.x - part.position.x) else sign(pin.y - part.position.y)
+        if (direction == 0f) return emptyList()
+        val alreadyOutward = if (horizontal) adjacent.y == pin.y && (adjacent.x - pin.x) * direction > 0f
+            else adjacent.x == pin.x && (adjacent.y - pin.y) * direction > 0f
+        if (alreadyOutward) return emptyList()
+        val gap = DesignConfig.current.circuit.gridPitchPt
+        val bounds = part.bounds()
+        val low = (if (horizontal) bounds[1] else bounds[0]) - gap
+        val high = (if (horizontal) bounds[3] else bounds[2]) + gap
+        val target = if (horizontal) toward.y else toward.x
+        val side = if (target <= low || target >= high) target else if (target - low <= high - target) low else high
+        return if (horizontal) {
+            val x = pin.x + direction * gap
+            listOf(CircuitPoint(x, pin.y), CircuitPoint(x, side))
+        } else {
+            val y = pin.y + direction * gap
+            listOf(CircuitPoint(pin.x, y), CircuitPoint(side, y))
+        }
+    }
 
     /** The wire's own bends split around rendered segment [segment]: those before it and those after. */
     fun bendsAround(wireId: String, segment: Int): Pair<List<CircuitPoint>, List<CircuitPoint>> {
@@ -316,15 +352,29 @@ data class CircuitDiagram(
         val to = points[segment + 1]
         val split = CircuitPoint(from.x + (to.x - from.x) * fraction, from.y + (to.y - from.y) * fraction)
         val junction = CircuitEndpoint.Junction(junctionId)
-        // Only the user's own bends carry over: the corners the router made are made again.
-        val (before, after) = bendsAround(wireId, segment)
+        // Both halves keep the route the pen actually hit, even when the new junction has no pin axis.
+        val before = points.subList(1, segment + 1)
+        val after = points.subList(segment + 1, points.lastIndex)
         return copy(
             wires = wires + mapOf(
                 wireId to wire.copy(end = junction, bends = before.filter { it != split }),
                 newWireId to wire.copy(start = junction, bends = after.filter { it != split })
             ),
             junctions = junctions + (junctionId to split)
-        )
+        ).placeSplitLabel(this, wireId, newWireId)
+    }
+
+    /** Keep one copy of a wire's annotation and leave it where the user put it. */
+    internal fun placeSplitLabel(before: CircuitDiagram, first: String, second: String): CircuitDiagram {
+        val origin = before.wireLabelOrigin(first) ?: return this
+        val a = wireLabelAnchor(first) ?: return this
+        val b = wireLabelAnchor(second) ?: return this
+        fun distance(point: CircuitPoint) = abs(point.x - origin.x) + abs(point.y - origin.y)
+        val (keep, drop, anchor) = if (distance(a) <= distance(b)) Triple(first, second, a) else Triple(second, first, b)
+        return copy(wires = wires + mapOf(
+            keep to wires.getValue(keep).copy(labelOffset = CircuitPoint(origin.x - anchor.x, origin.y - anchor.y)),
+            drop to wires.getValue(drop).copy(value = "", labelOffset = null)
+        ))
     }
 
     /** Leave attached wire ends where they were when the component was removed. */
@@ -342,10 +392,14 @@ data class CircuitDiagram(
 
     fun withoutWire(id: String): CircuitDiagram {
         if (id !in wires) return this
-        val remaining = wires - id
-        val inUse = remaining.values.flatMap { listOf(it.start, it.end) }
+        return copy(wires = wires - id).withoutUnusedJunctions()
+    }
+
+    internal fun withoutUnusedJunctions(): CircuitDiagram {
+        if (junctions.isEmpty()) return this
+        val inUse = wires.values.flatMap { listOf(it.start, it.end) }
             .filterIsInstance<CircuitEndpoint.Junction>().mapTo(HashSet()) { it.id }
-        return copy(wires = remaining, junctions = junctions.filterKeys { it in inUse })
+        return copy(junctions = junctions.filterKeys { it in inUse })
     }
 
     fun netOf(wireId: String): CircuitNet? {

@@ -603,6 +603,10 @@ internal object Transcriber {
     /** A memory-only lookup, safe to call while composing or handling a button. */
     fun known(file: File): Score? = synchronized(hotKnown) { hotKnown[file.absolutePath] }
 
+    fun forgetEdition(file:File) {
+        synchronized(hotKnown) { hotKnown.remove(file.absolutePath) }
+    }
+
     private fun publish(file: File, score: Score?) = synchronized(hotKnown) {
         hotKnown[file.absolutePath] = score
         // Tabs may keep a few scores warm, but never let a library scan turn this into a second

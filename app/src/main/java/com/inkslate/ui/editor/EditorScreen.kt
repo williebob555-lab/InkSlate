@@ -235,8 +235,8 @@ fun EditorScreen(
     var selectionCount by remember { mutableStateOf(0) }
     var canCrop by remember { mutableStateOf(false) }
     var cropping by remember { mutableStateOf(false) }
-    var circuitMode by remember { mutableStateOf(false) }
-    var circuitTool by remember { mutableStateOf<CircuitTool>(CircuitTool.Wire) }
+    var circuitTools by remember { mutableStateOf<Map<InputMode, CircuitTool>>(emptyMap()) }
+    var circuitRoute by remember { mutableStateOf<Pair<DrawingView, Boolean>?>(null) }
     var circuitRouting by remember { mutableStateOf(CircuitRouting.OCTILINEAR) }
     var circuitGrid by remember { mutableStateOf(true) }
     var circuitLabels by remember { mutableStateOf(true) }
@@ -320,6 +320,7 @@ fun EditorScreen(
     // The workspace's one set of tools; see LocalToolState. Declared ahead of everything that
     // delegates to it.
     val tools = rememberToolState(context)
+    val circuitMode by remember(tools) { androidx.compose.runtime.derivedStateOf { tools.activeMode in circuitTools } }
     // The shapes tray, and what is open off it. See ShapeTray and DrawingView.Placement. The
     // workspace's, not this document's: it belongs to the one bar of tools under every document.
     var trayOpen by tools::trayOpen
@@ -1558,16 +1559,22 @@ fun EditorScreen(
         dirty = true; undoTick++
     }
 
-    fun leaveCircuit() {
-        circuitMode = false
+    fun leaveCircuit(mode: InputMode = tools.activeMode) {
+        if (mode !in circuitTools) return
+        circuitTools = circuitTools - mode
         circuitSelection = null
         editingCircuitComponent = null
-        host.views.forEach { it.view?.circuitTool = null }
+        host.views.forEach { it.view?.circuitTools = circuitTools }
     }
 
-    fun toggleCircuit() {
-        if (circuitMode) { leaveCircuit(); return }
-        if (!circuitAvailable || restructuring || writesFrozen) return
+    fun chooseCircuitTool(mode: InputMode, tool: CircuitTool) {
+        circuitTools = circuitTools + (mode to tool)
+        host.views.forEach { it.view?.circuitTools = circuitTools }
+    }
+
+    fun toggleCircuit(mode: InputMode = tools.activeMode) {
+        if (mode in circuitTools) { leaveCircuit(mode); return }
+        if (!circuitAvailable || restructuring || writesFrozen || mode.isStylusButton) return
         finishTextBox()
         finishOneShotSelection()
         endPlacedSettings()
@@ -1575,9 +1582,8 @@ fun EditorScreen(
         host.views.forEach {
             it.view?.clearSelection()
             it.view?.disarmPlacement()
-            it.view?.circuitTool = circuitTool
         }
-        circuitMode = true
+        chooseCircuitTool(mode, CircuitTool.Build)
     }
 
     fun runExport(request: ExportRequest) {
@@ -2027,7 +2033,9 @@ fun EditorScreen(
 
     BackHandler(enabled = focused) { leave() }
     BackHandler(enabled = focused && textBox != null) { finishTextBox() }
-    BackHandler(enabled = focused && circuitMode) { leaveCircuit() }
+    BackHandler(enabled = focused && (circuitMode || circuitRoute != null)) {
+        if (circuitRoute?.first?.cancelCircuitRoute() != true) leaveCircuit()
+    }
 
     // Nothing else reads the page while a box is still open over it: another tab, the document's
     // menu, the page list and search all see the words in the document.
@@ -2311,13 +2319,18 @@ fun EditorScreen(
                         selection?.let { (view, picked) -> view.circuitComponent(picked) }
                     }
                     CircuitControls(
-                        tool = circuitTool,
+                        tool = circuitTools[tools.activeMode] ?: CircuitTool.Build,
                         routing = circuitRouting,
                         grid = circuitGrid,
                         labels = circuitLabels,
                         selected = selection != null,
                         component = component,
-                        onTool = { circuitTool = it },
+                        recentParts = tools.circuitRecents.parts,
+                        routeActive = circuitRoute != null,
+                        routeCanFinish = circuitRoute?.second == true,
+                        onFinishWire = { circuitRoute?.first?.finishCircuitRoute() },
+                        onCancelWire = { circuitRoute?.first?.cancelCircuitRoute() },
+                        onTool = { chooseCircuitTool(tools.activeMode, it) },
                         onRouting = { circuitRouting = it },
                         onGrid = { circuitGrid = it },
                         onLabels = { circuitLabels = it },
@@ -2484,7 +2497,7 @@ fun EditorScreen(
                             },
                             onUndo = { drawingView.value?.undo(); dirty = true; undoTick++ },
                             onRedo = { drawingView.value?.redo(); dirty = true; undoTick++ },
-                            canUndo = canUndo,
+                            canUndo = canUndo || (circuitMode && circuitRoute != null),
                             canRedo = canRedo,
                             page = page,
                             pageCount = d.pageCount,
@@ -2557,8 +2570,10 @@ fun EditorScreen(
                             },
                             onEditPressureCurve = { pressureCurveOpen = true },
                             onToggleShapes = { if (trayOpen && selectionCount == 0) closeTray() else openTray() },
-                            onToggleCircuit = if (circuitAvailable) ::toggleCircuit else null,
-                            onLeaveCircuit = ::leaveCircuit,
+                            onToggleCircuit = if (circuitAvailable && !tools.activeMode.isStylusButton) {
+                                { toggleCircuit() }
+                            } else null,
+                            onLeaveCircuit = { leaveCircuit() },
                             // Text selected: Edit opens it in the text editor, where its words, look
                             // and link are changed.
                             onEditText = selectedText?.let {
@@ -2742,6 +2757,16 @@ fun EditorScreen(
                                     circuitSelection = view to picked
                                 } else if (circuitSelection?.first === view) circuitSelection = null
                             }
+                            view.onCircuitRouteChanged = { active, canFinish ->
+                                if (active) {
+                                    host.activeViewIndex = slot.index
+                                    circuitRoute = view to canFinish
+                                } else if (circuitRoute?.first === view) circuitRoute = null
+                            }
+                            view.onCircuitPartPlaced = { mode ->
+                                (circuitTools[mode] as? CircuitTool.Place)?.let { tools.noteCircuitPart(it.kind) }
+                                chooseCircuitTool(mode, CircuitTool.Build)
+                            }
                             view.onContentChanged = {
                                 dirty = true
                                 undoTick++
@@ -2784,6 +2809,7 @@ fun EditorScreen(
                                 }
                             }
                             view.onQuickActionWheelRequested = { x, y ->
+                                tools.switchMode(InputMode.PEN, view)
                                 val point = androidx.compose.ui.geometry.Offset(x, y)
                                 quickWheel = QuickWheelGesture(anchor = point)
                             }
@@ -3040,6 +3066,7 @@ fun EditorScreen(
                         view.releaseBitmaps()
                         if (circuitSelection?.first === view) circuitSelection = null
                         if (editingCircuitComponent?.first === view) editingCircuitComponent = null
+                        if (circuitRoute?.first === view) circuitRoute = null
                         if (slot.view === view) slot.view = null
                     },
                     // The workspace's one set of tools, applied to every surface whenever it
@@ -3049,7 +3076,8 @@ fun EditorScreen(
                         view.clipboardTray = clipboard
                         view.toolbarDrop = toolbarDrop
                         tools.applyTo(view)
-                        view.circuitTool = circuitTool.takeIf { circuitMode && circuitAvailable && !restructuring && !writesFrozen }
+                        view.circuitTools = if (circuitAvailable && !restructuring && !writesFrozen) circuitTools else emptyMap()
+                        view.circuitChromeVisible = circuitMode
                         view.circuitRouting = circuitRouting
                         view.circuitLabels = circuitLabels
                         view.circuitGrid = if (circuitGrid) com.inkslate.core.DesignConfig.current.circuit.gridPitchPt else null

@@ -34,6 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
@@ -185,14 +188,14 @@ internal fun SetlistsPane(state: SheetsState) {
                 focusedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                 unfocusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(min = 56.dp))
-        // How they are listed: folders stay first, in name order; the setlists follow the choice.
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            val dated = remember(version) { library.setlists.any { !it.date.isNullOrBlank() } }
-            SetlistSort.entries.filter { it != SetlistSort.DATE || dated }.forEach { o ->
-                androidx.compose.material3.FilterChip(selected = sort == o, onClick = { state.setlistSort = o }, label = { Text(o.label) })
+        Box(Modifier.padding(horizontal=12.dp)) {
+            var open by remember { mutableStateOf(false) }
+            TextButton(onClick={open=true}) {Text(sort.label);Icon(Icons.Default.ArrowDropDown,null)}
+            DropdownMenu(open,{open=false}) {
+                val dated = remember(version) { library.setlists.any { !it.date.isNullOrBlank() } }
+                SetlistSort.entries.filter { it != SetlistSort.DATE || dated }.forEach { o ->
+                    DropdownMenuItem(text={Text(o.label)},onClick={state.setlistSort=o;open=false})
+                }
             }
         }
 
@@ -432,16 +435,21 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
         mutableStateOf(decisionKey in state.declinedSetlistInstruments)
     }
     var instrumentMenu by remember(setlist.id) { mutableStateOf(false) }
+    var checking by remember(setlist.id) { mutableStateOf(false) }
+    if(checking) SetCheck(state,setlist){checking=false}
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Text(setlist.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text(setlist.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
             Box {
-                TextButton(onClick = { instrumentMenu = true }) {
-                    Text(instrumentName ?: "Default instrument", maxLines = 1)
+                IconButton(onClick = { instrumentMenu = true }) {
+                    Icon(Icons.Default.MoreVert,"Set options")
                 }
                 DropdownMenu(expanded = instrumentMenu, onDismissRequest = { instrumentMenu = false }) {
+                    if(state.playing?.first==setlist.id) DropdownMenuItem(text={Text("Close set")},onClick={instrumentMenu=false;state.closeSetlist()})
+                    HorizontalDivider()
+                    Text(instrumentName ?: "Default instrument",Modifier.padding(horizontal=12.dp))
                     DropdownMenuItem(text = { Text("No default instrument") }, onClick = {
                         instrumentMenu = false
                         state.change { editSetlist(setlist.id) { defaultInstrument = null } }
@@ -474,39 +482,41 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
                     })
                 }
             }
-            if (state.playing?.first == setlist.id) {
-                TextButton(onClick = { state.closeSetlist() }) {
-                    Icon(Icons.Default.Close, null)
-                    Text("Close set")
-                }
-            }
             if (setlist.entries.isNotEmpty()) {
                 TextButton(onClick = { state.playSetlist(setlist.id, 0) }) {
                     Icon(Icons.Default.PlayArrow, null)
                     Text("Start")
                 }
             }
-            AddButton("Songs") { adding = true }
+            IconButton(onClick={adding=true}) {Icon(Icons.Default.Add,"Add songs")}
         }
         HorizontalDivider()
         val entrySort = state.entrySort
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically
         ) {
-            EntrySort.entries.forEach { o ->
-                androidx.compose.material3.FilterChip(selected = entrySort == o, onClick = { state.entrySort = o }, label = { Text(o.label) })
+            var menu by remember { mutableStateOf(false) }
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick={menu=true}) { Text(entrySort.label,maxLines=1);Icon(Icons.Default.ArrowDropDown,null) }
+                DropdownMenu(menu,{menu=false}) {
+                    EntrySort.entries.forEach { o ->
+                        DropdownMenuItem(text={Text(o.label)},onClick={state.entrySort=o;menu=false})
+                    }
+                    if(entrySort!=EntrySort.SET) DropdownMenuItem(text={Text("Save this order")},onClick={
+                        val sorted=sortEntries(setlist.entries,songs,entrySort)
+                        state.reorderSetlist(setlist.id,sorted.map { it.id })
+                        state.setlistReordered(setlist.id)
+                        state.entrySort=EntrySort.SET
+                        menu=false
+                    })
+                }
             }
-            // Seen sorted, and wanted that way: one tap makes it the order it is played in.
-            if (entrySort != EntrySort.SET) {
-                TextButton(onClick = {
-                    val sorted = sortEntries(setlist.entries, songs, entrySort)
-                    state.reorderSetlist(setlist.id, sorted.map { it.id })
-                    state.setlistReordered(setlist.id)
-                    state.entrySort = EntrySort.SET
-                }) { Text("Play in this order") }
-            }
+            if(entrySort!=EntrySort.SET) TextButton(onClick={
+                val sorted=sortEntries(setlist.entries,songs,entrySort)
+                val first=sorted.firstOrNull { it.songId in songs }
+                if(first!=null) state.playSetlist(setlist.id,setlist.entries.indexOf(first),once=sorted.map { it.id })
+            }) {Text("Play once")}
+            TextButton(onClick={checking=true}) {Text("Check set")}
         }
         // Grab a song by its handle, or hold it anywhere, and drag it to its new place; it is
         // written when let go. Only in set order: sorted any other way, a drag would mean nothing.
@@ -609,8 +619,8 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
                             standIn = PartChoice.standIn(song, state.profile)?.let { com.inksheets.core.Instruments.partName(it) },
                             chosenPart = state.entryPart(entry, song),
                             onPart = { p ->
-                                if (entry.part != null) state.setEntryPage(setlist.id, entry.id, null)
-                                state.pickPart(song, p)
+                                if (state.entryPart(entry,song)?.id != p.id)
+                                    state.setEntryPage(setlist.id,entry.id,p.firstPage ?: 1,p.id)
                                 state.playSetlist(setlist.id, setlist.entries.indexOfFirst { it.id == entry.id }.coerceAtLeast(0))
                             },
                             onColour = { colouringEntry = entry },
@@ -727,22 +737,39 @@ internal fun NameDialog(title: String, initial: String, onDone: (String) -> Unit
 @Composable
 private fun StartPageDialog(state: SheetsState, setlistId: String, entry: com.inksheets.core.SetlistEntry, onClose: () -> Unit) {
     val song = state.library?.song(entry.songId) ?: return onClose()
-    val part = state.entryPart(entry, song)
-    val pages = remember(part) { part?.let { state.partFile(song, it) }?.let { f -> runCatching { state.platform.pageCount(f) }.getOrNull() } }
+    var part by remember(entry.id) {mutableStateOf(state.entryPart(entry,song))}
+    var picking by remember {mutableStateOf(false)}
+    val pages by androidx.compose.runtime.produceState<Int?>(null,part) {
+        value=null
+        val file=part?.let { state.fileOf(it.file) }
+        if(file!=null) value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { state.platform.pageCount(file) }.getOrNull()
+        }
+    }
     val first = part?.firstPage ?: 1
-    val last = part?.lastPage ?: pages ?: Int.MAX_VALUE
-    var text by remember { mutableStateOf(entry.page?.toString().orEmpty()) }
-    val page = text.toIntOrNull()
-    val good = text.isEmpty() || page != null && page in first..last
-    SheetDialog(title = "Open ${entry.label ?: song.title} at", onDismiss = onClose, buttons = {
-        if (entry.page != null) TextButton(onClick = { state.setEntryPage(setlistId, entry.id, null); onClose() }) { Text("From the start") }
-        TextButton(onClick = onClose) { Text("Cancel") }
-        TextButton(enabled = good, onClick = { state.setEntryPage(setlistId, entry.id, page); onClose() }) { Text("OK") }
+    val last = minOf(part?.lastPage ?: Int.MAX_VALUE,pages ?: Int.MAX_VALUE)
+    var text by remember(part) { mutableStateOf(if(part?.id==entry.part)entry.page?.toString().orEmpty() else "") }
+    val page = if(text.isEmpty()) first else text.toIntOrNull()
+    val good = part!=null && page!=null && page in first..last
+    SheetDialog(title = "Part and start page", onDismiss = onClose, buttons = {
+        if(entry.part!=null || entry.page!=null) TextButton(onClick={state.setEntryPage(setlistId,entry.id,null);onClose()}) {Text("Reset")}
+        TextButton(onClick=onClose) {Text("Cancel")}
+        TextButton(enabled=good,onClick={state.setEntryPage(setlistId,entry.id,page,part?.id);onClose()}) {Text("Save")}
     }) {
-        OutlinedTextField(text, { v -> text = v.filter(Char::isDigit).take(5) }, label = { Text("Page") }, singleLine = true, isError = !good,
-            supportingText = { Text(if (last == Int.MAX_VALUE) "Only in this setlist" else "$first to $last. Only in this setlist") },
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth())
+        Column {
+            Box {
+                TextButton(onClick={picking=true}) {Text(part?.let(::partName) ?: "Choose part");Icon(Icons.Default.ArrowDropDown,null)}
+                DropdownMenu(picking,{picking=false}) {
+                    song.parts.forEach { option ->
+                        DropdownMenuItem(text={Text(partName(option)+" · "+option.file.substringAfterLast('/'))},onClick={part=option;picking=false})
+                    }
+                }
+            }
+            OutlinedTextField(text,{text=it.filter(Char::isDigit).take(5)},label={Text("Page")},singleLine=true,isError=!good,
+                supportingText = { Text(if (last == Int.MAX_VALUE) "Only in this setlist" else "$first to $last. Only in this setlist") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 

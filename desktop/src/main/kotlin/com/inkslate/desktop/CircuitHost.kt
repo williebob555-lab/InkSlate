@@ -22,6 +22,7 @@ class CircuitHost(
     val set: (Int, CircuitDiagram) -> Unit,
     val preview: (Int, CircuitDiagram?) -> Unit,
     val onCircuitSelection: (CircuitSelection?) -> Unit,
+    val onPartPlaced: () -> Unit = {},
     val pick: () -> Pair<Int, CircuitPick>?,
     val onPick: (Int, CircuitPick?) -> Unit
 )

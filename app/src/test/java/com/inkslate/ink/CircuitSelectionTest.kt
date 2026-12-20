@@ -11,12 +11,11 @@ import com.inkslate.core.CircuitEndpoint
 import com.inkslate.core.CircuitPoint
 import com.inkslate.core.CircuitWire
 import com.inkslate.core.InkPoint
+import com.inkslate.core.InputMode
 import com.inkslate.core.Stroke
 import com.inkslate.core.Tool
 import com.inkslate.editor.ClipboardHistory
 import org.junit.After
-import com.inkslate.core.CircuitInput
-import com.inkslate.core.CircuitSelection
 import com.inkslate.core.CircuitTool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -113,12 +112,26 @@ class CircuitSelectionTest {
         val view = view()
         val drop = ToolbarDrop().apply { boundsInWindow = android.graphics.RectF(0f, 760f, 600f, 800f) }
         view.toolbarDrop = drop
-        view.circuitTool = CircuitTool.Select
+        view.circuitTools = mapOf(InputMode.PEN to CircuitTool.Build)
         drag(view, view.pageToScreen(0, 200f, 200f), PointF(300f, 780f))
         assertEquals(null, view.part())
         assertFalse(drop.armed)
         view.undo()
         assertEquals(resistor, view.part())
+    }
+
+    @Test fun `a cancelled circuit selection drag never changes the committed graph or its revision`() {
+        val view = view()
+        val saved = view.model.circuits
+        val at = SystemClock.uptimeMillis()
+        val from = view.pageToScreen(0, 200f, 200f)
+        val to = view.pageToScreen(0, 290f, 260f)
+        touch(view, MotionEvent.ACTION_DOWN, from, at)
+        touch(view, MotionEvent.ACTION_MOVE, to, at + 40)
+        assertEquals(saved, view.model.circuits)
+        touch(view, MotionEvent.ACTION_CANCEL, to, at + 80)
+        assertEquals(saved, view.model.circuits)
+        assertFalse(view.canUndo())
     }
 
     @Test fun `the eraser takes circuit parts whole and one undo brings them back`() {

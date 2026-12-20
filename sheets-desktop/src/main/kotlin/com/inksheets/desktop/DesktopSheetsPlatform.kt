@@ -233,10 +233,17 @@ class DesktopSheetsPlatform(private val openFile: (File) -> Unit) : SheetsPlatfo
         com.inkslate.desktop.AppFlavor.closeSet?.invoke()
     }
 
+    override fun embeddedMarks(file: File) = com.inkslate.desktop.DesktopEmbedder.read(file)
+    override fun workingMarks(file: File) = com.inkslate.desktop.DocumentIO.loadWorking(file)
+    override fun embedMarks(file: File, marks: com.inkslate.core.InkDocument) {
+        com.inkslate.desktop.DesktopEmbedder.write(file, marks).getOrThrow()
+    }
+
     override fun peek(file: File): com.inksheets.ui.PagePeek? {
         val source = com.inkslate.desktop.DesktopSources.open(file, detached = true) ?: return null
         return object : com.inksheets.ui.PagePeek {
             override val pageCount = source.pageCount
+            override fun dimensions(index: Int) = source.pageDim(index).let { it.width to it.height }
             override fun render(index: Int, widthPx: Int) = runCatching { source.render(index, widthPx) }.getOrNull()
             override fun printed(index: Int) = if (file.extension.equals("pdf", true)) PdfPrinted.read(file, index) else null
             override fun close() = source.close()

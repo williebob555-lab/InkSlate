@@ -11,7 +11,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.inkslate.desktop.AppFlavor
 import com.inkslate.desktop.AppRoot
@@ -119,7 +119,7 @@ class SheetsTouchTest {
 
             // A button pressed by a finger: the metronome's panel opens, and closes again.
             val timing=onAllNodes(androidx.compose.ui.test.hasContentDescription("Timing settings"), useUnmergedTree = true).onFirst()
-            timing.performScrollTo()
+            timing.assertIsDisplayed()
             tapNode(timing)
             shot("metronome")
             println("after tapping Metronome: page ${page()}")
