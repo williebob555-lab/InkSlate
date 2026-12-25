@@ -44,8 +44,8 @@ class ScoreToolsPanelTest {
                 setContent { MaterialTheme { ScoreToolsPanel(state) {} } }
                 onNodeWithText("Page 2 is not read yet").assertIsDisplayed()
                 onNodeWithTag("score-action-Read page 2").assertIsEnabled()
-                onNodeWithTag("score-action-Read whole part").assertIsEnabled()
-                onNodeWithTag("score-action-Review reading").assertIsNotEnabled()
+                onNodeWithTag("score-action-Read notes").assertIsEnabled()
+                onNodeWithTag("score-action-Review recognition").assertIsNotEnabled()
                 onNodeWithTag("score-action-Mask brush").assertIsNotEnabled()
                 onNodeWithTag("score-action-Select bars").assertIsNotEnabled()
             }

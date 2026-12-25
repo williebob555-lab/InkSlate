@@ -12,6 +12,14 @@
 
 Release requirement: maintain TEST-BUILDS.md with concrete user-visible changes and verification limits for every test build. Advance the previous Next entry to its published version before preparing the next one. Preserve recent history; the publisher embeds this log and Updates links to it even when already up to date.
 
+## Workstation handoff — 2026-12-25
+
+Results, evidence and limits: [review/HANDOFF-20261225.md](review/HANDOFF-20261225.md).
+
+- [x] Phases 1, 2, 3 and 5, and connection states (C1). Sent out as an InkSheets test build on 2026-12-25.
+- [x] Connection navigation (C2), built on 2026-12-25 after the owner approved [review/connections-preview.html](review/connections-preview.html).
+- [ ] Hardware checks listed in the handoff results.
+
 ## Corrective follow-up — 2026-10-29
 
 The latest user corrections supersede the corresponding earlier checkboxes below. Current work is unshipped until validation and release verification complete.

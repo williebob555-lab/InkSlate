@@ -58,16 +58,34 @@ object SetlistBundle {
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
-    /** Write [setlistId] to [out]. Returns how many files went in. */
+    /**
+     * Everything [setlistId] needs that is not here, one line each: a song taken out of the
+     * library, a part or a recording whose file is gone, a chosen part its song no longer has,
+     * and a song with nothing in it. Empty when the whole set can be handed over.
+     */
+    fun missing(library: Library, root: File, setlistId: String): List<String> {
+        val setlist = library.setlist(setlistId) ?: error("No such setlist")
+        return setlist.entries.flatMapIndexed { i, e ->
+            val song = library.song(e.songId) ?: return@flatMapIndexed listOf("${i + 1}. Removed song (no longer in the library)")
+            val name = "${i + 1}. ${song.title}"
+            val gone = song.parts.filter { !File(root, it.file).isFile }.map { "$name: ${it.file} (part missing: ${Instruments.partName(it)})" } +
+                song.audio.filter { !File(root, it.file).isFile }.map { "$name: ${it.file} (recording missing)" }
+            when {
+                e.part != null && song.parts.none { it.id == e.part } -> gone + "$name: the part chosen for this set is missing"
+                song.parts.isEmpty() && song.audio.isEmpty() -> gone + "$name: no music in it"
+                else -> gone
+            }
+        }.distinct()
+    }
+
+    /**
+     * Write [setlistId] to [out]. Returns how many files went in. Refused before anything is
+     * written when something is missing; and [out] only ever holds a whole package, since it is
+     * written beside it first.
+     */
     fun export(library: Library, root: File, setlistId: String, out: File): Int {
         val setlist = library.setlist(setlistId) ?: error("No such setlist")
-        // Refuse before touching the output: an incomplete package must never look successful.
-        val missing = setlist.entries.flatMapIndexed { i, e ->
-            val song = library.song(e.songId)
-            if (song == null) listOf("${i + 1}. Removed song")
-            else (song.parts.map { it.file } + song.audio.map { it.file })
-                .filter { !File(root, it).isFile }.map { "${song.title}: $it" }
-        }.distinct()
+        val missing = missing(library, root, setlistId)
         require(missing.isEmpty()) { "Cannot share: missing music or recordings:\n" + missing.joinToString("\n") }
         val stored = LinkedHashMap<String, String>()   // library path -> name in the zip
         val taken = HashSet<String>()
@@ -105,7 +123,9 @@ object SetlistBundle {
             present.forEachIndexed { i, s -> append(i + 1).append(". ").append(s.title).append('\n') }
         }
         out.parentFile?.mkdirs()
-        ZipOutputStream(out.outputStream().buffered()).use { zip ->
+        val partial = File(out.absoluteFile.parentFile, ".${out.name}.part")
+        try {
+        ZipOutputStream(partial.outputStream().buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("Setlist.txt"))
             zip.write(list.toByteArray())
             zip.closeEntry()
@@ -118,6 +138,9 @@ object SetlistBundle {
                 zip.closeEntry()
             }
         }
+        out.delete()
+        if (!partial.renameTo(out)) partial.copyTo(out, overwrite = true)
+        } finally { partial.delete() }
         return stored.size
     }
 

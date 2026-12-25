@@ -97,7 +97,7 @@ class T1FlowsTest {
                 // scroll is not trivial: use search to bring it up
                 type("Chester"); settle(10)
                 clickDesc("Song options", 0)
-                click("Remove from library"); shot("remove-tap1")
+                click("Delete from library"); shot("remove-tap1")
                 click("Tap again", sub = true); settle(20)
                 shot("after-remove")
                 say("$tag: after Remove: songs ${before} -> ${s.library!!.songs.size}; Undo shown=${has("Undo", true)}; Restore shown=${has("Restore", true)}; trash entries=${s.trash()?.entries()?.size}")

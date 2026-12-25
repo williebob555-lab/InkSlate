@@ -8,27 +8,6 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.inksheets.core.Metronome
-
-@Composable
-internal fun TempoTools(state:SheetsState) {
-    val bpm=SharedMetronome.bpm
-    val taps=remember { mutableListOf<Long>() }
-    val running=SharedMetronome.running
-    FittedTools(listOf(
-        Shortcut(if(running)"Stop" else "Start",if(running)Icons.Default.Stop else Icons.Default.PlayArrow,running){Click.toggle(state)},
-        Shortcut("− 1",Icons.Default.Remove){Click.setBpm(state,bpm-1)},
-        Shortcut("${bpm.toInt()} BPM",Icons.Default.TouchApp){
-            taps+=System.currentTimeMillis()
-            if(taps.size>12) taps.removeAt(0)
-            Metronome.tapTempo(taps)?.let {Click.setBpm(state,it)}
-        },
-        Shortcut("+ 1",Icons.Default.Add){Click.setBpm(state,bpm+1)},
-        Shortcut("Count in",Icons.Default.Timer){Click.countOff(state)},
-        Shortcut("Tuner",Icons.Default.GraphicEq){state.musicCategoryPage="tuner"},
-        Shortcut("Settings",Icons.Default.Tune){state.musicCategoryPage="tempo"}
-    ))
-}
 
 @Composable
 internal fun ActiveTools(state:SheetsState,position:Long) {
@@ -90,7 +69,7 @@ internal fun ActiveTools(state:SheetsState,position:Long) {
             })
         }
         if(Listener.active) {
-            add(Shortcut("Stop Listen",Icons.Default.Stop){Listener.stop(state)})
+            add(Shortcut("Stop following",Icons.Default.Stop,description="Stop following my playing",short="Stop"){Listener.stop(state)})
             add(Shortcut(Listener.follow?.let { if(it.found && !it.suspect)"Page ${it.page+1}" else "Searching" } ?: "Listening",
                 Icons.Default.Hearing,true){state.expandMusicCategory(ShelfWidget.SCORE)})
         }

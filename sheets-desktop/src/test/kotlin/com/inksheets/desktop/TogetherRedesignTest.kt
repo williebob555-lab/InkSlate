@@ -43,16 +43,24 @@ class TogetherRedesignTest {
             val state = SheetsState(Platform(Files.createTempDirectory("together-$name").toFile(), radio))
             try {
                 runDesktopComposeUiTest(width = width, height = height) {
-                    setContent { MaterialTheme { CompanionDialog(state) {} } }
+                    setContent { MaterialTheme { ConnectionsDialog(state) {} } }
                     onNodeWithContentDescription("Close").assertIsDisplayed()
                     assertTrue("$name initial dialog", UiAudit.check(this, name, "together-redesign", width, height).isEmpty())
+                    onNodeWithText("Follow").performScrollTo().performClick(); waitForIdle()
+                    onNodeWithText("Find leaders").performScrollTo().performClick(); waitForIdle()
+                    // A search box once there are enough to search.
+                    for (i in 1..4) runOnIdle { radio.callback?.invoke(MeshFrames.encode(MeshFrames.Beacon(200 + i, 1, "Other $i"))) }
                     runOnIdle { radio.callback?.invoke(MeshFrames.encode(MeshFrames.Beacon(123, 1, "Stage stand"))) }
                     onNodeWithText("Search nearby devices").performScrollTo().performTextInput("Stage")
                     onNodeWithText("Stage stand").performScrollTo().assertIsDisplayed()
                     assertTrue("$name discovery", UiAudit.check(this, name, "together-devices", width, height).isEmpty())
                     onNodeWithText("Search nearby devices").performScrollTo().performTextClearance()
-                    onNodeWithText("Lead", useUnmergedTree = true).performScrollTo().performClick()
+                    onNodeWithText("All connections").performClick(); waitForIdle()
+                    onNodeWithText("Lead").performScrollTo().performClick(); waitForIdle()
+                    onNodeWithText("Start leading").performScrollTo().performClick()
                     onNodeWithText("Stop leading").performScrollTo().assertIsDisplayed()
+                    assertTrue("$name leading page", UiAudit.check(this, name, "together-leading-page", width, height).isEmpty())
+                    onNodeWithText("Message").performScrollTo().performClick(); waitForIdle()
                     onNodeWithText("Edit...").performScrollTo().assertIsDisplayed()
                     MARK_COLOURS.indices.forEach { index ->
                         onNodeWithContentDescription("Message colour ${index + 1}").performScrollTo().assertIsDisplayed()

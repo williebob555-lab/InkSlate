@@ -55,7 +55,7 @@ internal fun DockAction(icon: ImageVector, label: String, description: String = 
         .semantics { selected = active }.clickable(enabled=enabled,onClick=onClick).padding(horizontal=3.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
         Icon(icon,description,Modifier.size(16.dp),tint=color.copy(alpha=if(enabled)1f else .28f))
-        Text(label,Modifier.padding(start=3.dp),fontSize=10.sp,maxLines=1,color=color.copy(alpha=if(enabled)1f else .28f))
+        Text(label,Modifier.padding(start=3.dp),fontSize=10.sp,letterSpacing=0.sp,maxLines=1,color=color.copy(alpha=if(enabled)1f else .28f))
     }
 }
 
@@ -161,7 +161,7 @@ internal fun MusicDockWidget(state: SheetsState, widget: ShelfWidget, position: 
                         }
                     }
                     DockAction(Icons.Default.Timer,"Count","Meter / count-in") { state.metronomeOpen=true }
-                    DockAction(Icons.Default.Hearing,"Follow","Listen and turn the pages",enabled=state.listenTurns,active=Listener.active) { Listener.toggle(state) }
+                    DockAction(Icons.Default.Hearing,"Follow","Follow my playing and turn the pages",enabled=state.listenTurns,active=Listener.active) { Listener.toggle(state) }
                 }
             }
             ShelfWidget.RECORDING -> {
@@ -191,8 +191,8 @@ internal fun MusicDockWidget(state: SheetsState, widget: ShelfWidget, position: 
                 WidgetHeading(widget,readingStatus,"All score tools") { ScoreTools.open=true;state.expandMusicCategory(ShelfWidget.SCORE) }
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(maxItemsInEachRow=3) {
-                    DockAction(Icons.Default.MusicNote,"Read","Read whole piece",enabled=Transcriber.busy==null &&state.currentPath!=null) { state.currentPath?.let { Transcriber.read(state,File(it)){Perform.marksChanged()} } }
-                    DockAction(Icons.Default.Spellcheck,"Review","Review recognized notes",enabled=read,active=ScoreTools.colours) { ScoreTools.open=true;ScoreTools.toggleCheck(state) }
+                    DockAction(Icons.Default.MusicNote,"Read notes","Read notes of the whole piece",enabled=Transcriber.busy==null &&state.currentPath!=null) { state.currentPath?.let { Transcriber.read(state,File(it)){Perform.marksChanged()} } }
+                    DockAction(Icons.Default.Spellcheck,"Review","Review recognition",enabled=read,active=ScoreTools.colours) { ScoreTools.open=true;ScoreTools.toggleCheck(state) }
                     DockAction(Icons.Default.AutoFixHigh,"Clean","Clean view",enabled=read,active=ScoreTools.cleanEnabled(state)) { ScoreTools.toggleClean(state) }
                     DockAction(Icons.Default.Tag,"Bar","Go to bar",enabled=read,onClick=goToBar)
                     DockAction(Icons.Default.Brush,"Mask","Clean mask brush",enabled=read,active=ScoreTools.maskBrushEnabled) { ScoreTools.toggleMaskBrush(state) }
@@ -222,7 +222,7 @@ internal fun MusicDockWidget(state: SheetsState, widget: ShelfWidget, position: 
                 if(devices.isEmpty()) DeviceRow("No devices connected","Connect a stand, remote or pedal",false) {state.companionOpen=true}
                 else devices.take(2).forEach { DeviceRow(it.first,it.second,it.third) {state.companionOpen=true} }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    DockAction(Icons.Default.SettingsRemote,"Remote","Remote") {state.remote.remoteOpen=true}
+                    DockAction(Icons.Default.SettingsRemote,"Remote","Use as remote") {state.expandMusicCategory(ShelfWidget.DEVICES,ConnectionPage.CONTROL.id)}
                     DockAction(Icons.Default.SettingsInputComponent,"Pedals","Pedals and watch",onClick=controllers)
                     DockAction(Icons.Default.Devices,if(devices.size>2)"+${devices.size-2}" else "Group","Play together") {state.companionOpen=true}
                 }

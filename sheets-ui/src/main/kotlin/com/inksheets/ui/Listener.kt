@@ -125,7 +125,7 @@ internal object Listener {
             say(state,"Excerpt recording: use Play Along for its page turns")
             return
         }
-        if (track == null && score == null) { say(state, "Listen needs a recording of this song, or its music read"); return }
+        if (track == null && score == null) { say(state, "This needs a recording of the song, or its notes read"); return }
         val file = track?.let { state.fileOf(it.file) }
         if (track != null && (file == null || !file.isFile) && score == null) { say(state, "Its recording is not on this device"); return }
         val microphone = state.platform.microphone ?: run { say(state, "No microphone here"); return }

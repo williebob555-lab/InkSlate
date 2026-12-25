@@ -73,6 +73,7 @@ class UiAuditWatchTest {
                 setContent { MaterialTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) { SheetsSettings(state) } } } }
                 fun look(scene: String, vararg required: String) { waitForIdle(); total += UiAudit.check(this, size, "watch-$scene", w, h, required = required.toList()).size }
                 fun click(text: String) = onAllNodes(hasText(text, substring = true)).onLast().apply { runCatching { performScrollTo() } }.performClick()
+                waitForIdle(); onAllNodes(hasText("Music tools")).onLast().performClick(); waitForIdle() // its own section of the settings
                 fun settle(ok: () -> Boolean) { val until = System.currentTimeMillis() + 20_000; while (!ok() && System.currentTimeMillis() < until) { Thread.sleep(20); waitForIdle() } }
 
                 onAllNodes(hasText("Turn pages with a flick", substring = true)).onLast().performScrollTo()

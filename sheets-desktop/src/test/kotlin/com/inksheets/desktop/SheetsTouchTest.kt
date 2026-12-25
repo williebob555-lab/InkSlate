@@ -63,7 +63,7 @@ class SheetsTouchTest {
         val part = File(lib, src.name).also { src.copyTo(it) }
 
         // The app exactly as it ships (see installInkSheets), its library pointed at the copy.
-        val sheets = installInkSheets { it.setPref("sheets_library", lib.absolutePath); it.setPref("sheets_strip_collapsed", "false") }
+        val sheets = installInkSheets { it.setPref("sheets_compact_dock", null); it.setPref("sheets_dock_view", null); it.setPref("sheets_library", lib.absolutePath); it.setPref("sheets_strip_collapsed", "false") }
         val home = AppFlavor.home!!
         var openFile: ((File) -> Unit)? = null
         AppFlavor.home = { open, settings -> openFile = open; home(open, settings) }
@@ -118,7 +118,7 @@ class SheetsTouchTest {
             assertTrue("and another brings them back", shown("Tuner"))
 
             // A button pressed by a finger: the metronome's panel opens, and closes again.
-            val timing=onAllNodes(androidx.compose.ui.test.hasContentDescription("Timing settings"), useUnmergedTree = true).onFirst()
+            val timing=onAllNodes(androidx.compose.ui.test.hasContentDescription("Tempo, ", substring = true), useUnmergedTree = true).onFirst()
             timing.assertIsDisplayed()
             tapNode(timing)
             shot("metronome")

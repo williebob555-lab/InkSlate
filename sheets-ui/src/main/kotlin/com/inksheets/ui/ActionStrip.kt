@@ -190,6 +190,8 @@ fun BoxScope.ActionStrip(state: SheetsState) {
     if (sendingNote) SendNoteDialog(state, onClose = { sendingNote = false })
     SaveTabsDialog(state)
     IncomingDialog(state)
+    if (!state.homeInFront) SetProblemDialog(state)
+    if (!state.homeInFront) MissingFileDialog(state)
     if (state.clearingMarks) {
         val title = state.current?.title ?: "this part"
         SheetDialog(
@@ -212,7 +214,7 @@ fun BoxScope.ActionStrip(state: SheetsState) {
     if (state.readMusicOpen && (state.homeInFront || ScoreTools.checking)) ReadMusicPanel(state, onClose = { state.readMusicOpen = false })
     if (state.tunerOpen && (state.homeInFront || ScoreTools.checking)) TunerDialog(state, onClose = { state.tunerOpen = false })
     if (state.metronomeOpen && (state.homeInFront || ScoreTools.checking)) MetronomeDialog(state, onClose = { state.metronomeOpen = false })
-    if (state.companionOpen && (state.homeInFront || ScoreTools.checking)) CompanionDialog(state, onClose = { state.companionOpen = false })
+    if (state.companionOpen && (state.homeInFront || ScoreTools.checking)) ConnectionsDialog(state, onClose = { state.companionOpen = false })
     val song = state.current
     if (state.audioOpen && song != null && (state.homeInFront || ScoreTools.checking)) AudioDialog(state, song, movable = true, onClose = { state.audioOpen = false })
     // The music tools' strip, down the other side, in its own lane.
@@ -233,11 +235,14 @@ internal fun ReaderDockControls(state:SheetsState) {
                 TextButton(onClick={more=true},modifier=Modifier.semantics{contentDescription="More reader actions"},contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=6.dp)) {
                     Icon(Icons.Default.Settings, null, Modifier.size(15.dp)); Text(if(narrow)"Options" else "Reader options",fontSize=10.sp,modifier=Modifier.padding(start=4.dp))
                 }
-                StripMenu(state,more,listOf(PerformAction.HALF_PAGE_BACK,PerformAction.HALF_PAGE_FORWARD,PerformAction.FIRST_PAGE,PerformAction.LAST_PAGE),
-                    {more=false},{state.arrangingShelf=true},{state.partPicker=true},fromDock=true)
+                ReaderActionsMenu(state,more){more=false}
             }
             TextButton(onClick={state.arrangingShelf=true},modifier=Modifier.semantics{contentDescription="Arrange tabs"},contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=6.dp)) {
                 Icon(Icons.Default.ViewWeek,null,Modifier.size(15.dp)); Text(if(narrow)"Tabs" else "Tab layout",fontSize=10.sp,modifier=Modifier.padding(start=4.dp))
+            }
+            // The way back to the fitted dock, in sight wherever the detailed one is.
+            if(!state.shelf.compact) TextButton(onClick={state.expandedMusicCategory=null;state.shelf.useCompact(true)},modifier=Modifier.semantics{contentDescription="Return to compact controls"},contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=6.dp)) {
+                Icon(Icons.Default.UnfoldMore,null,Modifier.size(15.dp)); Text("Compact",fontSize=10.sp,modifier=Modifier.padding(start=4.dp))
             }
             IconButton(onClick={state.stripCollapsed=true},modifier=Modifier.size(44.dp)) {Icon(Icons.Default.UnfoldLess,"Fold reader controls")}
         }
@@ -324,6 +329,12 @@ internal fun PartMenu(state: SheetsState, song: com.inksheets.core.Song, shown: 
         DropdownMenuItem(text = { Text("Select instrument...") }, onClick = { onDismiss(); state.oneOffReshows = true; state.pickingOneOff = true })
     }
 }
+
+/** Every reader action that has no button of its own in the dock. */
+@Composable
+internal fun ReaderActionsMenu(state:SheetsState,open:Boolean,close:()->Unit) =
+    StripMenu(state,open,listOf(PerformAction.HALF_PAGE_BACK,PerformAction.HALF_PAGE_FORWARD,PerformAction.FIRST_PAGE,PerformAction.LAST_PAGE),
+        close,{state.arrangingShelf=true},{state.partPicker=true},fromDock=true)
 
 @Composable
 private fun StripMenu(state: SheetsState, open: Boolean, overflow: List<PerformAction>, onDismiss: () -> Unit, onCustomise: () -> Unit, onPart: () -> Unit, fromDock: Boolean = false) {

@@ -185,7 +185,7 @@ class HomeRedesignTest {
             waitForIdle()
             assertEquals(0, onAllNodesWithContentDescription("Take out of setlist").fetchSemanticsNodes().size)
             onNodeWithContentDescription("Song options").performClick()
-            onNodeWithText("Take out of this setlist").performClick()
+            onNodeWithText("Remove from setlist").performClick()
             waitForIdle()
             assertEquals(0, state.library!!.setlists.first { it.name == "Wind Ensemble F2026-2" }.entries.size)
             assertTrue(state.library!!.songs.any { it.title == "Nocturne" })

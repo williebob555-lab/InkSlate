@@ -71,7 +71,9 @@ private object WaveformCache {
 internal fun RecordingWaveform(state: SheetsState, track: AudioTrack?, position: Long, duration: Long, loaded: Boolean,
                                modifier: Modifier = Modifier, expanded: Boolean = false,
                                onLoopChange: ((Long, Long) -> Unit)? = null,
-                               onLoopMark: ((Long) -> Unit)? = null) {
+                               onLoopMark: ((Long) -> Unit)? = null,
+                               /** Set where the zoom is kept beside the waveform (the dock's row), which then has the height it is given. */
+                               zoomedTo: Float? = null) {
     val file = track?.let { state.fileOf(it.file) }
     val key = remember(file?.absolutePath,state.version,loaded) {
         file?.takeIf { it.isFile }?.let { "${it.absolutePath}:${it.length()}:${it.lastModified()}" }
@@ -102,8 +104,9 @@ internal fun RecordingWaveform(state: SheetsState, track: AudioTrack?, position:
         mutableStateOf(track?.loopStartMs?.let { a -> track.loopEndMs?.let { b -> LoopRegion(a,b) } })
     }
     var draft by draftState
-    var zoom by remember(track?.file) { mutableStateOf(1f) }
-    var heldWindow by remember(track?.file) { mutableStateOf<Pair<Long,Long>?>(null) }
+    var ownZoom by remember(track?.file) { mutableStateOf(1f) }
+    val zoom=zoomedTo ?: ownZoom
+    var heldWindow by remember(track?.file,zoomedTo) { mutableStateOf<Pair<Long,Long>?>(null) }
     val window = if(expanded) heldWindow ?: waveformWindow(duration,position,draft,zoom) else 0L to duration.coerceAtLeast(1)
     val latestChange by rememberUpdatedState(onLoopChange)
     val latestWindow by rememberUpdatedState(window)
@@ -139,13 +142,13 @@ internal fun RecordingWaveform(state: SheetsState, track: AudioTrack?, position:
             }
         }
     }
-    if(expanded) Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,
+    if(expanded && zoomedTo==null) Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,
         modifier=Modifier.height(if(LocalMusicCategoryContent.current!=null)28.dp else 48.dp)) {
-        androidx.compose.material3.TextButton(onClick={heldWindow=null;zoom=(zoom/2).coerceAtLeast(1f)},modifier=Modifier.height(28.dp),contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)) {androidx.compose.material3.Text("- Zoom")}
+        androidx.compose.material3.TextButton(onClick={heldWindow=null;ownZoom=(zoom/2).coerceAtLeast(1f)},modifier=Modifier.height(28.dp),contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)) {androidx.compose.material3.Text("- Zoom")}
         androidx.compose.material3.Text("${zoom.toInt()}x",style=MaterialTheme.typography.labelSmall)
-        androidx.compose.material3.TextButton(onClick={heldWindow=null;zoom=(zoom*2).coerceAtMost(32f)},modifier=Modifier.height(28.dp),contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)) {androidx.compose.material3.Text("+ Zoom")}
+        androidx.compose.material3.TextButton(onClick={heldWindow=null;ownZoom=(zoom*2).coerceAtMost(32f)},modifier=Modifier.height(28.dp),contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)) {androidx.compose.material3.Text("+ Zoom")}
     }
-    Canvas(modifier.fillMaxWidth().height(if(expanded && LocalMusicCategoryContent.current!=null && !LocalMusicCategoryRail.current)80.dp else if(expanded)144.dp else 24.dp).clipToBounds().semantics {
+    Canvas(modifier.fillMaxWidth().then(if(zoomedTo!=null)Modifier.fillMaxHeight() else Modifier.height(if(expanded && LocalMusicCategoryContent.current!=null && !LocalMusicCategoryRail.current)80.dp else if(expanded)144.dp else 24.dp)).clipToBounds().semantics {
         contentDescription = if (loaded) "Recording waveform; tap to seek, hold to mark a practice loop" else if (peaks == null) "Recording waveform unavailable" else "Recording waveform"
     }.then(waveformDrawing).pointerInput(loaded,duration,track?.file,expanded,zoom) {
         if(expanded && loaded && duration>0) {

@@ -58,6 +58,10 @@ import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,7 +108,14 @@ import kotlinx.coroutines.withContext
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SheetsHome(state: SheetsState, onOpenSettings: () -> Unit) = Box(Modifier.fillMaxSize()) {
+fun SheetsHome(state: SheetsState, onOpenSettings: () -> Unit) {
+    val panels = remember(state) { InlineMusicPages() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalHomePanelHost provides panels) { SheetsHomeBody(state, panels, onOpenSettings) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SheetsHomeBody(state: SheetsState, panels: InlineMusicPages, onOpenSettings: () -> Unit) = Box(Modifier.fillMaxSize()) {
     var tab by state::homeTab
     var showMetronome by remember { mutableStateOf(false) }
     var showTuner by remember { mutableStateOf(false) }
@@ -150,7 +161,12 @@ fun SheetsHome(state: SheetsState, onOpenSettings: () -> Unit) = Box(Modifier.fi
     // A phone on its side: the list needs every line it can get (see SongsPane).
     val low = maxHeight < 440.dp
     androidx.compose.runtime.SideEffect { state.lowScreen = low }
-    Column(Modifier.fillMaxSize()) {
+    // Editing goes on beside the library where there is room for both, else over it - the library
+    // still there underneath, at the same place in the same search.
+    val beside = maxWidth >= 840.dp
+    val paneled = panels.order.isNotEmpty()
+    val homeWidth = maxWidth
+    Column(Modifier.fillMaxSize().then(if (paneled && !beside) Modifier.underCover() else Modifier)) {
         TopAppBar(
             title = { if (showAppTitle) Text("InkSheets", maxLines = 1) },
             actions = {
@@ -194,42 +210,18 @@ fun SheetsHome(state: SheetsState, onOpenSettings: () -> Unit) = Box(Modifier.fi
                             text = { Text("Metronome") }, leadingIcon = { Icon(Icons.Default.Timer, null) },
                             onClick = { more = false; showMetronome = true }
                         )
-                        DropdownMenuItem(
-                            text = { Text("Change library...") },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
-                            onClick = { more = false; chooseFolder = true }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Play together (lead or follow)...") },
-                            leadingIcon = { Icon(Icons.Default.Devices, null) },
-                            onClick = { more = false; state.companionOpen = true }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Remote...") },
-                            leadingIcon = { Icon(Icons.Default.Gamepad, null) },
-                            onClick = { more = false; state.remote.remoteOpen = true }
-                        )
-                        HorizontalDivider()
+                        @Composable fun item(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
+                            DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = { more = false; action() })
                         if (state.library != null) {
-                            DropdownMenuItem(
-                                text = { Text("Open a shared setlist...") },
-                                leadingIcon = { Icon(Icons.Default.LibraryAdd, null) },
-                                onClick = { more = false; openShared = true }
-                            )
+                            item("Open a shared setlist...", Icons.Default.LibraryAdd) { openShared = true }
+                            item("Recently deleted...", Icons.Default.Delete) { showDeleted = true }
+                            HorizontalDivider()
                         }
-                        if (state.library != null) {
-                            DropdownMenuItem(
-                                text = { Text("Recently deleted...") },
-                                leadingIcon = { Icon(Icons.Default.Delete, null) },
-                                onClick = { more = false; showDeleted = true }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Settings") },
-                            leadingIcon = { Icon(Icons.Default.Settings, null) },
-                            onClick = { more = false; onOpenSettings() }
-                        )
+                        item("Play together (lead or follow)...", Icons.Default.Devices) { state.companionOpen = true }
+                        item("Remote...", Icons.Default.Gamepad) { state.remote.remoteOpen = true }
+                        HorizontalDivider()
+                        item("Change library...", Icons.Default.FolderOpen) { chooseFolder = true }
+                        item("Settings", Icons.Default.Settings, onOpenSettings)
                         // The window covers the whole screen, title bar and all, so it closes from here.
                         if (state.platform.canWindow) {
                             HorizontalDivider()
@@ -330,27 +322,33 @@ fun SheetsHome(state: SheetsState, onOpenSettings: () -> Unit) = Box(Modifier.fi
                     hasBookmarks = marked.isNotEmpty(),
                     onOpenSettings = onOpenSettings,
                     onOpenDeleted = { showDeleted = true },
-                    compact = !sideNavigation
+                    compact = !sideNavigation || (paneled && homeWidth < 1200.dp)
                 )
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    if (!sideNavigation) HomeCompactNavigation(state, marked.isNotEmpty())
+                    // On the songs these are after Search and Resume (see SongsPane).
+                    if (!sideNavigation && tab != 0) HomeCompactNavigation(state, marked.isNotEmpty())
                     when (tab) {
-                        0 -> SongsPane(state)
+                        0 -> SongsPane(state, compactNavigation = !sideNavigation, onAddMusic = { showImport = true })
                         2 -> BookmarksPane(state, marked)
                         else -> SetlistsPane(state)
                     }
                 }
+                if (paneled && beside) HomePanel(state, panels, Modifier.width(minOf(620.dp, homeWidth * .5f)).fillMaxHeight())
             }
         }
     }
-
+    if (paneled && !beside) HomePanel(state, panels, Modifier.fillMaxSize()
+        .windowInsetsPadding(androidx.compose.material3.TopAppBarDefaults.windowInsets))
     }
+    SongEditorHost(state)
+    if (state.homeInFront) MissingFileDialog(state)
     if (state.pickingOneOff) OneOffInstrumentDialog(state)
     if (showMetronome) MetronomeDialog(state, onClose = { showMetronome = false })
     if (showTuner || state.tunerOpen) TunerDialog(state, onClose = { showTuner = false; state.tunerOpen = false })
     if (showImport) AddMusicDialog(state, onClose = { showImport = false })
     SaveTabsDialog(state)
     IncomingDialog(state)
+    if (state.homeInFront) SetProblemDialog(state)
     PageViewer(state)
     // A zip shared or dropped from outside: straight to the bulk import's review.
     state.downloadWaiting?.let { zip -> BulkImportDialog(state, onClose = { state.downloadWaiting = null; state.nextOffered() }, start = zip) }
@@ -358,7 +356,7 @@ fun SheetsHome(state: SheetsState, onOpenSettings: () -> Unit) = Box(Modifier.fi
     if (openShared) OpenSharedDialog(state, onClose = { openShared = false })
     if (showDeleted) RecentlyDeletedDialog(state, onClose = { showDeleted = false })
     if (state.homeInFront) UndoBar(state)
-    if (state.companionOpen) CompanionDialog(state, onClose = { state.companionOpen = false })
+    if (state.companionOpen) ConnectionsDialog(state, onClose = { state.companionOpen = false })
     if (state.homeInFront) state.notesFor?.let { song -> NotesDialog(state, song, onClose = { state.notesFor = null }) }
     if (state.remote.remoteOpen) RemoteScreen(state, onClose = { state.remote.remoteOpen = false })
     if (chooseFolder) {
@@ -419,10 +417,8 @@ private fun InstrumentChooser(state: SheetsState, compact: Boolean = false) {
 }
 
 @Composable
-private fun SongsPane(state: SheetsState) {
+private fun SongsPane(state: SheetsState, compactNavigation: Boolean = false, onAddMusic: () -> Unit = {}) {
     var query by rememberSaveable { mutableStateOf("") }
-    var editing by remember { mutableStateOf<Song?>(null) }
-    var editAssignments by remember { mutableStateOf(false) }
     var addingToSetlist by remember { mutableStateOf<Song?>(null) }
     // Songs chosen to act on together (a hold on one starts it, as in Slate's Home).
     val picked = remember { androidx.compose.runtime.mutableStateListOf<String>() }
@@ -529,6 +525,7 @@ private fun SongsPane(state: SheetsState) {
         )
         }
         HomeResumeStrip(state)
+        if (compactNavigation) HomeCompactNavigation(state, false)
         if(!state.lowScreen) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
             var sorting by remember {mutableStateOf(false)}
             var filtering by remember {mutableStateOf(false)}
@@ -556,13 +553,15 @@ private fun SongsPane(state: SheetsState) {
             }
             if(n>0) TextButton(onClick={withRecording=false;notInSet=false;noInstrument=false;noTempo=false;missingOnly=false}) {Text("Clear")}
         }
-        if (songs.isEmpty()) {
+        if (songs.isEmpty()) Column(Modifier.padding(24.dp)) {
+            val none = state.library?.songs.isNullOrEmpty()
             Text(
-                if (state.library?.songs.isNullOrEmpty()) "No music yet. Add some with the button at the top."
-                else "Nothing matches.",
-                modifier = Modifier.padding(24.dp),
+                if (none) "No music yet." else "Nothing matches.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (none) Button(onClick = onAddMusic, modifier = Modifier.padding(top = 12.dp)) {
+                Icon(Icons.Default.LibraryAdd, null); Spacer(Modifier.size(6.dp)); Text("Add music")
+            }
         }
         // In groups, not one long stack: under letters, how long ago, or who wrote it.
         val groups = remember(songs, sort) {
@@ -635,8 +634,9 @@ private fun SongsPane(state: SheetsState) {
                             onPart = { p -> state.stopPlaying(); state.pickPart(song, p); openSong(state, song) },
                             missing = song.id in counts.missing,
                             onOpen = { if (picked.isNotEmpty()) toggle() else { state.stopPlaying(); openSong(state, song) } },
-                            onEdit = { editAssignments = false; editing = song },
-                            onEditParts = { editAssignments = true; editing = song },
+                            onEdit = { state.openEditor(song) },
+                            onEditParts = { state.openEditor(song, SongSection.PARTS) },
+                            onShare = { state.openEditor(song, SongSection.SHARE) },
                             onAddToSetlist = { addingToSetlist = song },
                             onRecordings = { recordingsFor = song },
                             onNotes = { state.notesFor = song },
@@ -649,7 +649,7 @@ private fun SongsPane(state: SheetsState) {
                             onMerge = { merging = song },
                             onDelete = { state.removeSong(song) },
                             trailing = if (noInstrument || noTempo) {
-                                { TextButton(onClick = { editing = song }) { Text("Fill in") } }
+                                { TextButton(onClick = { state.openEditor(song, if (noInstrument) SongSection.PARTS else SongSection.DETAILS) }) { Text("Fill in") } }
                             } else null
                         )
                         HorizontalDivider()
@@ -678,7 +678,6 @@ private fun SongsPane(state: SheetsState) {
         }
     }
 
-    editing?.let { song -> SongEditorDialog(state, song, onClose = { editing = null }, initialParts = editAssignments) }
     colouring?.let { song ->
         ColourDialog("Colour for ${song.title}", song.color, onChosen = { state.setSongColor(song.id, it); colouring = null }, onDismiss = { colouring = null })
     }
@@ -689,11 +688,11 @@ private fun SongsPane(state: SheetsState) {
             onDismiss = { merging = null }
         )
     }
-    recordingsFor?.let { song -> AudioDialog(state, song, onClose = { recordingsFor = null }) }
+    recordingsFor?.let { song -> InHomePanel { AudioDialog(state, song, onClose = { recordingsFor = null }) } }
     // A song with no music to show: its recordings if it has some, else its details (to add a part).
     state.nothingToOpen?.let { song ->
-        if (song.audio.isNotEmpty()) AudioDialog(state, song, onClose = { state.nothingToOpen = null })
-        else SongEditorDialog(state, song, onClose = { state.nothingToOpen = null })
+        if (song.audio.isNotEmpty()) InHomePanel { AudioDialog(state, song, onClose = { state.nothingToOpen = null }) }
+        else LaunchedEffect(song.id) { state.nothingToOpen = null; state.openEditor(song, SongSection.PARTS) }
     }
     if (addingPicked) SetlistChooserDialog(
         state,
@@ -715,7 +714,8 @@ internal fun openSong(state: SheetsState, song: Song) {
     val part = state.partFor(song) ?: run { state.nothingToOpen = song; return }
     state.current = song
     state.noteOpened(song)
-    val file = state.partFile(song, part) ?: return
+    // Said by name, with the way to put it right, rather than nothing happening.
+    val file = state.partFile(song, part) ?: run { state.missingFile = song.id to part.id; return }
     // A part partway into a band pack opens at its own first page.
     part.firstPage?.let { com.inkslate.core.Perform.requestPage(file.absolutePath, it - 1) }
     state.platform.openPart(song, part, file)
@@ -740,6 +740,7 @@ internal fun SongRow(
     /** Write the song's notes; its notes, shown beside its name, open them too. */
     onNotes: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     onColour: (() -> Unit)? = null,
     onMerge: (() -> Unit)? = null,
     onLook: (() -> Unit)? = null,
@@ -867,29 +868,29 @@ internal fun SongRow(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Song options") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    onLook?.let { DropdownMenuItem(text = { Text("Look at it") }, leadingIcon = { Icon(Icons.Default.Visibility, null) }, onClick = { menu = false; it() }) }
-                    onEdit?.let { DropdownMenuItem(text = { Text("Details and parts") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; it() }) }
-                    onEditParts?.let { DropdownMenuItem(text = { Text("Part assignments...") }, leadingIcon = { Icon(Icons.Default.LibraryMusic, null) }, onClick = { menu = false; it() }) }
-                    onRecordings?.let {
-                        DropdownMenuItem(
-                            text = { Text(if (song.audio.isEmpty()) "Recordings..." else "Recordings (${song.audio.size})") },
-                            leadingIcon = { Icon(Icons.Default.LibraryMusic, null) },
-                            onClick = { menu = false; it() }
-                        )
-                    }
+                    @Composable fun item(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, action: () -> Unit) =
+                        DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = { menu = false; action() })
+                    // Open and look; then organize and edit; then files; then, apart, what takes away.
+                    item("Open", Icons.Default.MenuBook, onOpen)
+                    onLook?.let { item("Look at it", Icons.Default.Visibility, it) }
                     HorizontalDivider()
-                    onAddToSetlist?.let { DropdownMenuItem(text = { Text("Add to setlist...") }, leadingIcon = { Icon(Icons.Default.PlaylistAdd, null) }, onClick = { menu = false; it() }) }
-                    onStartPage?.let { DropdownMenuItem(text = { Text("Part and start page…") }, leadingIcon = { Icon(Icons.Default.Bookmark, null) }, onClick = { menu = false; it() }) }
-                    onTakeOutOfSetlist?.let { DropdownMenuItem(text = { Text("Take out of this setlist") }, leadingIcon = { Icon(Icons.Default.Close, null) }, onClick = { menu = false; it() }) }
-                    onNotes?.let { DropdownMenuItem(text = { Text(if (song.notes == null) "Add notes..." else "Notes...") }, leadingIcon = { Icon(Icons.Default.Notes, null) }, onClick = { menu = false; it() }) }
-                    onColour?.let { DropdownMenuItem(text = { Text(colourLabel) }, leadingIcon = { Icon(Icons.Default.Palette, null) }, onClick = { menu = false; it() }) }
-                    onColourEverywhere?.let { DropdownMenuItem(text = { Text("Colour everywhere...") }, leadingIcon = { Icon(Icons.Default.Palette, null) }, onClick = { menu = false; it() }) }
-                    onMerge?.let { DropdownMenuItem(text = { Text("Put into another song...") }, leadingIcon = { Icon(Icons.Default.MergeType, null) }, onClick = { menu = false; it() }) }
+                    onEdit?.let { item("Details and parts", Icons.Default.Edit, it) }
+                    onEditParts?.let { item("Part assignments...", Icons.Default.LibraryMusic, it) }
+                    onStartPage?.let { item("Part and start page…", Icons.Default.Bookmark, it) }
+                    onAddToSetlist?.let { item("Add to setlist...", Icons.Default.PlaylistAdd, it) }
+                    onNotes?.let { item(if (song.notes == null) "Add notes..." else "Notes...", Icons.Default.Notes, it) }
+                    onColour?.let { item(colourLabel, Icons.Default.Palette, it) }
+                    onColourEverywhere?.let { item("Colour everywhere...", Icons.Default.Palette, it) }
+                    onMerge?.let { item("Put into another song...", Icons.Default.MergeType, it) }
+                    if (onRecordings != null || onShare != null) HorizontalDivider()
+                    onRecordings?.let { item(if (song.audio.isEmpty()) "Recordings..." else "Recordings (${song.audio.size})", Icons.Default.GraphicEq, it) }
+                    onShare?.let { item("Share...", Icons.Default.Share, it) }
+                    if (onTakeOutOfSetlist != null || onDelete != null) HorizontalDivider()
+                    onTakeOutOfSetlist?.let { item("Remove from setlist", Icons.Default.Close, it) }
                     onDelete?.let {
-                        HorizontalDivider()
                         var confirm by remember { mutableStateOf(false) }
                         DropdownMenuItem(
-                            text = { Text(if (confirm) "Tap again: it goes to the Trash for 30 days" else "Remove from library", color = MaterialTheme.colorScheme.error, fontWeight = if (confirm) FontWeight.Bold else null) },
+                            text = { Text(if (confirm) "Tap again: it goes to the Trash for 30 days" else "Delete from library", color = MaterialTheme.colorScheme.error, fontWeight = if (confirm) FontWeight.Bold else null) },
                             leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
                             onClick = { if (confirm) { menu = false; it() } else confirm = true }
                         )
@@ -921,6 +922,7 @@ internal fun SheetDialog(
           InlineMusicPage(title,onDismiss,buttons,content=content)
           return
       }
+    LocalHomePanel.current?.let { host -> InlineMusicPage(title,onDismiss,buttons,host=host,content=content);return }
     val reader=LocalReaderPanelState.current
     if(reader!=null && !reader.homeInFront && !ScoreTools.checking && !LocalInsideReaderPanel.current && title !in setOf("Metronome","Tuner")) {
         ReaderPanel(title,onDismiss,buttons,chromeInScroll,content)

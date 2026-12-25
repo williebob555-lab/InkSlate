@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -65,11 +66,9 @@ internal fun ControllerSettings(state: SheetsState) {
             Switch(checked = hub.on, onCheckedChange = { hub.turn(it) })
         }
         if (!hub.on) return@Column
-        Text(
-            if (hub.devices.isEmpty()) "Nothing plugged in." else "Plugged in: " + hub.devices.joinToString(", "),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (hub.devices.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
-        )
+        if (hub.devices.isEmpty()) LinkCard(LinkPhase.NONE_FOUND, "No pedal connected", "Plug it in, or pair it in the system's Bluetooth settings. A pedal that types page keys works without being listed here.") {
+            OutlinedButton(onClick = { hub.stop(); hub.start() }) { Text("Retry") }
+        } else hub.devices.forEach { LinkCard(LinkPhase.CONNECTED, it, "Pedal or controller · connected") }
         hub.recent.firstOrNull()?.let {
             Text("Last: " + it.describe(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

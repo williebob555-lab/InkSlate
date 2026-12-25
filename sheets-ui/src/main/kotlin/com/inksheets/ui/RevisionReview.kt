@@ -14,7 +14,7 @@ import java.io.File
 
 @Composable
 internal fun RevisionReview(state:SheetsState,part:Part,file:File,onClose:()->Unit,
-                            keepBoth:()->Unit,replace:(EditionCheck)->Unit) {
+                            keepMine:()->Unit,keepBoth:()->Unit,replace:(EditionCheck)->Unit) {
     val path=state.fileOf(part.file)
     var report by remember(file,path) { mutableStateOf<EditionCheck?>(null) }
     var failure by remember(file,path) { mutableStateOf<String?>(null) }
@@ -31,8 +31,9 @@ internal fun RevisionReview(state:SheetsState,part:Part,file:File,onClose:()->Un
     val check=report
     SheetDialog("Review revision",onDismiss=onClose,wide=true,buttons={
         TextButton(onClick=onClose){Text("Cancel")}
+        TextButton(onClick=keepMine){Text("Keep mine")}
         TextButton(onClick=keepBoth){Text("Keep both")}
-        TextButton(enabled=check!=null && check.issue==null,onClick={check?.let(replace)}) {Text("Use revision")}
+        TextButton(enabled=check!=null && check.issue==null,onClick={check?.let(replace)}) {Text("Replace")}
     }) {
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             val reason=failure ?: check?.issue

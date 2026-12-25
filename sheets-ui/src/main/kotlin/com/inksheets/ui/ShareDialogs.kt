@@ -1,6 +1,8 @@
 package com.inksheets.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -146,7 +148,12 @@ internal fun ShareSetlistDialog(state: SheetsState, setlistId: String, onClose: 
                         style = MaterialTheme.typography.bodyMedium
                     )
                 },
-                onFailure = { Text("It could not be packed: ${it.message}", color = MaterialTheme.colorScheme.error) }
+                onFailure = {
+                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                        Text("Nothing was shared.", style = MaterialTheme.typography.titleSmall)
+                        Text(it.message ?: "It could not be packed.", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             )
         }
     }
@@ -170,10 +177,13 @@ internal fun OpenSharedDialog(state: SheetsState, onClose: () -> Unit) {
         return
     }
     LaunchedEffect(file) {
+        val open = state.openParts()
         result = withContext(Dispatchers.IO) {
             runCatching { SetlistBundle.import(state.library!!, state.root!!, file) }
         }
         state.change { }
+        // A copy of mine that differs from the one sent stays the one that opens.
+        state.keepOpenParts(open)
     }
     SheetDialog(title = "Shared setlist", onDismiss = onClose) {
         when (val r = result) {

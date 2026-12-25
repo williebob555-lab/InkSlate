@@ -322,7 +322,7 @@ class RemoteControl(private val state: SheetsState) {
             profileId = state.profileId,
             windows = PerformAction.entries.filter { state.windowOpen(it) }.map { it.name },
             listening = Listener.active,
-            listenStatus = if (state.listenTurns) Listener.summary(state) else "Listen is off in Settings",
+            listenStatus = if (state.listenTurns) Listener.summary(state) else "Follow my playing is off in Settings",
             audioSeconds = Recording.player?.let { (it.positionMs / 1000).toInt() } ?: 0,
             audioLength = Recording.player?.let { (it.durationMs / 1000).toInt() } ?: 0,
             audioSpeed = Recording.player?.let { (it.speed * 100).roundToInt() } ?: 100,
@@ -353,7 +353,7 @@ class RemoteControl(private val state: SheetsState) {
         RemoteButton.LEADER -> if (state.companion.following == null) "not following a leader" else null
         RemoteButton.AUDIO_SEEK, RemoteButton.AUDIO_RESTART, RemoteButton.AUDIO_SPEED, RemoteButton.AUDIO_VOLUME,
         RemoteButton.AUDIO_VOLUME_SET, RemoteButton.AUDIO_SPEED_SET -> if (Recording.player == null) "no recording playing" else null
-        RemoteButton.LISTEN -> if (!state.listenTurns) "Listen is off in Settings" else null
+        RemoteButton.LISTEN -> if (!state.listenTurns) "Follow my playing is off in Settings" else null
         RemoteButton.PAGE, RemoteButton.PARTS, RemoteButton.READ_PAGE, RemoteButton.READ_PART -> if (state.currentPath == null) "no song open" else null
         else -> null
     }
@@ -715,6 +715,8 @@ internal fun RemoteScreen(state: SheetsState, onClose: () -> Unit) {
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close the remote") }
             }
+            // Not reached yet, or lost: how it is, and what can be done, without leaving the buttons.
+            if (remote.target != null && !remote.connected) Box(Modifier.padding(horizontal = 16.dp)) { ControlLink(state) }
             if (remote.target != null) {
                 // The player's buttons in the middle, four pages round them (see RemotePages); no
                 // swiping between them while the buttons are changed or the touchpad is out.
@@ -722,99 +724,130 @@ internal fun RemoteScreen(state: SheetsState, onClose: () -> Unit) {
                 val touchpad = remember { mutableStateOf(false) }
                 val scrolls = remember { mutableStateOf(false) }
                 RemotePager(state, enabled = !editing.value && !touchpad.value, scrolls = { scrolls.value }) { RemoteDeck(state, editing, touchpad, scrolls) }
-            } else RemoteSetup(state)
+            } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(ConnectionPage.CONTROL.label, style = MaterialTheme.typography.titleMedium)
+                ControlPage(state)
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                Text(ConnectionPage.RECEIVE.label, style = MaterialTheme.typography.titleMedium)
+                HostSection(state)
+            }
         }
     }
 }
 
+/** The link to the device this one is a remote for: said to be there only once it answers. */
 @Composable
-private fun RemoteSetup(state: SheetsState) {
+internal fun ControlLink(state: SheetsState, whenConnected: @Composable androidx.compose.foundation.layout.FlowRowScope.() -> Unit = {}) {
     val remote = state.remote
+    val t = remote.target ?: return
+    val trying = rememberLinkSearch(t)
+    when {
+        remote.connected -> LinkCard(LinkPhase.CONNECTED, "Controlling ${t.name}", "Shows the music · ${remote.connectedVia ?: "Connected"}") {
+            whenConnected()
+            OutlinedButton(onClick = { remote.disconnect() }) { Text("Disconnect") }
+        }
+        remote.bluetoothProblem != null && t.hosts.isEmpty() -> LinkCard(LinkPhase.DENIED, "Bluetooth is not available", remote.bluetoothProblem) {
+            DeniedActions(state) { trying.again(); remote.connect(t) }
+            OutlinedButton(onClick = { remote.disconnect() }) { Text("Disconnect") }
+        }
+        // It was there, and showed what it was playing, until now.
+        remote.shown != null -> LinkCard(LinkPhase.DISCONNECTED, "Disconnected from ${t.name}", "Reconnects on its own when it is back.") {
+            OutlinedButton(onClick = { trying.again(); remote.connect(t) }) { Text("Retry") }
+            OutlinedButton(onClick = { remote.disconnect() }) { Text("Disconnect") }
+        }
+        trying.over -> LinkCard(LinkPhase.DISCONNECTED, "${t.name} has not answered", "Still trying. Check it is on, and lets a remote in.") {
+            OutlinedButton(onClick = { trying.again(); remote.connect(t) }) { Text("Retry") }
+            OutlinedButton(onClick = { remote.disconnect() }) { Text("Disconnect") }
+        }
+        else -> LinkCard(LinkPhase.CONNECTING, "Connecting to ${t.name}", "Not connected until it answers.") {
+            OutlinedButton(onClick = { remote.disconnect() }) { Text("Disconnect") }
+        }
+    }
+}
+
+/** This device as the buttons, the music on another. Nothing is searched for until Find is pressed. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun ControlPage(state: SheetsState) {
+    val remote = state.remote
+    if (remote.target != null) {
+        ControlLink(state) { Button(onClick = { remote.remoteOpen = true }) { Text("Open the remote") } }
+        TransportChoice(remote.transport, state.platform.remoteBluetooth != null, remote::chooseTransport)
+        return
+    }
     var problem by remember { mutableStateOf<String?>(null) }
+    var finding by remember { mutableStateOf(false) }
+    fun take(text: String?) {
+        if (text == null) return
+        val t = RemoteLink.parsePair(text)
+        if (t == null) problem = "That isn't a remote code. The other device shows its code under Connections, Receive controls."
+        else { problem = null; remote.connect(t) }
+    }
+    remote.refused?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    remote.bluetoothProblem?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall) }
+    Text("This device becomes the buttons. The music stays on the other one, whether it plays alone, leads or follows.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (finding) FindStands(state) { finding = false }
+    else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { finding = true }) { Text("Find devices") }
+        remote.lastTarget?.let { last -> OutlinedButton(onClick = { remote.connect(last) }) { Text("Rejoin ${last.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+    }
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.platform.canScanQr) OutlinedButton(onClick = { state.platform.scanQr { take(it) } }) {
+            Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(6.dp)); Text("Scan its code")
+        }
+        OutlinedButton(onClick = {
+            val text = state.platform.readClipboard()
+            if (text == null || RemoteLink.parsePair(text) == null) problem = "There's no remote code on the clipboard. Copy the other device's remote link first."
+            else take(text)
+        }) { Icon(Icons.Default.ContentPaste, null); Spacer(Modifier.width(6.dp)); Text("Paste its code") }
+    }
+    problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    TransportChoice(remote.transport, state.platform.remoteBluetooth != null, remote::chooseTransport)
+}
+
+/** The search for devices that let a remote in: on Wi-Fi, and those paired over Bluetooth, while this is on screen. */
+@Composable
+private fun FindStands(state: SheetsState, onStop: () -> Unit) {
+    val remote = state.remote
     val nearby = remember { mutableStateListOf<Triple<String, String, Int>>() }
     var askingCode by remember { mutableStateOf<Triple<String, String, Int>?>(null) }
     var paired by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var askingBt by remember { mutableStateOf<Pair<String, String>?>(null) }
-    DisposableEffect(Unit) {
+    val looking = rememberLinkSearch(remote.transport)
+    var deaf by remember { mutableStateOf(false) }
+    var btRefused by remember { mutableStateOf(false) }
+    val wifi = remote.transport != ConnectionTransport.BLUETOOTH
+    val bt = state.platform.remoteBluetooth?.takeIf { remote.transport != ConnectionTransport.WIFI }
+    DisposableEffect(remote.transport, looking.attempt) {
         val scanner = RemoteScanner { name, host, port ->
             state.platform.onMain {
                 if (host !in RemoteClient.localAddresses() && nearby.none { it.first == name && it.second == host }) nearby += Triple(name, host, port)
             }
         }
-        scanner.start()
+        deaf = wifi && !scanner.start()
+        // Bluetooth: no Wi-Fi needed at all - for networks that will not carry the connection.
+        val ready = bt?.ready()
+        btRefused = ready == false
+        paired = if (ready == true) bt.paired() else null
         onDispose { scanner.stop() }
     }
-    fun take(text: String?) {
-        if (text == null) return
-        val t = RemoteLink.parsePair(text)
-        if (t == null) problem = "That isn't a remote code. On the other device: Home, More, Remote - its code is under “Control this device from a remote”."
-        else { problem = null; remote.connect(t) }
+    if (btRefused) LinkCard(LinkPhase.DENIED, "Bluetooth is not available", "Allow Bluetooth for InkSheets and switch it on, then try again.") { DeniedActions(state) { looking.again() } }
+    if (nearby.isEmpty() && wifi) when {
+        deaf -> LinkCard(LinkPhase.FAILED, "Could not search this network", "Another app may be using the port. Scanning or pasting the code still works.") {
+            OutlinedButton(onClick = { looking.again() }) { Text("Retry") } }
+        looking.over -> LinkCard(LinkPhase.NONE_FOUND, "No devices found", "On the other device open Connections, Receive controls and let a remote in, on the same Wi-Fi. This keeps listening.") {
+            OutlinedButton(onClick = { looking.again() }) { Text("Retry") } }
+        else -> LinkCard(LinkPhase.SEARCHING, "Looking for devices on this Wi-Fi…")
     }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        TransportChoice(remote.transport, state.platform.remoteBluetooth != null, remote::chooseTransport)
-        remote.bluetoothProblem?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall) }
-        remote.refused?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp)) }
-        Text("Use this device as a remote", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Turn another device's pages, change its song and send its messages from here - whether it plays alone, leads or follows. " +
-                "Each player can have a remote of their own.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        remote.lastTarget?.let { last ->
-            Button(onClick = { remote.connect(last) }, modifier = Modifier.padding(top = 8.dp)) { Text("Control ${last.name} again") }
-        }
-        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-            if (state.platform.canScanQr) {
-                Button(onClick = { state.platform.scanQr(::take) }) {
-                    Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(6.dp)); Text("Scan its code")
-                }
-            }
-            OutlinedButton(onClick = {
-                val text = state.platform.readClipboard()
-                if (text == null || RemoteLink.parsePair(text) == null) problem = "There's no remote code on the clipboard. Copy the other device's remote link first."
-                else take(text)
-            }) {
-                Icon(Icons.Default.ContentPaste, null); Spacer(Modifier.width(6.dp)); Text("Paste its code")
-            }
-        }
-        if (remote.transport != ConnectionTransport.BLUETOOTH) {
-        Text("Nearby on the network", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
-        if (nearby.isEmpty()) Text("Looking on this Wi-Fi...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        nearby.forEach { d ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(d.first, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { askingCode = d }) { Text("Enter its code") }
-            }
-        }
-        }
-        // Bluetooth: no Wi-Fi needed at all - for networks that will not carry the connection.
-        state.platform.remoteBluetooth?.takeIf { remote.transport != ConnectionTransport.WIFI }?.let { bt ->
-            Text("Over Bluetooth", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 10.dp))
-            if (paired == null) {
-                OutlinedButton(onClick = { paired = if (bt.ready()) bt.paired() else null }) { Text("Devices paired with this one") }
-                Text(
-                    "Pair the two in system Bluetooth settings first. This works with Wi-Fi off; enter the stand's six-character code below.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else if (paired!!.isEmpty()) {
-                Text("No devices are paired with this one yet - pair them in the system's Bluetooth settings.", style = MaterialTheme.typography.bodySmall)
-            }
-            paired?.forEach { (name, address) ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(name, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { askingBt = name to address }) { Text("Enter its code") }
-                }
-            }
-        }
-        problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp)) }
-
-        HorizontalDivider(Modifier.padding(vertical = 16.dp))
-        HostSection(state, showTransport = false)
+    nearby.filter { wifi }.forEach { d -> TogetherDeviceRow(d.first, "Shows the music · Wi-Fi", false, "Enter its code") { askingCode = d } }
+    paired?.let { list ->
+        Text("Paired over Bluetooth", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+        if (list.isEmpty()) LinkCard(LinkPhase.NONE_FOUND, "No paired devices", "Pair the two in the system's Bluetooth settings first. This works with Wi-Fi off.") {
+            OutlinedButton(onClick = { looking.again() }) { Text("Retry") } }
+        list.forEach { d -> TogetherDeviceRow(d.first, "Bluetooth · no Wi-Fi needed", true, "Enter its code") { askingBt = d } }
     }
+    TextButton(onClick = onStop) { Text("Stop looking") }
 
     askingCode?.let { (name, host, port) ->
         AskName(
@@ -832,28 +865,26 @@ private fun RemoteSetup(state: SheetsState) {
     }
 }
 
-/** Letting remotes control this device: on or off, and the code a remote scans. */
+/** Letting remotes control this device: on or off, who does, and the code a remote scans. */
 @Composable
-internal fun HostSection(state: SheetsState, showTransport: Boolean = true) {
+internal fun HostSection(state: SheetsState) {
     val remote = state.remote
     var problem by remember { mutableStateOf<String?>(null) }
-    if (showTransport) TransportChoice(remote.transport, state.platform.remoteBluetooth != null, remote::chooseTransport)
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
-        problem = if (remote.hosting) { remote.stopHosting(); null } else if (remote.startHosting()) null else "Could not let remotes in. Is another app using port ${RemoteControl.port}?"
-    }) {
-        Column(Modifier.weight(1f)) {
-            Text("Control this device from a remote", style = MaterialTheme.typography.titleMedium)
-            Text(
-                if (!remote.hosting) "Off" else if (remote.transport == ConnectionTransport.BLUETOOTH && !remote.bluetoothOn) "Bluetooth not ready — no remote connected"
-                else when (remote.remotes) { 0 -> "Ready — no remote connected"; 1 -> "1 remote connected"; else -> "${remote.remotes} remotes connected" },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (remote.hosting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(checked = remote.hosting, onCheckedChange = null)
-    }
+    var now by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); now++ } }
+    Text("Another device's buttons, or its pedal, turn the pages here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (!remote.hosting) Button(onClick = { problem = if (remote.startHosting()) null else "Could not let remotes in. Is another app using port ${RemoteControl.port}?" }) { Text("Let a remote in") }
     problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    if (remote.hosting && state.platform.remoteBluetooth != null) {
+    TransportChoice(remote.transport, state.platform.remoteBluetooth != null, remote::chooseTransport)
+    if (!remote.hosting) return
+    val here = now.let { remotesHere(state) }
+    here.forEach { ConnectedDevice(it, "Remote") }
+    if (remote.remotes == 0) {
+        if (remote.transport == ConnectionTransport.BLUETOOTH && !remote.bluetoothOn) Text("Bluetooth not ready — no remote connected", style = MaterialTheme.typography.titleSmall)
+        else LinkCard(LinkPhase.READY, "Ready for a remote", "Enter this code on it, or scan it.")
+    }
+    OutlinedButton(onClick = { remote.stopHosting(); problem = null }) { Text("Turn off") }
+    if (state.platform.remoteBluetooth != null) {
         Text(
             if (remote.bluetoothOn) "Bluetooth ready · no Wi-Fi needed. Pair the remote with this stand in system Bluetooth settings."
             else remote.bluetoothProblem ?: "Enable Bluetooth for remotes — Wi-Fi is not required",
@@ -878,8 +909,8 @@ internal fun HostSection(state: SheetsState, showTransport: Boolean = true) {
             val code: @Composable () -> Unit = { ScanCode(link, if (narrow) 104.dp else 136.dp) }
             val words: @Composable () -> Unit = {
                 Column(Modifier.padding(start = 12.dp)) {
-                    Text("On the remote: Home, More, Remote, then scan this.", style = MaterialTheme.typography.bodyMedium)
-                    Text("Or pick ${state.platform.deviceName} under Nearby and enter", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("On the remote: Connections, Use as remote, then scan this.", style = MaterialTheme.typography.bodyMedium)
+                    Text("Or press Find devices there, pick ${state.platform.deviceName} and enter", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(remote.key.chunked(3).joinToString(" "), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp))
                     Text(
                         "A remote stays paired, and connects again by itself. A phone's camera app opens InkSheets from the code too.",
@@ -1297,7 +1328,7 @@ internal fun defaultName(b: RemoteButton, shown: RemoteLink.State?, lib: RemoteL
         RemoteButton.TOOLS -> if (shown?.toolsShown == true) "Put tools away" else "All tools"
         RemoteButton.FIT -> "Fit the page"
         RemoteButton.TOUCHPAD -> "Pan and zoom"
-        RemoteButton.LISTEN -> "Listen"
+        RemoteButton.LISTEN -> "Follow my playing"
         RemoteButton.HOME -> "Home"
         RemoteButton.LEADER -> "Back to the leader"
         RemoteButton.LEAD -> if (shown?.leading == true) "Stop leading" else "Lead"
@@ -1305,7 +1336,7 @@ internal fun defaultName(b: RemoteButton, shown: RemoteLink.State?, lib: RemoteL
         RemoteButton.READ_PAGE -> "Read this page"
         RemoteButton.READ_PART -> "Read the part"
         RemoteButton.CLEAN -> if (shown?.cleanShown == true) "Hide clean view" else "Clean view"
-        RemoteButton.FIX -> if (shown?.fixing == true) "Stop fixing" else "Fix bars in doubt"
+        RemoteButton.FIX -> if (shown?.fixing == true) "Stop fixing" else "Fix notes in doubt"
         RemoteButton.SCORE_PLAY -> if (shown?.scorePlaying == true) "Stop the music" else "Play the music read"
         RemoteButton.MUSIC_TOOLS -> if (shown?.musicTools == true) "Put music tools away" else "Music tools"
         RemoteButton.AUDIO_VOLUME_SET -> "Recording volume"
@@ -1717,7 +1748,7 @@ internal fun offers(shown: RemoteLink.State?): List<Offer> {
         k(rec, "Slower or faster by...", RemoteButton.AUDIO_SPEED, -5.0),
         k(rec, "Louder or quieter by...", RemoteButton.AUDIO_VOLUME, 10.0),
         a(rec, PerformAction.RECORDINGS, "Open the recordings there"),
-        k(rec, "Listen and turn pages (experimental; on in its Settings)", RemoteButton.LISTEN),
+        k(rec, "Follow my playing (experimental; on in its Settings)", RemoteButton.LISTEN),
         a(marks, PerformAction.BOOKMARK), a(marks, PerformAction.PEN), a(marks, PerformAction.HIGHLIGHTER),
         a(marks, PerformAction.ERASER), a(marks, PerformAction.UNDO), a(marks, PerformAction.REDO),
         k(view, "The toolbar (show/hide)", RemoteButton.STRIP),
@@ -1733,7 +1764,7 @@ internal fun offers(shown: RemoteLink.State?): List<Offer> {
         k(reading, "Read this page's music", RemoteButton.READ_PAGE),
         k(reading, "Read the whole part's music", RemoteButton.READ_PART),
         k(reading, "The clean view (show/hide)", RemoteButton.CLEAN),
-        k(reading, "Fix the bars in doubt (start/stop)", RemoteButton.FIX),
+        k(reading, "Fix notes in doubt (start/stop)", RemoteButton.FIX),
         k(reading, "Play the music read (start/stop)", RemoteButton.SCORE_PLAY),
         k(reading, "The music tools (show/hide)", RemoteButton.MUSIC_TOOLS)
     ) + shown?.presets.orEmpty().map { p ->

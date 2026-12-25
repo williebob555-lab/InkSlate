@@ -224,11 +224,14 @@ internal fun SetlistsPane(state: SheetsState) {
                             detail = library.setlistsUnder(f.id).size.let { n -> if (n == 1) "1 setlist" else "$n setlists" },
                             onClick = { folderId = f.id },
                             menu = listOf(
+                                "Open" to { folderId = f.id },
+                                DIVIDER,
                                 "Rename" to { naming = Naming.RenameFolder(f) },
                                 "Colour..." to { colouringFolder = f },
                                 "Move to..." to { movingFolder = f },
-                                "Delete (keeps its setlists)" to { state.deleteFolder(f.id, withSetlists = false) },
                                 "Merge its setlists into one..." to { joiningFolder = f },
+                                DIVIDER,
+                                "Delete (keeps its setlists)" to { state.deleteFolder(f.id, withSetlists = false) },
                                 "Delete with its setlists..." to { clearing = f }
                             )
                         )
@@ -260,12 +263,16 @@ internal fun SetlistsPane(state: SheetsState) {
                     ).joinToString("  ·  "),
                     onClick = { openSetlist = s.id },
                     menu = listOf(
-                        "Share with bandmates..." to { sharing = s.id },
-                        "Colour..." to { colouring = s },
+                        "Open" to { openSetlist = s.id },
+                        DIVIDER,
                         "Rename" to { naming = Naming.RenameSetlist(s) },
+                        "Colour..." to { colouring = s },
                         (if (s.date.isNullOrBlank()) "Concert date..." else "Change concert date...") to { naming = Naming.SetlistDate(s) },
                         "Move to..." to { movingSetlist = s },
                         "Merge into another setlist..." to { joiningInto = s },
+                        DIVIDER,
+                        "Share with bandmates..." to { sharing = s.id },
+                        DIVIDER,
                         "Delete" to { state.deleteSetlist(s.id) }
                     )
                 )
@@ -416,8 +423,6 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
     var adding by remember { mutableStateOf(false) }
     var colouringEntry by remember { mutableStateOf<com.inksheets.core.SetlistEntry?>(null) }
     // Everything the song list offers for a song, here too.
-    var editing by remember { mutableStateOf<com.inksheets.core.Song?>(null) }
-    var editAssignments by remember { mutableStateOf(false) }
     var merging by remember { mutableStateOf<com.inksheets.core.Song?>(null) }
     var recordingsFor by remember { mutableStateOf<com.inksheets.core.Song?>(null) }
     var addingElsewhere by remember { mutableStateOf<com.inksheets.core.SetlistEntry?>(null) }
@@ -602,7 +607,7 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
                                 ListRow(icon = {}, title = "(removed from the library)", detail = null, onClick = {}, menu = listOf(
-                                    "Take out of setlist" to { state.takeOut(setlist.id, entry.id) }
+                                    "Remove from setlist" to { state.takeOut(setlist.id, entry.id) }
                                 ))
                             }
                         }
@@ -626,8 +631,9 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
                             onColour = { colouringEntry = entry },
                             onOpen = { state.playSetlist(setlist.id, setlist.entries.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)) },
                             onLook = { state.entryPart(entry, song)?.let { state.peeking = song to it } },
-                            onEdit = { editAssignments = false; editing = song },
-                            onEditParts = { editAssignments = true; editing = song },
+                            onEdit = { state.openEditor(song) },
+                            onEditParts = { state.openEditor(song, SongSection.PARTS) },
+                            onShare = { state.openEditor(song, SongSection.SHARE) },
                             onAddToSetlist = { addingElsewhere = entry },
                             onTakeOutOfSetlist = { state.takeOut(setlist.id, entry.id) },
                             onRecordings = { recordingsFor = song },
@@ -648,7 +654,6 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
         }
     }
 
-    editing?.let { song -> SongEditorDialog(state, song, initialParts = editAssignments, onClose = { editing = null }) }
     colouringSong?.let { song ->
         ColourDialog("Colour for ${song.title}", song.color, onChosen = { state.setSongColor(song.id, it); colouringSong = null }, onDismiss = { colouringSong = null })
     }
@@ -659,8 +664,8 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
             onDismiss = { merging = null }
         )
     }
-    recordingsFor?.let { song -> AudioDialog(state, song, onClose = { recordingsFor = null }) }
-    startingAt?.let { entry -> StartPageDialog(state, setlist.id, entry) { startingAt = null } }
+    recordingsFor?.let { song -> InHomePanel { AudioDialog(state, song, onClose = { recordingsFor = null }) } }
+    startingAt?.let { entry -> InHomePanel { StartPageDialog(state, setlist.id, entry) { startingAt = null } } }
     addingElsewhere?.let { entry ->
         SetlistChooserDialog(
             state,
@@ -683,6 +688,9 @@ private fun SetlistView(state: SheetsState, setlist: Setlist, onBack: () -> Unit
         )
     }
 }
+
+/** A line between one kind of thing a menu does and the next. */
+internal val DIVIDER: Pair<String, () -> Unit> = "" to {}
 
 @Composable
 internal fun ListRow(
@@ -708,7 +716,9 @@ internal fun ListRow(
                 IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Options") }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     menu.forEach { (label, action) ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = { open = false; action() })
+                        if (label.isEmpty()) HorizontalDivider()
+                        else DropdownMenuItem(text = { Text(label, color = if (label.startsWith("Delete")) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
+                            onClick = { open = false; action() })
                     }
                 }
             }

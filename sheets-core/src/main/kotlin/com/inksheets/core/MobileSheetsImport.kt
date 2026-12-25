@@ -153,7 +153,8 @@ object MobileSheetsImport {
             bundles.mapIndexed { i, b ->
                 val own = if (bundles.size > 1) ImportPlan.cleanTitle(b.first().title).ifEmpty { title } else title
                 // A song already in the library with this title takes these as more of its parts.
-                val existing = if (i == 0) library.songs.firstOrNull { !it.apart && Library.matchKey(it.title) == Library.matchKey(own) } else null
+                // Only when there is one of that title: two arrangements are told apart by a person.
+                val existing = if (i == 0) BulkImport.existing(library, own) else null
                 Group(own, b, into = existing?.id, apart = i > 0)
             }
         }.sortedBy { Library.sortKey(it.title) }

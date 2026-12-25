@@ -216,6 +216,11 @@ object CompanionLink {
         else -> Follow.SONG_ONLY
     }
 
+    /** Whether [showing] is known here only by a title two songs share: which one is a guess. */
+    fun uncertain(library: Library, showing: Showing): Boolean =
+        showing.songId?.let(library::song) == null && showing.title?.let(Library::matchKey)
+            ?.let { key -> library.songs.count { Library.matchKey(it.title) == key } > 1 } == true
+
     /**
      * The song a follower should open: the very song when the libraries are the same one (your own
      * devices), else the one with the same title (a bandmate's library).

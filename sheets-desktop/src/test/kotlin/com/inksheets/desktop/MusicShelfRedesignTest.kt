@@ -119,7 +119,7 @@ class MusicShelfRedesignTest {
                 runOnIdle { state.expandMusicCategory(ShelfWidget.ANNOTATION) }
                 waitForIdle()
                 runOnIdle { assertEquals(ShelfWidget.ANNOTATION,state.expandedMusicCategory) }
-                onNodeWithContentDescription("Undo").assertIsDisplayed()
+                onNodeWithContentDescription("Undo").reveal().assertIsDisplayed()
                 val problems = UiAudit.check(this, name, "music-shelf-redesign", width, height)
                 assertTrue("$name: ${problems.joinToString()}", problems.isEmpty())
                 runOnIdle { state.stripCollapsed = true }
@@ -177,21 +177,20 @@ class MusicShelfRedesignTest {
         assertEquals(ShelfWidget.SETTINGS,MusicShelfPreferences.decode("SCORE,bogus,SCORE").last())
     }
 
-    @Test fun `compact phone has direct access without scrolling`() {
+    @Test fun `compact phone keeps annotation in sight and everything else in one list`() {
         val (state,_)=setup("compact-shortcuts")
         runDesktopComposeUiTest(width=360,height=640) {
             setContent { MaterialTheme { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
-            onNodeWithText("More").assertIsDisplayed().performClick()
             onNodeWithText("Annotate").assertIsDisplayed().performClick()
             for(name in listOf("Pen","Highlight","Erase","Undo","Redo","All tools"))
-                onNodeWithText(name).assertIsDisplayed()
+                onNodeWithText(name).performScrollTo().assertIsDisplayed()
             onNodeWithContentDescription("Compact categories").performClick()
             onNodeWithText("More").performClick()
-            onNodeWithText("Tuner").assertIsDisplayed()
-            onNodeWithText("Connections").assertIsDisplayed()
-            onNodeWithContentDescription("Timing settings").assertIsDisplayed().performClick()
-            onNodeWithText("Start").assertIsDisplayed()
-            onNodeWithText("Count in").assertIsDisplayed()
+            for(name in listOf("Tuner","Devices")) onNodeWithText(name).performScrollTo().assertIsDisplayed()
+            onNodeWithText("More").assertDoesNotExist()
+            onNodeWithContentDescription("Tempo, 100 BPM").performScrollTo().assertIsDisplayed().performClick()
+            onNodeWithContentDescription("Start metronome").assertIsDisplayed()
+            onNodeWithText("Count in").performScrollTo().assertIsDisplayed()
         }
     }
 
@@ -205,12 +204,12 @@ class MusicShelfRedesignTest {
                 runDesktopComposeUiTest(width=width,height=height) {
                     setContent { MaterialTheme { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
                     onNodeWithText("1 / 3").assertIsDisplayed().performClick()
-                    onNodeWithText("Mark page").assertIsDisplayed().performClick()
+                    onNodeWithText("Mark page").performScrollTo().assertIsDisplayed().performClick()
                     onAllNodes(hasSetTextAction())[0].assertIsDisplayed().performTextInput("G")
                     onAllNodes(hasSetTextAction())[1].assertIsDisplayed().performTextInput("42")
                     onNodeWithText("Save").assertIsDisplayed().performClick()
                     runOnIdle {assertEquals(42,state.rehearsalForPart()?.marks?.single()?.bar)}
-                    onNodeWithText("Page order").assertIsDisplayed().performClick()
+                    onNodeWithText("Page order").performScrollTo().assertIsDisplayed().performClick()
                     onNode(hasSetTextAction()).assertIsDisplayed().performTextInput("2 1 3")
                     onNodeWithText("Start").assertIsDisplayed().performClick()
                     runOnIdle {assertEquals(1,page)}
@@ -227,7 +226,7 @@ class MusicShelfRedesignTest {
             onNodeWithContentDescription("Connections quick tab").performScrollTo().performClick()
             waitForIdle()
             onNodeWithContentDescription("Connections quick tab").assertIsSelected()
-            onNodeWithContentDescription("Remote").assertIsDisplayed()
+            onNodeWithContentDescription("Use as remote").assertIsDisplayed()
             onNodeWithText("Reading").performClick()
             waitForIdle()
             onNodeWithContentDescription("All score tools").performClick()

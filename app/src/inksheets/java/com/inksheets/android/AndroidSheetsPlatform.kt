@@ -321,6 +321,14 @@ class AndroidSheetsPlatform(
     override val localFolder: File get() = File(context.filesDir, "library")
 
     /** Google's code scanner: its own camera screen, no camera permission for this app to ask. */
+    override val permissionSettings: (() -> Unit) = {
+        runCatching {
+            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", context.packageName, null)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        Unit
+    }
+
     override val canScanQr: Boolean = true
 
     override fun scanQr(onResult: (String?) -> Unit) = com.inkslate.ui.QrBits.scan(context, onResult)

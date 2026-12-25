@@ -39,6 +39,10 @@ import java.io.File
 internal sealed interface Fate {
     data class NewSong(val title: String) : Fate
     data class AddTo(val songId: String) : Fate
+    /** The song has this part already, marks and all: the person says which copy stays. */
+    data class Ask(val songId:String,val partId:String):Fate
+    /** The copy already here stays; the new file is not brought in. */
+    data class KeepMine(val songId:String):Fate
     data class Replace(val songId:String,val partId:String,val check:EditionCheck):Fate
     data object Skip : Fate
 }
@@ -58,19 +62,27 @@ internal fun IncomingDialog(state: SheetsState) {
     val planned = remember(files) { files.map { ImportPlan.readPart(it.name) } }
     val suggested = remember(files, state.version) {
         files.map { f ->
-            val key = Library.matchKey(ImportPlan.titleOf(f.name))
-            songs.firstOrNull { !it.apart && Library.matchKey(it.title) == key }
+            val title = ImportPlan.titleOf(f.name)
+            val key = Library.matchKey(title)
+            // The very file, wherever it is; else the only song of that title. With two
+            // arrangements of one title, neither is guessed at.
+            songs.firstOrNull { Library.matchKey(it.title) == key && state.holds(it, f) }
+                ?: existingFor(state, title)?.let { id -> songs.firstOrNull { it.id == id } }
         }
     }
+    fun suggest(i: Int): Fate {
+        val song = suggested[i] ?: return Fate.NewSong(ImportPlan.titleOf(files[i].name))
+        if (state.holds(song, files[i])) return Fate.KeepMine(song.id)
+        return state.twinOf(song, files[i])?.let { Fate.Ask(song.id, it.id) } ?: Fate.AddTo(song.id)
+    }
     val fates = remember(files) {
-        mutableStateListOf(*files.indices.map { i ->
-            suggested[i]?.let { Fate.AddTo(it.id) } ?: Fate.NewSong(ImportPlan.titleOf(files[i].name))
-        }.toTypedArray())
+        mutableStateListOf(*files.indices.map(::suggest).toTypedArray())
     }
     val setlist = (state.setlistShown ?: state.playing?.first)?.let { id -> state.library?.setlist(id) }
     var intoSetlist by remember { mutableStateOf(setlist != null) }
     var choosingFor by remember { mutableStateOf<Int?>(null) }
     var replacingFor by remember { mutableStateOf<Int?>(null) }
+    var replacingWith by remember { mutableStateOf<Pair<com.inksheets.core.Song, Part>?>(null) }
     var renaming by remember { mutableStateOf<Int?>(null) }
     var working by remember { mutableStateOf(false) }
 
@@ -80,7 +92,7 @@ internal fun IncomingDialog(state: SheetsState) {
         wide = true,
         buttons = {
             TextButton(enabled=!working,onClick = { state.incoming = null }) { Text("Cancel") }
-            TextButton(enabled = !working && fates.any { it != Fate.Skip }, onClick = {
+            TextButton(enabled = !working && fates.none { it is Fate.Ask } && fates.any { it != Fate.Skip }, onClick = {
                 working = true
                 val chosen = fates.toList()
                 val list = if (intoSetlist) setlist?.id else null
@@ -94,6 +106,12 @@ internal fun IncomingDialog(state: SheetsState) {
         }
     ) {
         Column {
+            val asking = fates.count { it is Fate.Ask }
+            if (asking > 0) Text(
+                (if (asking == 1) "You already have one of these parts." else "You already have $asking of these parts.") +
+                    " Choose which copy to keep. Nothing changes until you press Add.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
+            )
             // All at once.
             @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -108,7 +126,7 @@ internal fun IncomingDialog(state: SheetsState) {
                         fates.indices.forEach { i -> fates[i] = Fate.NewSong(ImportPlan.readableName(files[i].name)) }
                     }, label = { Text("Each its own song") })
                     AssistChip(onClick = {
-                        fates.indices.forEach { i -> fates[i] = suggested[i]?.let { Fate.AddTo(it.id) } ?: Fate.NewSong(ImportPlan.titleOf(files[i].name)) }
+                        fates.indices.forEach { i -> fates[i] = suggest(i) }
                     }, label = { Text("Suggested") })
                 }
             }
@@ -128,6 +146,20 @@ internal fun IncomingDialog(state: SheetsState) {
                         Text(f.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(instrument, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         val fate = fates[i]
+                        val mine = suggested[i]?.let { s -> state.twinOf(s, f)?.let { s to it } }
+                        if (mine != null && fate !is Fate.NewSong) {
+                            val (song, part) = mine
+                            Text("${song.title} · ${Instruments.partName(part)} is already here" + if (fate is Fate.KeepMine && state.holds(song, f)) ", the same file" else "",
+                                style = MaterialTheme.typography.bodySmall)
+                            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = fate is Fate.KeepMine, onClick = { fates[i] = Fate.KeepMine(song.id) }, label = { Text("Keep mine") })
+                                if (!state.holds(song, f)) {
+                                    FilterChip(selected = fate is Fate.AddTo, onClick = { fates[i] = Fate.AddTo(song.id) }, label = { Text("Keep both") })
+                                    FilterChip(selected = fate is Fate.Replace, onClick = { replacingWith = song to part; replacingFor = i }, label = { Text("Replace") })
+                                }
+                            }
+                        }
                         // Every choice in sight - wrapping on a phone rather than sliding Skip off the edge.
                         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -138,7 +170,7 @@ internal fun IncomingDialog(state: SheetsState) {
                             val target = (fate as? Fate.AddTo)?.songId?.let { id -> songs.firstOrNull { it.id == id } }
                             FilterChip(selected = fate is Fate.AddTo, onClick = { choosingFor = i },
                                 label = { Text(if (target != null) "Part of ${target.title}" else "Add to a song...", maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                            FilterChip(selected = fate is Fate.Replace, onClick = { replacingFor = i },
+                            FilterChip(selected = fate is Fate.Replace, onClick = { replacingWith = null; replacingFor = i },
                                 label = { Text(if (fate is Fate.Replace) "Replaces a part" else "Replace a part...") })
                             FilterChip(selected = fate == Fate.Skip, onClick = { fates[i] = Fate.Skip }, label = { Text("Skip") })
                         }
@@ -157,8 +189,8 @@ internal fun IncomingDialog(state: SheetsState) {
         )
     }
     replacingFor?.let { i ->
-        var song by remember(i) { mutableStateOf<com.inksheets.core.Song?>(null) }
-        var part by remember(i) { mutableStateOf<Part?>(null) }
+        var song by remember(i) { mutableStateOf(replacingWith?.first) }
+        var part by remember(i) { mutableStateOf(replacingWith?.second) }
         val chosen=song
         val selected=part
         if(chosen==null) {
@@ -173,6 +205,7 @@ internal fun IncomingDialog(state: SheetsState) {
                 }
             }
         } else RevisionReview(state,selected,files[i],onClose={replacingFor=null},
+            keepMine={fates[i]=Fate.KeepMine(chosen.id);replacingFor=null},
             keepBoth={fates[i]=Fate.AddTo(chosen.id);replacingFor=null},
             replace={check-> fates[i]=Fate.Replace(chosen.id,selected.id,check.copy(before=null,after=null));replacingFor=null})
     }

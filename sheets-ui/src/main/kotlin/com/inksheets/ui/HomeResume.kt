@@ -34,13 +34,10 @@ internal fun SheetsState.homeSetResume(): HomeSetResume? {
 
 internal fun SheetsState.resumeHomeSetlist() {
     val saved = homeSetResume() ?: return
-    val part = saved.setlist.entries.getOrNull(saved.index)?.let { entryPart(it, saved.song) } ?: partFor(saved.song)
+    val part = saved.setlist.entries.getOrNull(saved.index)?.let { entryPart(it, saved.song) }
     val file = part?.let { partFile(saved.song, it) }
-    if (part == null || file == null) {
-        edgeNotice = "Cannot resume ${saved.setlist.name}: ${saved.song.title}'s part is unavailable"
-        edgeNoticeAt = System.currentTimeMillis()
-        return
-    }
+    // Said by name, with the ways on from there, rather than nothing happening.
+    if (part == null || file == null) { playSetlist(saved.setlist.id, saved.index); return }
     val first = (part.firstPage ?: 1) - 1
     val last = minOf(part.lastPage?.minus(1) ?: Int.MAX_VALUE, platform.pageCount(file)?.minus(1) ?: Int.MAX_VALUE)
     val page = if (part.id == saved.partId) saved.page.coerceIn(first, last.coerceAtLeast(first))

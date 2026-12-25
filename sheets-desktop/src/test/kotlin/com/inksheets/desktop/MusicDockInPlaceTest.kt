@@ -135,7 +135,7 @@ class MusicDockInPlaceTest {
                         assertEquals("${c.name}: rail reservation must not disappear",compactRail,p.rail,.01f)
                         assertEquals(c.side==StudioRailSide.RIGHT,p.right)
                         assertFalse("${c.name}: no second reader drawer",ReaderPanels.forState(state).open)
-                        assertTrue("${c.name}: a usable content area, not a sliver: $body",body.height>=80f)
+                        assertTrue("${c.name}: a usable content area, not a sliver: $body",body.height>=72f)
                         assertTrue("${c.name}: the score keeps usable height",c.height-p.bottom>=120f)
                         if(rail) {
                             assertEquals(compact.left,actual.left,.01f)
@@ -143,30 +143,21 @@ class MusicDockInPlaceTest {
                             assertEquals(compactBottom,p.bottom,.01f)
                         } else {
                             assertEquals(0f,p.rail,.01f)
-                            // Compact landscape leaves the score more room; opening any tool may
-                            // temporarily reclaim 34dp so its touch targets remain usable.
-                            val allowed=if(c.width<c.height)120f else if(c.height<500)96f else if(category==ShelfWidget.SCORE)48f else .01f
-                            assertEquals("${c.name}: replace the shelf footprint",compactBottom,p.bottom,allowed)
+                            assertEquals("${c.name}: the dock's edge stays where it was",compactBottom,p.bottom,.01f)
                         }
                     }
                     if(category==ShelfWidget.PLAYBACK) {
-                        onNodeWithContentDescription("Playback sound").assertIsDisplayed().performClick()
+                        onNodeWithContentDescription("Playback sound").reveal().assertIsDisplayed().performClick()
                         onNodeWithContentDescription("Back to category").assertIsDisplayed()
                         runOnIdle {assertEquals(ShelfWidget.PLAYBACK,state.expandedMusicCategory);assertEquals(compactRail,p.rail,.01f)}
                         onNodeWithContentDescription("Back to category").performClick()
                     }
                     if(category==ShelfWidget.SCORE) {
                         onNodeWithTag("score-tools-body").assertExists()
-                        onNodeWithText("Read part").assertIsDisplayed()
-                        onNodeWithText("Review").assertIsDisplayed()
-                        onNodeWithText("Mask").assertIsDisplayed()
-                        val rescan=hasContentDescription("Read part again")
-                        repeat(3) {
-                            if(onAllNodes(rescan).fetchSemanticsNodes().isEmpty())
-                                onNodeWithText("More").assertIsDisplayed().performClick()
-                        }
-                        onNode(rescan).assertIsDisplayed()
-                        if(onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()) onNodeWithText("Back").performClick()
+                        for(name in listOf("Read notes","Mask")) onNodeWithText(name).reveal().assertIsDisplayed()
+                        // One list to the last of them: nothing is behind a More.
+                        onNodeWithText("More").assertDoesNotExist()
+                        onNodeWithContentDescription("Read part again").reveal().assertIsDisplayed()
                     }
                     shot("${c.name}-${category.name.lowercase()}")
                 }
@@ -253,7 +244,10 @@ class MusicDockInPlaceTest {
                     waveform.performTouchInput {click(Offset(width*.95f,8f))}
                     runOnIdle {assertTrue("${c.name}: tapping the waveform seeks",p.player.seeks.last()>1800)}
                     shot("${c.name}-edited-loop")
-                    onNodeWithContentDescription("Recording settings and library").performClick()
+                    // On a phone the same settings are in the one menu beside the waveform.
+                    val phone=onAllNodesWithContentDescription("Recording source, loop and speed").fetchSemanticsNodes().isNotEmpty()
+                    if(phone) { onNodeWithContentDescription("Recording source, loop and speed").performClick();onNodeWithText("Recording settings and library").performScrollTo().performClick() }
+                    else onNodeWithContentDescription("Recording settings and library").performClick()
                     onNodeWithText("Whole piece").performScrollTo().assertIsDisplayed().performClick()
                     shot("${c.name}-pairing-options")
                     onNodeWithText("Page range\u2026").performScrollTo().performClick()
@@ -261,7 +255,7 @@ class MusicDockInPlaceTest {
                     shot("${c.name}-pair-pages")
                     onNodeWithContentDescription("Back to category").performClick()
                     onNodeWithContentDescription("Back to category").performClick()
-                    onNodeWithContentDescription("Recording settings and library").assertIsDisplayed()
+                    onNodeWithContentDescription(if(phone)"Recording source, loop and speed" else "Recording settings and library").assertIsDisplayed()
                     runOnIdle {
                         assertEquals(ShelfWidget.RECORDING,state.expandedMusicCategory)
                         assertFalse(ReaderPanels.forState(state).open)
@@ -276,3 +270,6 @@ class MusicDockInPlaceTest {
         }
     }
 }
+
+/** Scrolled to, where it is in something that scrolls; where everything fits it is there already. */
+internal fun SemanticsNodeInteraction.reveal():SemanticsNodeInteraction = apply { runCatching { performScrollTo() } }

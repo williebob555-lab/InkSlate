@@ -447,6 +447,8 @@ private class JavaSoundMic : Microphone {
 
     override fun start(onChunk: (FloatArray) -> Unit): Boolean {
         stop()
+        // Nor does a test ever listen to the room it is run in.
+        if (OutLine.silent) return false
         val chosen = device?.let { name -> inputs().firstOrNull { it.name == name } }
         val opened = open(chosen) ?: (if (chosen != null) open(null) else null) ?: return false
         line = opened

@@ -61,6 +61,8 @@ class UiAuditRemoteTest {
         lateinit var setId: String
         stand.change {
             val ids = titles.map { t -> songs.firstOrNull { it.title == t }?.id ?: ensureSong(t).id }
+            // The one opened has its file: a set does not open at a song that has none.
+            editSong(ids[4]) { parts = listOf(Part(file = "Band/Tom Sawyer - Alto Sax.pdf", instrument = "alto-sax")) }
             setId = addSetlist("Football - home").id
             editSetlist(setId) { entries = ids.map { com.inksheets.core.SetlistEntry(songId = it) } }
         }

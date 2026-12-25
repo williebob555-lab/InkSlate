@@ -104,7 +104,7 @@ class RealScreensTest {
         val song = state.library!!.songs.first { it.title.startsWith("24") }
         state.current = song
         val panels: List<Pair<String, @androidx.compose.runtime.Composable () -> Unit>> = listOf(
-            "together" to { com.inksheets.ui.CompanionDialog(state) {} },
+            "together" to { com.inksheets.ui.ConnectionsDialog(state) {} },
             "recordings" to { com.inksheets.ui.AudioDialog(state, song) {} },
             "tuner" to { com.inksheets.ui.TunerDialog(state) {} },
             "metronome" to { com.inksheets.ui.MetronomeDialog(state) {} },

@@ -224,7 +224,7 @@ class RemoteScreensTest {
                 runDesktopComposeUiTest(width = w, height = h) {
                     setContent { MaterialTheme { Surface { SheetsHome(stand, onOpenSettings = {}) } } }
                     waitForIdle()
-                    onNodeWithText("On the remote: Home, More, Remote, then scan this.").assertExists()
+                    onNodeWithText("On the remote: Connections, Use as remote, then scan this.").assertExists()
                     shoot("remote-host-$w", onAllNodes(isRoot()).onFirst().captureToImage().toAwtImage())
                 }
             } finally {

@@ -276,6 +276,8 @@ class LibraryScan(
                 var took = false
                 for (s in same) if (s.id != keep.id) {
                     val theirs = s.seats
+                    // Someone else's arrangement of the same piece is another song.
+                    if (library.song(keep.id)?.let { it.otherEdition(s) } == true) continue
                     // A second score, or a second drum line or pan part, is no sign of another
                     // piece: "Take On Me - Full Score copy", "We Like to Party - Score and Parts".
                     if (theirs.any { it in have && it.substringBefore('#') !in SHARED_SEATS }) continue

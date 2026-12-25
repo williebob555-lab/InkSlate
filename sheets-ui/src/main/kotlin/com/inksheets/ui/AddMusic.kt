@@ -114,6 +114,10 @@ internal fun BulkImportDialog(state: SheetsState, onClose: () -> Unit, start: Fi
     // The songs as the person wants them, and as they were worked out, for "Automatic".
     val groups = remember { mutableStateListOf<ReviewGroup>() }
     var automatic by remember { mutableStateOf<List<ReviewGroup>>(emptyList()) }
+    // Files here already that are not the same any more - marked up, or a new edition - and what
+    // the person wants done about them. Nothing is added until they have said.
+    var differing by remember { mutableStateOf<List<String>>(emptyList()) }
+    var onChanged by remember { mutableStateOf<BulkImport.Changed?>(null) }
 
     val file = chosen
     if (file == null) {
@@ -155,6 +159,7 @@ internal fun BulkImportDialog(state: SheetsState, onClose: () -> Unit, start: Fi
                     recognise = { rel -> src.fileOf(rel)?.let { runCatching { state.platform.recognise(it) }.getOrNull() } },
                     onProgress = { done, of -> reading = done to of }
                 )
+                differing = BulkImport.changed(planned, src, root, here)
                 Triple(src, here, planned)
             }
         }
@@ -162,7 +167,7 @@ internal fun BulkImportDialog(state: SheetsState, onClose: () -> Unit, start: Fi
             onSuccess = { (src, here, planned) ->
                 source = src; inPlace = here; plan = planned
                 automatic = planned.songs.map { song ->
-                    ReviewGroup(song.title, song.parts.map { part -> reviewItem(part) }, into = existingFor(state, song.title))
+                    ReviewGroup(song.title, song.parts.map { part -> reviewItem(part) }, into = existingFor(state, song.title, if (here != null) emptyList() else song.parts.map { BulkImport.placeOf(planned.name, it.file) }))
                 }
                 groups.clear(); groups += automatic
             },
@@ -183,16 +188,17 @@ internal fun BulkImportDialog(state: SheetsState, onClose: () -> Unit, start: Fi
                 TextButton(onClick = onClose) { Text("Cancel") }
                 val count = groups.count { !it.skip }
                 TextButton(
-                    enabled = count > 0 && !working,
+                    enabled = count > 0 && !working && (differing.isEmpty() || onChanged != null),
                     onClick = {
                         val plan0 = p?.let { reviewed(it, groups) } ?: return@TextButton
                         val src = source ?: return@TextButton
                         working = true
+                        val open = state.openParts()
                         Thread({
                             val r = runCatching {
                                 state.importing++
                                 try {
-                                    BulkImport.apply(plan0, src, state.library!!, root, makeSetlists, emptySet(), inPlace).also { r ->
+                                    BulkImport.apply(plan0, src, state.library!!, root, makeSetlists, emptySet(), inPlace, onChanged ?: BulkImport.Changed.KEEP_MINE).also { r ->
                                         val list = openSetlist?.takeIf { intoOpen }?.let { state.library!!.setlist(it.id) }
                                         if (list != null) {
                                             val have = list.entries.map { it.songId }.toSet()
@@ -207,6 +213,7 @@ internal fun BulkImportDialog(state: SheetsState, onClose: () -> Unit, start: Fi
                             if (!file.isDirectory) File(state.platform.cacheFolder, "inksheets-import").deleteRecursively()
                             state.platform.onMain {
                                 state.change { }
+                                state.keepOpenParts(open)
                                 working = false
                                 r.fold(onSuccess = { result = it }, onFailure = { failed = it.message ?: "Something went wrong." })
                             }
@@ -232,6 +239,22 @@ internal fun BulkImportDialog(state: SheetsState, onClose: () -> Unit, start: Fi
             }
             p.songs.isEmpty() -> Text("There is no music in it - only PDFs and pictures are brought in.")
             else -> Column {
+                if (differing.isNotEmpty()) {
+                    Text(
+                        "${differing.size} of these ${if (differing.size == 1) "is" else "are"} already here and not the same: " +
+                            differing.take(3).joinToString { it.substringAfterLast('/') } + (if (differing.size > 3) ", …" else "") +
+                            ". Yours may have marks on ${if (differing.size == 1) "it" else "them"}. Choose before adding.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                        listOf(BulkImport.Changed.KEEP_MINE to "Keep mine", BulkImport.Changed.KEEP_BOTH to "Keep both", BulkImport.Changed.REPLACE to "Replace").forEach { (what, label) ->
+                            androidx.compose.material3.FilterChip(selected = onChanged == what, onClick = { onChanged = what }, label = { Text(label) })
+                        }
+                    }
+                    if (onChanged == BulkImport.Changed.REPLACE) Text("Your copies go to Recently deleted for 30 days, with their marks.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 Row(
                     Modifier.fillMaxWidth().clickable { makeSetlists = !makeSetlists },
                     verticalAlignment = Alignment.CenterVertically
@@ -281,6 +304,8 @@ internal fun ScanDialog(state: SheetsState, onClose: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var guess by remember { mutableStateOf<ImportPlan.PlannedPart?>(null) }
     var reading by remember { mutableStateOf(false) }
+    var separate by remember { mutableStateOf(false) }
+    val same = remember(state.version, title) { state.library?.let { BulkImport.existing(it, title) } }
 
     LaunchedEffect(Unit) {
         if (asked) return@LaunchedEffect
@@ -321,9 +346,12 @@ internal fun ScanDialog(state: SheetsState, onClose: () -> Unit) {
                 val part = (guess ?: ImportPlan.PlannedPart(rel, null, com.inksheets.core.InstrumentSource.UNKNOWN, null)).copy(file = rel).toPart()
                     .copy(id = Library.partIdFor(rel))
                 state.change {
-                    val existing = songs.firstOrNull { Library.matchKey(it.title) == Library.matchKey(title) }
+                    val existing = BulkImport.existing(this, title)?.takeIf { !separate }
                     if (existing != null) editSong(existing.id) { parts = existing.parts + part }
-                    else addSong(title.trim(), listOf(part))
+                    else {
+                        val clash = songs.any { Library.matchKey(it.title) == Library.matchKey(title) }
+                        addSong(title.trim(), listOf(part)) { if (clash) apart = true }
+                    }
                 }
                 onClose()
             }) { Text("Add") }
@@ -345,8 +373,9 @@ internal fun ScanDialog(state: SheetsState, onClose: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (state.library?.songs?.any { Library.matchKey(it.title) == Library.matchKey(title) } == true) {
-                Text("Added as another part of the song you already have.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            if (same != null) Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                androidx.compose.material3.FilterChip(selected = !separate, onClick = { separate = false }, label = { Text("Part of ${same.title}") })
+                androidx.compose.material3.FilterChip(selected = separate, onClick = { separate = true }, label = { Text("New song") })
             }
         }
     }

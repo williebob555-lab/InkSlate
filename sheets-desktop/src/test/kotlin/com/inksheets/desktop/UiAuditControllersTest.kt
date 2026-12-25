@@ -79,6 +79,7 @@ class UiAuditControllersTest {
                 setContent { MaterialTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) { SheetsSettings(state) } } } }
                 fun look(scene: String, vararg required: String) { waitForIdle(); total += UiAudit.check(this, size, "podgo-$scene", w, h, required = required.toList()).size }
                 fun click(text: String) = onAllNodes(hasText(text, substring = true)).onLast().apply { runCatching { performScrollTo() } }.performClick()
+                waitForIdle(); onAllNodes(hasText("Controllers")).onLast().performClick(); waitForIdle() // its own section of the settings
                 fun say(vararg events: ControlEvent) { for (e in events) { pod.send!!(e); Thread.sleep(5) }; Thread.sleep(50); waitForIdle() }
                 val usb = PodGoEvents.DEVICE
                 look("settings", "POD Go: set up on its picture...")

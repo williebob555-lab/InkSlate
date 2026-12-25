@@ -202,6 +202,42 @@ object BulkImport {
 
     private val RESERVED = setOf("CON", "PRN", "AUX", "NUL") + (1..9).flatMap { listOf("COM$it", "LPT$it") }
 
+    /** What to do with a file that differs from the copy already in the library - one with marks, or a new edition. */
+    enum class Changed { KEEP_MINE, KEEP_BOTH, REPLACE }
+
+    /** The files of [plan] already in the library under the same name, but not the same: library paths. */
+    fun changed(plan: Plan, source: Source, root: File, inPlace: String? = null): List<String> {
+        if (inPlace != null) return emptyList()
+        val base = uniqueBase(root, plan.name)
+        return plan.songs.flatMap { s -> s.parts.map { it.file } + s.audio }.distinct().filter { path ->
+            val target = File(root, "$base/$path")
+            target.isFile && target.length() > 0L && !sameAs(source, path, target)
+        }.map { "$base/$it" }
+    }
+
+    private fun sameAs(source: Source, path: String, target: File): Boolean {
+        source.fileOf(path)?.let { f -> return f.length() == target.length() && f.readBytes().contentEquals(target.readBytes()) }
+        val copy = File.createTempFile("incoming", null)
+        return try {
+            source.copy(path, copy)
+            copy.length() == target.length() && copy.readBytes().contentEquals(target.readBytes())
+        } finally { copy.delete() }
+    }
+
+    /**
+     * The song in [library] that [title] clearly is: the one holding [files] already (this
+     * download, brought in before), else the only one of that title. Null when there is none, and
+     * when there is more than one - two arrangements of a piece are told apart by a person.
+     */
+    fun existing(library: Library, title: String, files: List<String> = emptyList()): com.inksheets.core.Song? {
+        val wanted = files.toSet()
+        library.songs.firstOrNull { s -> s.all.any { it.file in wanted } }?.let { return it }
+        return library.songs.filter { Library.matchKey(it.title) == Library.matchKey(title) }.singleOrNull()?.takeIf { !it.apart }
+    }
+
+    /** Where [plan]'s [file] is kept in the library. */
+    fun placeOf(plan: String, file: String): String = uniqueBase(File("."), plan) + "/" + file
+
     /**
      * Put [plan] into [library]: files copied under `<root>/<plan name>/` (unless [inPlace], for a
      * folder already inside the music folder, given as its library-relative path), songs added or
@@ -215,23 +251,34 @@ object BulkImport {
         root: File,
         makeSetlists: Boolean,
         skip: Set<String> = emptySet(),
-        inPlace: String? = null
+        inPlace: String? = null,
+        /** For files that differ from the copy here: the marked copy stays unless the person said otherwise. */
+        onChanged: Changed = Changed.KEEP_MINE
     ): Result {
         val base = inPlace ?: uniqueBase(root, plan.name)
+        val extra = HashMap<String, String>()
         fun placed(path: String): String {
             val rel = if (base.isEmpty()) path else "$base/$path"
             if (inPlace == null) {
                 val target = File(root, rel)
                 if (!target.isFile || target.length() == 0L) source.copy(path, target)
                 else {
-                    // Brought in before: the same file changes nothing; a different one (a new
-                    // edition in a download of the same name) replaces it, the old copy - and any
-                    // marks in it - kept in the trash.
+                    // Brought in before: the same file changes nothing. A different one is a new
+                    // edition, or this copy has marks in it now, and only the person can say
+                    // which should stay: see [Changed].
                     val incoming = File(target.parentFile, ".${target.name}.incoming")
                     source.copy(path, incoming)
                     val same = incoming.length() == target.length() && incoming.readBytes().contentEquals(target.readBytes())
-                    if (same) incoming.delete()
-                    else {
+                    if (same || onChanged == Changed.KEEP_MINE) incoming.delete()
+                    else if (onChanged == Changed.KEEP_BOTH) {
+                        // Named for what is in it, so the same edition again is found, not added again.
+                        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(incoming.readBytes())
+                            .take(4).joinToString("") { "%02x".format(it.toInt() and 255) }
+                        val other = File(target.parentFile, "${target.nameWithoutExtension} (new $hash).${target.extension}")
+                        if (other.isFile) incoming.delete()
+                        else if (!incoming.renameTo(other)) { incoming.copyTo(other, overwrite = true); incoming.delete() }
+                        extra[rel] = rel.substringBeforeLast('/') + "/" + other.name
+                    } else {
                         LibraryTrash(root, library).keepFile(rel, "${target.nameWithoutExtension} (replaced by a new download)")
                         if (!incoming.renameTo(target)) { incoming.copyTo(target, overwrite = true); incoming.delete() }
                     }
@@ -245,19 +292,21 @@ object BulkImport {
         for (song in plan.songs) {
             if (song.title in skip) continue
             // Each file's part has the id the folder scan would give it, so the two agree.
-            val parts = song.parts.map { planned ->
+            val parts = song.parts.flatMap { planned ->
                 val rel = placed(planned.file)
-                planned.copy(file = rel).toPart().copy(id = Library.partIdFor(rel))
+                listOfNotNull(rel, extra[rel]).map { planned.copy(file = it).toPart().copy(id = Library.partIdFor(it)) }
             }
-            val audio = song.audio.map { AudioTrack(file = placed(it)) }
+            val audio = song.audio.flatMap { val rel = placed(it); listOfNotNull(rel, extra[rel]) }.map { AudioTrack(file = it) }
             val existing = song.into?.let { library.song(it) }
-                ?: if (song.apart) null else library.songs.firstOrNull { !it.apart && Library.matchKey(it.title) == Library.matchKey(song.title) }
+                ?: if (song.apart) null else existing(library, song.title, (parts.map { it.file } + audio.map { it.file }))
             val target = if (existing != null) {
                 matched++
                 existing
             } else {
                 added++
-                if (song.apart) library.addSong(song.title, emptyList()) { apart = true } else library.ensureSong(song.title)
+                // Beside others of its name, it is kept apart: they are joined only by a person.
+                val alone = library.songs.none { Library.matchKey(it.title) == Library.matchKey(song.title) }
+                if (song.apart || !alone) library.addSong(song.title, emptyList()) { apart = true } else library.ensureSong(song.title)
             }
             parts.forEach { library.writePart(target.id, it) }
             val have = library.song(target.id)?.audio.orEmpty()

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connections: proposed navigation</title>
+<!-- A review preview only (handoff C2). Not part of the app; every device in it is made up. -->
+<style>
+:root{color-scheme:light;--bg:#f3f1f6;--ink:#1d1b20;--soft:#5b5763;--line:#d5d0dc;--card:#fff;--dock:#f7f2fa;--panel:#efe9f4;--accent:#28775b;--on:#fff;--tint:#dcefe6;--bad:#b3261e;--warn:#8a5300;--paper:#fffefa;--staff:#8b8794}
+:root[data-theme=dark]{color-scheme:dark;--bg:#121015;--ink:#e9e4ee;--soft:#b0a9ba;--line:#3b3742;--card:#1b191f;--dock:#211e26;--panel:#28242e;--accent:#7fd3b0;--on:#06281b;--tint:#1e3b30;--bad:#ffb4ab;--warn:#f2bd6d;--paper:#f3f0e8;--staff:#8b8794}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,"Segoe UI",sans-serif;padding:20px 16px 60px}
+main{max-width:1120px;margin:auto}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 8px}p{max-width:70ch;margin:6px 0}
+button,select{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;margin:16px 0;align-items:end}
+.bar label{display:grid;gap:3px;font-size:13px;color:var(--soft)}
+.bar select,.bar button{min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:0 12px}
+.wrap{overflow-x:auto;padding:4px}
+.device{position:relative;background:var(--dock);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.device.phone{width:360px;height:640px}.device.wide{width:900px;height:620px}
+.score{flex:1;min-height:0;background:var(--paper);display:flex;flex-direction:column;gap:26px;padding:26px 22px;overflow:hidden}
+.score i{display:block;height:33px;flex:none;border-left:1px solid var(--staff);border-right:1px solid var(--staff);background:repeating-linear-gradient(var(--staff) 0 1px,transparent 1px 8px)}
+.dock{height:72px;flex:none;display:flex;align-items:stretch;border-top:1px solid var(--line)}
+.scroll{flex:1;display:flex;overflow-x:auto;overflow-y:hidden;min-width:0;scrollbar-width:none}
+.tile{background:none;border:0;border-radius:8px;width:72px;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;line-height:1.15;text-align:center;cursor:pointer;padding:2px}
+.tile:hover{background:var(--panel)}
+.tile[aria-pressed=true]{background:var(--tint);color:var(--accent);font-weight:600}
+.tile svg,.row svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.group{display:flex;flex:none;border-left:1px solid var(--line);position:relative;padding-top:14px}
+.group>small{position:absolute;top:2px;left:6px;font-size:11px;color:var(--soft);white-space:nowrap}
+.group .tile{width:76px}
+.panel{position:absolute;background:var(--panel);box-shadow:0 2px 16px #0004;border-radius:14px;overflow:auto;padding:10px 14px 16px}
+.phone .panel{left:0;right:0;bottom:72px;max-height:480px;border-radius:14px 14px 0 0}
+.wide .panel{right:12px;top:12px;width:390px;bottom:84px}
+.head{display:flex;align-items:center;gap:4px;margin:0 -6px 6px}.head b{flex:1;font-size:16px}
+.icon{width:44px;height:44px;border:0;background:none;border-radius:22px;font-size:20px;cursor:pointer}
+.row{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);width:100%;background:none;border-width:0 0 1px;text-align:left;min-height:56px}
+button.row{cursor:pointer}.row span{flex:1}.row small,.hint{display:block;color:var(--soft);font-size:13px}
+.sec{font-size:13px;font-weight:600;color:var(--soft);margin:14px 0 0}
+.btn{min-height:44px;border:1px solid var(--line);border-radius:22px;background:none;padding:0 18px;cursor:pointer;margin:8px 8px 0 0}
+.btn.main{background:var(--accent);color:var(--on);border-color:transparent}
+.state{display:flex;gap:10px;align-items:start;padding:10px;border-radius:10px;background:var(--card);margin:8px 0}
+.state b{display:block}.state.ok{color:var(--accent)}.state.bad{color:var(--bad)}.state.warn{color:var(--warn)}.state small{color:var(--soft)}
+.code{font:600 26px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.12em;margin:10px 0}
+table{border-collapse:collapse;width:100%;min-width:640px;background:var(--card)}td,th{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;font-size:14px}
+#log{color:var(--soft);font-size:14px;min-height:1.5em}
+</style>
+</head>
+<body><main>
+<h1>Connections: proposed navigation</h1>
+<p>Press the controls in the dock. Nothing here changes the app until you approve it. The devices are made up.</p>
+<div class="bar">
+  <label>Screen<select id="size"><option value="phone">Phone, 360 × 640</option><option value="wide">Tablet or computer</option></select></label>
+  <label>When you search or connect<select id="case"><option value="found">A device answers</option><option value="none">Nothing is found</option><option value="denied">Bluetooth is not allowed</option><option value="silent">It is found, but never answers</option></select></label>
+  <button id="drop">Drop the connections</button><button id="theme">Light or dark</button><button id="reset">Start again</button>
+</div>
+<div class="wrap"><div class="device phone" id="device"></div></div>
+<p id="log" aria-live="polite"></p>
+
+<h2>What would change</h2>
+<div class="wrap"><table>
+<tr><th>Task</th><th>In the app now</th><th>Proposed</th></tr>
+<tr><td>Lead, Follow</td><td>Two dock buttons, then a page that repeats the Lead and Follow choice</td><td>The same two buttons, side by side under “Group”. Each opens its own page.</td></tr>
+<tr><td>Use this device as a remote</td><td>“Remote” in the dock</td><td>“Use as remote”</td></tr>
+<tr><td>Let a remote control this device</td><td>Follow or Lead page, then “Remotes”, then a switch</td><td>“Receive controls”, next to the other direction</td></tr>
+<tr><td>Pedals</td><td>“Pedals” in the dock</td><td>“Pedals”, showing what is connected</td></tr>
+<tr><td>Watch</td><td>Below the pedal settings, and in Settings</td><td>“Watch”, opening the same settings</td></tr>
+<tr><td>Group message, marks, return to leader</td><td>The Group category</td><td>Unchanged. Its “Options” opens the same Lead or Follow page.</td></tr>
+</table></div>
+<h2>What stays the same</h2>
+<p>The dock keeps its height and the music does not move. Opening any page searches for nothing, changes no role and disconnects nothing. Closing a page leaves its connection running. Pairing codes, addresses, transports, presets and saved pedal actions stay as they are.</p>
+</main>
+<script>
+const $=s=>document.querySelector(s),device=$('#device')
+const icons={lead:'M4 10v4l10 4V6zM18 9a4 4 0 0 1 0 6',follow:'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6M2 19c0-6 12-6 12 0M17 14c3 0 5 2 5 5',use:'M8 2h8v20H8zM12 6v.1M12 11v.1M12 15v.1',receive:'M3 5h18v11H3zM8 20h8M12 8v5M9.5 11l2.5 2.5 2.5-2.5',pedals:'M3 18h18M5 18l12-9 3 3-6 6',watch:'M8 7h8v10H8zM9 7l1-4h4l1 4M9 17l1 4h4l1-4',back:'M15 5l-7 7 7 7'}
+const svg=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[n]}"/></svg>`
+const names={lead:'Lead',follow:'Follow',use:'Use as remote',receive:'Receive controls',pedals:'Pedals',watch:'Watch'}
+const groups=[['Group',['lead','follow']],['Remote',['use','receive']],['Pedals and watch',['pedals','watch']]]
+const fresh=()=>({page:null,lead:{on:false,n:0},follow:{s:'idle'},use:{s:'idle'},receive:{on:false,by:null},pedal:true,watch:true})
+let st=fresh(),timer={}
+const say=t=>$('#log').textContent=t
+const on=k=>({lead:st.lead.on,follow:st.follow.s==='on',use:st.use.s==='on',receive:st.receive.on,pedals:st.pedal,watch:st.watch})[k]
+const status=k=>({
+  lead:st.lead.on?`Leading, ${st.lead.n} connected`:'Turn everyone’s pages from here',
+  follow:{on:'Following Front stand',lost:'Disconnected from Front stand',trying:'Connecting to Front stand'}[st.follow.s]||'Go where the leader goes',
+  use:{on:'Controlling Music tablet',lost:'Disconnected from Music tablet',trying:'Connecting to Music tablet'}[st.use.s]||'Turn another device’s pages',
+  receive:st.receive.by?`${st.receive.by} controls this device`:st.receive.on?'Ready for a remote':'Off',
+  pedals:st.pedal?'Page pedal, connected':'No pedal connected',watch:st.watch?'Watch, connected':'Watch not answering'})[k]
+const state=(cls,t,d='')=>`<div class="state ${cls}"><div><b>${t}</b><small>${d}</small></div></div>`
+const btn=(act,t,main)=>`<button class="btn ${main?'main':''}" data-act="${act}">${t}</button>`
+function finder(k,peer,role,verb,idle){
+  const s=st[k].s
+  if(s==='idle')return `<p class="hint">${idle}</p>`+btn('find:'+k,verb,true)+btn('try:'+k,'Rejoin '+peer)
+  if(s==='looking')return state('','Looking for devices nearby…')+btn('idle:'+k,'Stop looking')
+  if(s==='none')return state('warn','No devices found','Check that it is on, on the same Wi-Fi or with Bluetooth near.')+btn('find:'+k,'Retry',true)
+  if(s==='denied')return state('bad','Bluetooth is not available','Allow Bluetooth for InkSheets and switch it on, then try again.')+btn('settings','Open permissions',true)+btn('find:'+k,'Retry')
+  if(s==='list')return `<button class="row" data-act="try:${k}"><span><b>${peer}</b><small>${role} · Wi-Fi</small></span>Connect</button>`
+  if(s==='trying')return state('',`Connecting to ${peer}`,'Not connected until it answers.')+btn('idle:'+k,'Disconnect')
+  if(s==='lost')return state('warn',`Disconnected from ${peer}`,'Reconnects on its own when it is back.')+btn('try:'+k,'Retry',true)+btn('idle:'+k,'Disconnect')
+  return state('ok',peer,`${role} · Connected`)+(k==='follow'?btn('note:Moved to the leader’s page.','Return to leader'):btn('note:The remote’s own full-screen buttons open here, as now.','Open the remote',true))+btn('idle:'+k,'Disconnect')
+}
+const pages={
+  lead:()=>st.lead.on?state('ok','Leading',`${st.lead.n} connected`)+(st.lead.n?`<div class="row"><span>Clarinet stand<small>Player · Wi-Fi · Connected</small></span></div>`:'')+btn('join','A player joins (preview only)')+btn('note:Message presets open here, as now.','Message')+btn('stoplead','Stop leading')
+    :`<p class="hint">Players on this Wi-Fi or near by Bluetooth can follow this device.${st.follow.s==='on'?' Starting to lead leaves Front stand.':''}</p>`+btn('lead','Start leading',true),
+  follow:()=>finder('follow','Front stand','Leader','Find leaders',st.lead.on?'This device is leading. Joining another leader stops that.':'Nothing is searched for until you press Find.'),
+  use:()=>finder('use','Music tablet','Shows the music','Find devices','This device becomes the buttons. The music stays on the other one.'),
+  receive:()=>`<p class="hint">Another device’s buttons, or its pedal, turn the pages here.</p>`+(st.receive.on?`<div class="code" aria-label="Pairing code">K7M 4QX</div>`+(st.receive.by?state('ok',st.receive.by,'Remote · Connected'):state('','Ready for a remote','Enter this code on it, or scan it.'))+(st.receive.by?'':btn('remotejoins','A remote connects (preview only)'))+btn('receive','Turn off'):btn('receive','Let a remote in',true)),
+  pedals:()=>(st.pedal?state('ok','Page pedal','Pedal · Connected'):state('warn','No pedal connected','Plug it in, or pair it in the system’s Bluetooth settings.')+btn('pedal','Retry',true))+`<div class="row"><span>Left switch<small>Previous page</small></span></div><div class="row"><span>Right switch<small>Next page</small></span></div>`+btn('note:The present pedal settings open here, with every saved action.','Change what each switch does'),
+  watch:()=>(st.watch?state('ok','Watch','Connected through the phone'):state('warn','Watch not answering','Open InkSheets on the watch.')+btn('watch','Retry',true))+btn('note:The present watch settings and calibration open here.','Flicks and calibration'),
+  all:()=>groups.map(([g,ks])=>`<div class="sec">${g}</div>`+ks.map(k=>`<button class="row" data-page="${k}">${svg(k)}<span>${names[k]}<small>${status(k)}</small></span>›</button>`).join('')).join('')
+}
+function draw(focus){
+  const p=st.page
+  device.className='device '+$('#size').value
+  device.innerHTML=`<div class="score" aria-label="The music">${'<i></i>'.repeat(9)}</div>
+  ${p?`<section class="panel" aria-label="${names[p]||'All connections'}"><div class="head">${p==='all'?'':`<button class="icon" data-page="all" aria-label="All connections">‹</button>`}<b>${names[p]||'Connections'}</b><button class="icon" data-act="close" aria-label="Close">×</button></div>${pages[p]()}</section>`:''}
+  <div class="dock"><button class="tile" data-act="note:Back goes to the reader’s shortcuts." aria-label="Back to shortcuts">${svg('back')}Connect</button><div class="scroll">
+  ${groups.map(([g,ks])=>`<div class="group" role="group" aria-label="${g}"><small>${g}</small>${ks.map(k=>`<button class="tile" data-page="${k}" aria-pressed="${on(k)}" title="${status(k)}">${svg(k)}${names[k]}</button>`).join('')}</div>`).join('')}
+  </div><button class="tile" style="width:48px" data-page="all" aria-label="All connections">•••</button></div>`
+  if(focus)device.querySelector(focus)?.focus()
+}
+function later(k,f){clearTimeout(timer[k]);timer[k]=setTimeout(()=>{f();draw()},1100)}
+function act(a){
+  const [v,k]=[a.split(':')[0],a.slice(a.indexOf(':')+1)],c=$('#case').value
+  if(v==='close'){const was=st.page;st.page=null;draw(was==='all'?null:`.dock [data-page=${was}]`);say('Closed. Every connection is still as it was.');return}
+  if(v==='note')say(k)
+  if(v==='settings')say('Android’s permission page for InkSheets opens here.')
+  if(v==='find'){st[k].s='looking';later(k,()=>st[k].s=c==='none'?'none':c==='denied'?'denied':'list')}
+  if(v==='try'){if(k==='follow'){st.lead={on:false,n:0}};st[k].s='trying';if(c!=='silent')later(k,()=>st[k].s=c==='none'?'lost':c==='denied'?'denied':'on');else clearTimeout(timer[k])}
+  if(v==='idle'){clearTimeout(timer[k]);st[k].s='idle'}
+  if(v==='lead'){st.lead={on:true,n:0};clearTimeout(timer.follow);st.follow.s='idle'}
+  if(v==='stoplead')st.lead={on:false,n:0}
+  if(v==='join')st.lead.n=1
+  if(v==='receive')st.receive={on:!st.receive.on,by:null}
+  if(v==='remotejoins')st.receive.by='Phone'
+  if(v==='pedal')st.pedal=true
+  if(v==='watch')st.watch=true
+  draw('.panel .btn')
+}
+device.addEventListener('click',e=>{const b=e.target.closest('[data-page],[data-act]');if(!b)return
+  if(b.dataset.page){st.page=b.dataset.page;draw('.panel .icon');say('Opened. Nothing was searched for, started or stopped.')}else act(b.dataset.act)})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&st.page)act('close')})
+$('#size').onchange=()=>draw()
+$('#drop').onclick=()=>{for(const k of['follow','use'])if(st[k].s==='on')st[k].s='lost';st.lead.n=0;st.receive.by=null;st.pedal=st.watch=false;draw();say('Every device went out of reach.')}
+$('#reset').onclick=()=>{Object.values(timer).forEach(clearTimeout);st=fresh();draw();say('')}
+$('#theme').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'}
+if(matchMedia('(prefers-color-scheme:dark)').matches)document.documentElement.dataset.theme='dark'
+draw()
+</script></body></html>

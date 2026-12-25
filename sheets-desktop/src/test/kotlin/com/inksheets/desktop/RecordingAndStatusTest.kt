@@ -209,13 +209,13 @@ class RecordingAndStatusTest {
             runDesktopComposeUiTest(width=360,height=640) {
                 setContent { MaterialTheme { Box(Modifier.fillMaxSize()){ActionStrip(state)} } }
                 runOnIdle {state.expandMusicCategory(ShelfWidget.SCORE)}
-                onNodeWithTag("score-action-Review reading").performScrollTo().assertIsNotEnabled()
+                onNodeWithTag("score-action-Review recognition").performScrollTo().assertIsNotEnabled()
                 runOnIdle {
                     read=com.inksheets.core.omr.Score(emptyList(),1,listOf(800))
                     Transcriber.shown=File(state.currentPath!!) to read!!
                 }
                 waitForIdle()
-                onNodeWithTag("score-action-Review reading").performScrollTo().assertIsEnabled()
+                onNodeWithTag("score-action-Review recognition").performScrollTo().assertIsEnabled()
                 onNodeWithTag("score-action-Clean view").performScrollTo().assertIsEnabled()
                 onNodeWithText("Page 1 is read").performScrollTo().assertIsDisplayed()
             }

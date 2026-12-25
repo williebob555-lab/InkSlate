@@ -4,6 +4,20 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+**December 25 workstation pass.** Checked with synthetic documents on a desktop test harness and in Android unit tests. Not checked on a phone, tablet, watch, pedal or with a real microphone.
+
+- **The music stays put.** Opening any tool replaces the dock in place. The dock keeps its height, so the page and your marks do not move. Page, Part, Annotate and More are always there, and More is one list. Detailed controls are still available, with a button back to the compact ones.
+- **Pause is always one tap.** A recording, score playback, metronome, count-in or listening keeps its stop or pause button in the dock, whichever tool is open.
+- **Missing files are named.** A song whose file is gone says which file, and offers Find file, another part, or Skip in a set. The set never quietly opens something else. Check set can repair entries.
+- **Imports ask.** A file that matches only by title no longer joins a song by itself, so two arrangements stay apart. Importing the original of a marked page asks whether to keep yours, keep both, or replace it.
+- **A set is shared whole or not at all.** If a song, part or file is missing, the list says so and nothing is written.
+- **Home.** Search, continue reading, ensembles, then setlists. An empty library shows Add music. Song menus run open, edit, share, then delete.
+- **Editing beside the library.** Details, Parts, Setlists and Share are tabs in one panel. Unsaved changes are asked about. On a phone the panel covers the list and Back returns to the same place. Settings on a phone are a list of categories.
+- **Connections say how they are.** Searching ends with "No leaders found" and Retry. Bluetooth that is not allowed offers Open permissions. A device is called connected only once it answers, and one that is lost says so, with Retry and Disconnect.
+- **Connections are grouped.** The dock shows Lead and Follow, then Use as remote and Receive controls, then Pedals and Watch. Each opens one page, and the ••• button lists them all with their state. Nothing is searched for until you press Find. Closing a page keeps the connection.
+- **Recording.** The source, time, waveform, loop times and speed are together. The source menu keeps recordings apart from Score playback, which is the notes read, played by the app.
+- **Clearer names.** Read notes, Review recognition, Fix notes, Follow my playing (was Listen) and Test Listen. A page that could not be read says so.
+
 Local verification on December 17 covered the Android debug assembly and 42 targeted desktop tests, including simulated touch and phone-sized rehearsal entry. The desktop UI audit reported zero findings in 168 scene and size combinations. Gradle could not read the original binary results at report time. The 42 functional tests passed with a separate results directory. The audit checks layout, not the accuracy of recognition or live following. Physical Android, microphone, pedal and watch behavior remain unverified.
 
 - **InkSheets reader.** Compact controls fit the available space, with More for additional actions. Arrange workspace can restore detailed controls. Page, annotation, tempo and device shortcuts replace the current controls in place.

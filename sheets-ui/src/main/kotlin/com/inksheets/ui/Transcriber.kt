@@ -725,10 +725,14 @@ internal object Transcriber {
      * the notes, or null. With [pages] (0-based), only those - a page or two of a long book, for
      * the passage being worked on - added to whatever of the file has been read already.
      */
+    /** The last reading asked for that gave nothing: which file, and in a word why. Cleared by the next. */
+    internal var failure by mutableStateOf<Pair<String, String>?>(null)
+
     fun read(state: SheetsState, file: File, again: Boolean = false, pages: Set<Int>? = null, onDone: (Score?) -> Unit) {
         if (busy != null) return
         busy = "Getting ready..."
         stopAsked = false
+        failure = null
         stoppedBackground.remove(file.absolutePath)
         queue.submit("foreground:${file.absolutePath}", ReadingQueue.FOREGROUND) {
             if (again) {
@@ -751,6 +755,8 @@ internal object Transcriber {
             state.platform.onMain {
                 busy = null
                 progress = null
+                // Said where the reading was asked for: a reading that came to nothing is not "unread".
+                if (score == null || error != null) failure = file.absolutePath to (if (stopAsked) "Stopped" else "Could not be read")
                 if (score != null) { publish(file, score); shown = file to score }
                 onDone(score)
             }

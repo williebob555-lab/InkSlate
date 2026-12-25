@@ -86,7 +86,7 @@ internal fun FloatingPanel(
     content: @Composable () -> Unit
 ) {
     if(LocalMusicCategoryContent.current!=null) {
-        InlineMusicPage(title,onClose,footer,scroll,content)
+        InlineMusicPage(title,onClose,footer,scroll,content=content)
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {

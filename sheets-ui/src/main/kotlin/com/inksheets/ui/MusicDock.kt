@@ -77,8 +77,11 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
         // would otherwise fold into a sliver too narrow for their labels.
         val essentials=annotation && maxHeight<340.dp
         val category=state.expandedMusicCategory
+        // The pages open on the category in the dock. While there are none, a compact category is
+        // one row the size of the dock at rest, so opening it or going to another moves nothing.
+        val pages=remember(state,category,state.musicCategoryPage) {InlineMusicPages()}
         val configuredWidgets=state.shelf.order.filter { it!=ShelfWidget.SETTINGS && it !in state.shelf.hidden && (it!=ShelfWidget.SCORE ||state.readMusic) && (it!=ShelfWidget.SESSION || state.companion.leading || state.companion.following!=null) }+ShelfWidget.SETTINGS
-        val workspace=expanded && !essentials && !panels.open && !SelfRecorder.recording &&
+        val workspace=expanded && !essentials && !panels.open && (state.shelf.compact || !SelfRecorder.recording) &&
             (category!=null || (!issue && configuredWidgets.isNotEmpty()))
         val widgets=if(workspace && category==null && !issue)configuredWidgets else emptyList()
         // Opening a category changes the dock's content, never the edge chosen for it. Auto
@@ -87,14 +90,17 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
         val layout=if(!workspace && category==null)MusicDockView.SHELF else chooseMusicDock(state.shelf.view,maxWidth.value,maxHeight.value,state.pageAspect,if(compact) 60f else 176f,state.shelf.landscapeWidth)
         val rail=visible && layout==MusicDockView.STUDIO
         val railRight=state.shelf.railSide==StudioRailSide.RIGHT
-        val showLiveStatus=active && !(category==ShelfWidget.RECORDING && Recording.session &&
+        val inPlace=compact && workspace && (category==null || (state.musicCategoryPage in COMPACT_PAGES && pages.order.isEmpty()))
+        // In the compact dock what is going on is a control of the dock's own (activeShortcuts).
+        val showLiveStatus=active && !inPlace && !(category==ShelfWidget.RECORDING && Recording.session &&
             !SelfRecorder.recording && !SharedMetronome.running && !Listener.active && ScoreTools.barNow()==null && Click.counting==0 && Transcriber.busy==null)
         val footerAllowance=if(compact) 0.dp else if(viewportWidth<600.dp)88.dp else 48.dp
         val activeHeight=if(!showLiveStatus) 0.dp else if(compact && ScoreTools.barNow()!=null && viewportWidth<608.dp) 96.dp else 52.dp
         val contentLimit=(viewportHeight-footerAllowance-128.dp-activeHeight).coerceAtLeast(96.dp)
         val workspaceHeight=minOf(when {
-            compact && category==null && state.moreReaderTools -> if(viewportWidth<380.dp) 220.dp else 160.dp
-            compact && category==null -> if(viewportHeight<500.dp) 80.dp else 72.dp
+            // The cramped row while annotating, and any category opened from it.
+            essentials && compact && state.musicCategoryPage in COMPACT_PAGES && pages.order.isEmpty() -> ESSENTIALS_HEIGHT
+            inPlace -> if(viewportHeight<500.dp) 80.dp else 72.dp
             compact && portrait -> 192.dp
             compact && viewportHeight<500.dp -> 176.dp
             portrait -> (if(category!=null)maxOf(state.shelf.portraitHeight,232f) else state.shelf.portraitHeight).dp
@@ -106,7 +112,7 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
             else -> 176.dp
         },contentLimit)
         val categoryCompact=category==null
-        val controllers={state.expandMusicCategory(ShelfWidget.DEVICES,"controllers")}
+        val controllers={state.expandMusicCategory(ShelfWidget.DEVICES,ConnectionPage.PEDALS.id)}
         val goTo={state.expandMusicCategory(ShelfWidget.SCORE,"bar")}
         val railWidth=state.shelf.landscapeWidth.dp
         var appliedInsets by remember(state) {mutableStateOf<List<Any>?>(null)}
@@ -132,11 +138,11 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                 Column {
                     Box(Modifier.weight(1f)) {
                         if(category!=null) CompositionLocalProvider(LocalMusicCategoryRail provides true) {
-                            MusicCategoryBar(state,position)
+                            MusicCategoryBar(state,position,pages)
                         } else Column {
                             if(state.companion.leading || state.companion.following!=null) SessionQuickActions(state,quick=true)
                             BoxWithConstraints(Modifier.weight(1f)) {
-                                if(compact) ReaderShortcuts(state,widgets,true) else {
+                                if(compact) ReaderShortcuts(state,widgets,true,position) else {
                                     val cellHeight=maxOf(132.dp,maxHeight/widgets.size.coerceAtLeast(1))
                                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                         widgets.forEach { widget ->
@@ -148,6 +154,9 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                             }
                         }
                     }
+                    // Said and shown in the rail itself: a row under the music would lift it.
+                    if(compact) state.edgeNotice?.let { Text(it,Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=4.dp),style=MaterialTheme.typography.labelMedium,maxLines=2) }
+                    if(showLiveStatus && compact) { HorizontalDivider();if(Transcriber.busy==null) ActiveTools(state,position) else MusicLiveStatus(state,position) }
                 }
             }
             Box(Modifier.align(if(railRight)Alignment.CenterStart else Alignment.CenterEnd).width(12.dp).fillMaxHeight()
@@ -182,20 +191,23 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                             .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.5f),MaterialTheme.shapes.small))
                     }
                 }
-                if(expanded) state.edgeNotice?.let { notice ->
+                if(expanded && !(rail && compact) && !inPlace) state.edgeNotice?.let { notice ->
                     Text(notice,modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp),style=MaterialTheme.typography.labelMedium,maxLines=1)
                 }
                 PlaybackProblem(state)
                 if(category!=null && !rail) Box(Modifier.fillMaxWidth().height(workspaceHeight).testTag("music-dock-shelf")) {
-                    CompositionLocalProvider(LocalMusicCategoryRail provides false) {MusicCategoryBar(state,position)}
+                    CompositionLocalProvider(LocalMusicCategoryRail provides false) {MusicCategoryBar(state,position,pages)}
+                    if(inPlace) DockNotice(state)
                 }
-                if(Recording.loading) Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                if(Recording.loading && !inPlace) Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp)
                     Text("Opening recording…",Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.labelSmall)
                     TextButton(onClick={Recording.end(state)}) {Text("Cancel playback")}
                 }
-                if(essentials && expanded && categoryCompact) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+                if(essentials && expanded && categoryCompact) Row(Modifier.fillMaxWidth().then(if(compact)Modifier.height(ESSENTIALS_HEIGHT) else Modifier).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
                     DockAction(Icons.Default.MusicNote,"Music","Return to music workspace") {Perform.run(PerformAction.FULLSCREEN)}
+                    DockAction(Icons.Default.GridView,"${state.pageShown.first+1} / ${state.pageShown.second}","Pages. Page ${state.pageShown.first+1} of ${state.pageShown.second}") {state.expandMusicCategory(ShelfWidget.PAGES)}
+                    state.partShown()?.let { part -> DockAction(Icons.Default.LibraryMusic,shortPart(part),"Part: "+partName(part)) {state.expandMusicCategory(ShelfWidget.PARTS)} }
                     DockAction(Icons.Default.Timer,"${SharedMetronome.bpm.toInt()}","Metronome settings") {state.metronomeOpen=true}
                     DockAction(Icons.Default.PlayArrow,"Click","Start or pause metronome",active=SharedMetronome.running) {Click.toggle(state)}
                     DockAction(Icons.Default.GraphicEq,"Tuner") {state.tunerOpen=!state.tunerOpen}
@@ -205,7 +217,8 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                 if(compact) {
                     if(!rail && widgets.isNotEmpty()) {
                         Box(Modifier.fillMaxWidth().height(workspaceHeight).testTag("music-dock-shelf")) {
-                            ReaderShortcuts(state,widgets,false)
+                            ReaderShortcuts(state,widgets,false,position)
+                            DockNotice(state)
                         }
                     }
                 } else {
@@ -253,8 +266,8 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
                     }
                     }
                 }
-                if(expanded && !rail && categoryCompact && (state.companion.leading || state.companion.following!=null)) SessionQuickActions(state,quick=true)
-                if(showLiveStatus) {
+                if(expanded && !rail && (categoryCompact || inPlace) && (state.companion.leading || state.companion.following!=null)) SessionQuickActions(state,quick=true)
+                if(showLiveStatus && !(rail && compact)) {
                     // Reading shows its progress text in both modes: automation must stay visible.
                     if(compact && Transcriber.busy==null) ActiveTools(state,position) else MusicLiveStatus(state,position)
                 }
@@ -269,6 +282,18 @@ internal fun BoxScope.MusicDock(state: SheetsState) {
     }
     if(state.arrangingShelf) DockWorkspaceEditor(state) {state.arrangingShelf=false}
     if(state.scorePanelOpen && (state.homeInFront || ScoreTools.checking)) ScoreToolsPanel(state) {state.scorePanelOpen=false}
+}
+
+/** The cramped row's height, kept by whatever opens in its place. */
+private val ESSENTIALS_HEIGHT=52.dp
+
+/** A word for a moment - "End of the set" - on the dock's own top edge, where nothing has to move for it. */
+@Composable private fun BoxScope.DockNotice(state:SheetsState) {
+    val notice=state.edgeNotice ?: return
+    Surface(Modifier.align(Alignment.TopCenter),color=MaterialTheme.colorScheme.inverseSurface,shape=MaterialTheme.shapes.small) {
+        Text(notice,Modifier.padding(horizontal=8.dp),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.inverseOnSurface,maxLines=1,
+            overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
 }
 
 @Composable private fun MusicLiveStatus(state:SheetsState,position:Long) {

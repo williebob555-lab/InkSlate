@@ -21,7 +21,7 @@ import com.inksheets.core.CompanionLink
         state.presets.forEach {preset->TextButton(onClick={state.sendPreset(preset)},contentPadding=PaddingValues(horizontal=5.dp)) {
             Text(preset.text,style=MaterialTheme.typography.labelSmall,maxLines=1)
         }}
-    } else TextButton(onClick={state.companionOpen=true},contentPadding=PaddingValues(0.dp)){Text("Following options",style=MaterialTheme.typography.labelSmall)}
+    } else TextButton(onClick={state.expandMusicCategory(ShelfWidget.SESSION,ConnectionPage.FOLLOW.id)},contentPadding=PaddingValues(0.dp)){Text("Following options",style=MaterialTheme.typography.labelSmall)}
 }
 
 /** Active group actions stay outside widget scrolling without changing the saved arrangement. */
@@ -32,7 +32,7 @@ import com.inksheets.core.CompanionLink
         if(group.leading) {
             DockAction(Icons.Default.Campaign,"Message",if(quick)"Quick group message"else"Message"){state.groupMessageOpen=true}
             DockAction(Icons.Default.Edit,"Marks",if(quick)"Quick share marks"else"Marks",active=group.shareInk){group.shareInk=!group.shareInk}
-            DockAction(Icons.Default.Settings,"Group",if(quick)"Quick group settings"else"Group"){state.companionOpen=true}
+            DockAction(Icons.Default.Settings,"Group",if(quick)"Quick group settings"else"Group"){state.expandMusicCategory(ShelfWidget.SESSION,ConnectionPage.LEAD.id)}
         } else {
             DockAction(Icons.Default.MyLocation,"Return",if(quick)"Quick return to leader"else"Return to leader"){group.goToLeader()}
             val modeName=when(group.follow) {

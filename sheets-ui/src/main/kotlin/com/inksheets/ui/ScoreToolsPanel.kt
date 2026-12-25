@@ -56,16 +56,17 @@ internal fun ScoreToolsPanel(state: SheetsState, onClose: () -> Unit) {
     fun read(pages: Set<Int>? = null, again: Boolean = false) {
         if (file != null) Transcriber.read(state, file, again = again, pages = pages) { Perform.marksChanged() }
     }
-    SheetDialog(title = "Score tools", wide = true, onDismiss = onClose,
-        buttons = if(inline)null else {{ TextButton(onClick = onClose) { Text("Done") } }}) {
         val recognition=listOf(
-            ScoreAction("Read whole part", "Every page in this file", Icons.Default.MenuBook,
+            ScoreAction("Read notes", "Recognise the notes on every page of this file", Icons.Default.MenuBook,
                 enabled = file != null && busy == null, action = { read() }),
-            ScoreAction("Read page ${here + 1}", "This page only", Icons.Default.Description,
+            ScoreAction("Read page ${here + 1}", "Recognise the notes on this page only", Icons.Default.Description,
                 enabled = file != null && busy == null, action = { read(setOf(here)) }),
-            ScoreAction("Review reading", "Colour confidence; tap a bar to correct it", Icons.Default.Spellcheck,
+            ScoreAction("Review recognition", "Colour each bar by how sure its notes are; changes nothing", Icons.Default.Spellcheck,
                 enabled = ready && busy == null, selected = ScoreTools.colours,
-                action = { usePage { ScoreTools.toggleCheck(state) } })
+                action = { usePage { ScoreTools.toggleCheck(state) } }),
+            ScoreAction("Fix notes", "Correct the bars in doubt, one after another", Icons.Default.Build,
+                enabled = ready && busy == null, selected = ScoreTools.checking,
+                action = { usePage { if (ScoreTools.checking) ScoreTools.endCheck() else ScoreTools.startCheck(state) } })
         )
         val cleaning=listOf(
             ScoreAction("Clean view", "Show or hide the cleaned notation", Icons.Default.AutoFixHigh,
@@ -107,16 +108,21 @@ internal fun ScoreToolsPanel(state: SheetsState, onClose: () -> Unit) {
                 enabled = file != null && busy == null, action = { read(again = true) })
         ) + if (older.isNotEmpty()) listOf(ScoreAction("Update older readings", "Refresh cached pages", Icons.Default.Update,
             enabled = file != null && busy == null, action = { read(older) })) else emptyList()
-        if(inline && state.shelf.compact) {
+        if(inline && state.shelf.compact && state.musicCategoryPage in COMPACT_PAGES) {
             val clear=ScoreTools.selection?.let { ScoreAction("Deselect","Clear selection",Icons.Default.Deselect,action={ScoreTools.clearSelection()}) }
             val actions=recognition + cleaning + listOfNotNull(clear) + exports
             Box(Modifier.fillMaxSize().testTag("score-tools-body")) {
-                CompactScoreActions(actions)
+                CompactScoreActions(actions,widgetColor(ShelfWidget.SCORE)) { ReadingLead(state) }
             }
             LaunchedEffect(ScoreTools.said) {
                 ScoreTools.said?.let { state.edgeNotice=it;state.edgeNoticeAt=System.currentTimeMillis();ScoreTools.said=null }
             }
-        } else Column(Modifier.verticalScroll(rememberScrollState()).testTag("score-tools-body"), verticalArrangement = Arrangement.spacedBy(if(inline)6.dp else 12.dp)) {
+            if(printingFor && file!=null && score!=null) PrintFor(state,file,score){printingFor=false}
+            return
+        }
+    SheetDialog(title = "Score tools", wide = true, onDismiss = onClose,
+        buttons = if(inline)null else {{ TextButton(onClick = onClose) { Text("Done") } }}) {
+        Column(Modifier.verticalScroll(rememberScrollState()).testTag("score-tools-body"), verticalArrangement = Arrangement.spacedBy(if(inline)6.dp else 12.dp)) {
             val statusColor = when { busy != null -> MaterialTheme.colorScheme.primary; ready -> Color(0xFF2C8A6B); else -> MaterialTheme.colorScheme.tertiary }
             Surface(color = statusColor.copy(alpha = .09f), shape = RoundedCornerShape(10.dp)) {
                 Row(Modifier.fillMaxWidth().padding(if(inline)4.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -164,6 +170,9 @@ internal fun ScoreToolsPanel(state: SheetsState, onClose: () -> Unit) {
     if(printingFor && file!=null && score!=null) PrintFor(state,file,score){printingFor=false}
 }
 
+/** What steers the music while it plays: first in the row then. */
+private val STEERING=setOf("Back a line","On a line","Slower","Faster")
+
 /** Playback is a first-class reader workspace. Reading/cleanup stays in [ScoreToolsPanel]. */
 @Composable
 internal fun PlaybackCategory(state:SheetsState,onClose:()->Unit) {
@@ -188,7 +197,6 @@ internal fun PlaybackCategory(state:SheetsState,onClose:()->Unit) {
             }
         }
     }
-    SheetDialog("Playback",wide=true,onDismiss=onClose,buttons=if(inline)null else {{TextButton(onClick=onClose){Text("Done")}}}) {
         val playing=ScoreTools.playing!=null
         val transport=listOf(
             ScoreAction(if(playing)"Stop playback" else "Play","Selected bars, or from this page",if(playing)Icons.Default.Stop else Icons.Default.PlayArrow,
@@ -214,18 +222,26 @@ internal fun PlaybackCategory(state:SheetsState,onClose:()->Unit) {
             ScoreAction("Include my part",if(ScoreTools.bandWithMe)"Your part plays with the band" else "Leave your part for you to play",Icons.Default.Person,
                 enabled=ready&&ScoreTools.band,selected=ScoreTools.bandWithMe,action={ScoreTools.chooseBandWithMe(state,!ScoreTools.bandWithMe)})
         )
-        if(inline && state.shelf.compact) {
+        if(inline && state.shelf.compact && state.musicCategoryPage in COMPACT_PAGES) {
             var navigating by remember {mutableStateOf(false)}
-            val extras=listOf(
+            val waiting=ScoreTools.barNow()!=null
+            val extras=listOfNotNull(
+                if(waiting)ScoreAction("Back a line","To the start of the line before",Icons.Default.KeyboardDoubleArrowUp,action={ScoreTools.stepLines(state,-1)}) else null,
+                if(waiting)ScoreAction("On a line","To the start of the next line",Icons.Default.KeyboardDoubleArrowDown,action={ScoreTools.stepLines(state,1)}) else null,
+                if(waiting)ScoreAction("Slower","A little slower, at once",Icons.Default.Remove,action={ScoreTools.nudgeTempo(state,-4)}) else null,
+                if(waiting)ScoreAction("Faster","A little faster, at once",Icons.Default.Add,action={ScoreTools.nudgeTempo(state,4)}) else null,
                 ScoreAction("Go to bar","Jump to a measure",Icons.Default.Tag,enabled=available,action={navigating=true}),
                 ScoreAction("Tempo","Tempo controls",Icons.Default.Timer,action={state.expandMusicCategory(ShelfWidget.TIMING)}),
                 ScoreAction("Reading","Read a part",Icons.Default.MenuBook,action={state.expandMusicCategory(ShelfWidget.SCORE)})
             )
             Box(Modifier.fillMaxSize().testTag("playback-tools-body")) {
-                CompactScoreActions(transport+extras+band)
+                CompactScoreActions(extras.filter { waiting && it.title in STEERING }+transport.drop(1)+extras.filterNot { waiting && it.title in STEERING }+band,widgetColor(ShelfWidget.PLAYBACK)) { PlaybackLead(state,ready) }
             }
             if(navigating) GoToBar(state){navigating=false}
-        } else Column(Modifier.verticalScroll(rememberScrollState()).testTag("playback-tools-body"),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            return
+        }
+    SheetDialog("Playback",wide=true,onDismiss=onClose,buttons=if(inline)null else {{TextButton(onClick=onClose){Text("Done")}}}) {
+        Column(Modifier.verticalScroll(rememberScrollState()).testTag("playback-tools-body"),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Surface(color=widgetColor(ShelfWidget.PLAYBACK).copy(alpha=.09f),shape=RoundedCornerShape(10.dp)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Icon(if(ScoreTools.playing!=null)Icons.Default.PlayCircle else Icons.Default.QueueMusic,null,tint=widgetColor(ShelfWidget.PLAYBACK))
@@ -371,10 +387,10 @@ internal fun ScoreSection(title: String, icon: ImageVector, accent: Color, conte
 }
 
 @Composable
-private fun CompactScoreActions(actions:List<ScoreAction>) {
-    FittedTools(actions.map { item ->
+private fun CompactScoreActions(actions:List<ScoreAction>,tint:Color,lead:@Composable ()->Unit) {
+    CategoryTools(actions.map { item ->
         val label=when(item.title) {
-            "Play","Loop","Tempo","Reading","Deselect" -> item.title
+            "Back a line","On a line","Slower","Faster","Play","Loop","Tempo","Reading","Deselect" -> item.title
             "Playback sound" -> "Sound"
             "Stop playback" -> "Stop"
             "Tempo ramp" -> "Ramp"
@@ -382,8 +398,7 @@ private fun CompactScoreActions(actions:List<ScoreAction>) {
             "Band instruments" -> "Parts"
             "Band mixer" -> "Mixer"
             "Include my part" -> "My part"
-            "Read whole part" -> "Read part"
-            "Review reading" -> "Review"
+            "Read notes","Review recognition","Fix notes" -> item.title
             "Clean whole part" -> "Clean all"
             "Mask brush" -> "Mask"
             "Save ensemble MIDI" -> "Band MIDI"
@@ -396,9 +411,78 @@ private fun CompactScoreActions(actions:List<ScoreAction>) {
                 if(item.title.endsWith("again")) "Rescan" else "Read page"
             } else item.title
         }
-        Shortcut(label,item.icon,item.selected,item.title,item.enabled,item.action)
-    })
+        Shortcut(label,item.icon,item.selected,item.title,item.enabled,short=if(item.title=="Review recognition")"Review" else null,tint=tint.takeIf { item.selected },action=item.action)
+    },lead)
     actions.forEach { it.popup?.invoke() }
+}
+
+/** The notes as sound: played, paused and stepped through, with how far through them it is. */
+@Composable
+private fun PlaybackLead(state:SheetsState,ready:Boolean) {
+    val tint=widgetColor(ShelfWidget.PLAYBACK)
+    val playing=ScoreTools.playing!=null
+    val going=ScoreTools.barNow()!=null
+    if(!ready && !going) {
+        // Nothing read to play yet; a paired recording still is.
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            if(state.current?.audio?.isNotEmpty()==true) TransportButton(if(Recording.playing)Icons.Default.Pause else Icons.Default.PlayArrow,
+                if(Recording.playing)"Pause recording" else "Play the recording",running=Recording.playing,tint=widgetColor(ShelfWidget.RECORDING)) {Recording.toggle(state)}
+            ReadingLead(state,"to play its notes")
+        }
+        return
+    }
+    val buttons:@Composable ()->Unit={
+        IconButton({ScoreTools.stepBars(state,-1)},Modifier.size(48.dp),enabled=going) {Icon(Icons.Default.SkipPrevious,"Back a bar")}
+        TransportButton(if(playing)Icons.Default.Pause else Icons.Default.PlayArrow,if(playing)"Pause notes" else if(going)"Resume notes" else "Play notes",running=playing,tint=tint) {
+            when { playing -> ScoreTools.pause(state);going -> ScoreTools.resume(state);else -> ScoreTools.playSelected(state) }
+        }
+        IconButton({ScoreTools.stepBars(state,1)},Modifier.size(48.dp),enabled=going) {Icon(Icons.Default.SkipNext,"On a bar")}
+        if(going) IconButton({ScoreTools.stop(state)},Modifier.size(48.dp)) {Icon(Icons.Default.Stop,"Stop notes")}
+    }
+    val words:@Composable (Modifier)->Unit={ m ->
+        Column(m.padding(horizontal=6.dp)) {
+            val band=ScoreTools.bandReading
+            Text(when {
+                band!=null -> "${if(band.phase==ScoreTools.BandReadPhase.CHECKING)"Checking" else "Reading"} ${band.done} of ${band.total}"
+                playing -> "Bar ${ScoreTools.visibleBar(state) ?: ""}"
+                going -> "Paused · bar ${ScoreTools.visibleBar(state) ?: ""}"
+                else -> "Score playback"
+            },style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            LinearProgressIndicator(progress={if(going)ScoreTools.playbackProgress else 0f},color=tint,modifier=Modifier.fillMaxWidth().padding(top=4.dp).height(4.dp))
+            Text("${SharedMetronome.bpm.toInt()} BPM",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1)
+        }
+    }
+    // The rail is too narrow for both side by side.
+    if(LocalMusicCategoryRail.current) Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
+        Row(verticalAlignment=Alignment.CenterVertically) {buttons()}
+        words(Modifier.fillMaxWidth())
+    } else Row(verticalAlignment=Alignment.CenterVertically) {buttons();words(Modifier.width(112.dp))}
+}
+
+/** Whether this page's notes are read, and the reading of them: how far, and stopping it. */
+@Composable
+private fun ReadingLead(state:SheetsState,purpose:String?=null) {
+    val file=state.currentPath?.let(::File)
+    val here=state.pageShown.first
+    val read=ScoreTools.scoreHere(state)?.hasRead(here)==true
+    val busy=Transcriber.busy
+    val failed=Transcriber.failure?.takeIf { it.first==state.currentPath && busy==null && !read }?.second
+    val tint=if(failed!=null)MaterialTheme.colorScheme.error else widgetColor(ShelfWidget.SCORE)
+    var progress by remember {mutableFloatStateOf(0f)}
+    LaunchedEffect(busy!=null) { while(busy!=null) {progress=Transcriber.smoothProgress() ?: 0f;kotlinx.coroutines.delay(150)} }
+    Row(Modifier.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
+        Column(Modifier.widthIn(min=96.dp,max=170.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Icon(if(busy!=null)Icons.Default.HourglassTop else if(read)Icons.Default.CheckCircle else if(failed!=null)Icons.Default.ErrorOutline else Icons.Default.MenuBook,null,Modifier.size(16.dp),tint=tint)
+                Text(when { busy!=null -> busy;read -> "Page ${here+1} is read";failed!=null -> "Page ${here+1}: ${failed.lowercase()}";else -> "Page ${here+1} not read" },Modifier.padding(start=4.dp),
+                    style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            if(busy!=null) LinearProgressIndicator(progress={progress},color=tint,modifier=Modifier.fillMaxWidth().padding(top=4.dp).height(4.dp))
+            else if(!read && purpose!=null) Text("Read it $purpose",style=MaterialTheme.typography.labelSmall,maxLines=1,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if(busy!=null) IconButton({Transcriber.stopAsked=true},Modifier.size(48.dp),enabled=!Transcriber.stopAsked) {Icon(Icons.Default.Stop,"Stop reading")}
+        else if(!read && purpose!=null) TextButton({if(file!=null)Transcriber.read(state,file,pages=setOf(here)){Perform.marksChanged()}},Modifier.heightIn(min=48.dp),enabled=file!=null) {Text("Read page")}
+    }
 }
 
 @Composable

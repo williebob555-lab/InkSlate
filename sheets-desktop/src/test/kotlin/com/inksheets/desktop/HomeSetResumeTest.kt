@@ -66,7 +66,7 @@ class HomeSetResumeTest {
         file.delete()
         s.resumeHomeSetlist()
         assertEquals(before, p.opens)
-        assertTrue(s.edgeNotice.orEmpty().contains("unavailable"))
+        assertTrue(s.edgeNotice.orEmpty(), s.edgeNotice.orEmpty().contains("File missing: Score.pdf"))
         s.change { editSetlist(setId) { entries = emptyList() } }
         assertNull(s.homeSetResume())
     }

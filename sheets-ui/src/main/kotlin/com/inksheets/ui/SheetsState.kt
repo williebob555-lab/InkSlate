@@ -127,9 +127,89 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         companion.pageTurned(mark.page - 1)
     }
 
-    /** The part a setlist entry opens: the one its page is in, or else the player's own. */
+    /**
+     * The part a setlist entry opens: the one chosen for it, or else the player's own. Null where
+     * the chosen one is gone - another part is never opened in its place without being asked for.
+     */
     internal fun entryPart(entry: com.inksheets.core.SetlistEntry, song: com.inksheets.core.Song): com.inksheets.core.Part? =
-        entry.part?.let { id -> song.parts.firstOrNull { it.id == id } } ?: partFor(song)
+        entry.part?.let { id -> return song.parts.firstOrNull { it.id == id } } ?: partFor(song)
+
+    /** Why [entry] cannot be opened here, naming the file that is missing; null when it can. */
+    internal fun entryIssue(entry: com.inksheets.core.SetlistEntry): String? {
+        val song = library?.song(entry.songId) ?: return "The song was removed from the library."
+        val part = entryPart(entry, song)
+        return when {
+            part == null && entry.part != null -> "The part chosen for this set is no longer in the song."
+            part == null -> "The song has no part to open."
+            partFile(song, part) == null -> "File missing: ${part.file}"
+            else -> null
+        }
+    }
+
+    /**
+     * A set entry that would not open: which one, why, and the way the player was going - so it
+     * can be skipped or put right. What was on the screen stays there meanwhile.
+     */
+    internal data class SetProblem(val setlistId: String, val entryId: String, val title: String, val reason: String, val by: Int, val once: List<String>?)
+    internal var setProblem by mutableStateOf<SetProblem?>(null)
+
+    private fun cannotOpen(setlistId: String, entry: com.inksheets.core.SetlistEntry, reason: String, by: Int, once: List<String>?) {
+        val title = entry.label ?: library?.song(entry.songId)?.title ?: "Removed song"
+        setProblem = SetProblem(setlistId, entry.id, title, reason, by, once)
+        edgeNotice = "Cannot open $title. $reason"
+        edgeNoticeAt = System.currentTimeMillis()
+    }
+
+    /** Past the entry that would not open, to the one after it - which may have a trouble of its own. */
+    internal fun skipProblem() {
+        val problem = setProblem ?: return
+        setProblem = null
+        val entries = library?.setlist(problem.setlistId)?.entries ?: return
+        val order = if (problem.once == null) entries.indices.toList()
+            else entries.indices.sortedBy { i -> problem.once.indexOf(entries[i].id).takeIf { it >= 0 } ?: Int.MAX_VALUE }
+        val next = order.getOrNull(order.indexOf(entries.indexOfFirst { it.id == problem.entryId }) + problem.by)
+        if (next == null) {
+            edgeNotice = if (problem.by > 0) "End of the set" else "Start of the set"
+            edgeNoticeAt = System.currentTimeMillis()
+        } else playSetlist(problem.setlistId, next, once = problem.once, by = problem.by)
+    }
+
+    /** Put right: open the entry that was wanted. */
+    internal fun retryProblem() {
+        val problem = setProblem ?: return
+        val index = library?.setlist(problem.setlistId)?.entries?.indexOfFirst { it.id == problem.entryId } ?: -1
+        setProblem = null
+        if (index >= 0) playSetlist(problem.setlistId, index, once = problem.once, by = problem.by)
+    }
+
+    /**
+     * Give [part] of [song], whose file is gone, the file [chosen]: used where it is when it is in
+     * the music folder, else copied to where the missing one was. Returns what went wrong, or null.
+     * Off the UI thread.
+     */
+    internal fun restoreFile(song: com.inksheets.core.Song, part: com.inksheets.core.Part, chosen: File): String? {
+        val base = root ?: return "No library open"
+        if (chosen.extension.lowercase() !in com.inksheets.core.LibraryScan.MUSIC) return "Choose a PDF or a picture."
+        importing++
+        return try {
+            val rel = relative(chosen) ?: run {
+                val wanted = File(base, part.file.substringBeforeLast('.', part.file) + "." + chosen.extension)
+                if (!wanted.canonicalFile.toPath().startsWith(base.canonicalFile.toPath())) return "The part is outside the library."
+                var to = wanted
+                var n = 2
+                while (to.exists()) to = File(wanted.parentFile, "${wanted.nameWithoutExtension} (restored ${n++}).${wanted.extension}")
+                to.parentFile?.mkdirs()
+                chosen.copyTo(to)
+                relative(to) ?: return "The part is outside the library."
+            }
+            if (rel != part.file) library?.let { lib ->
+                val now = lib.song(song.id) ?: return "The song was removed from the library."
+                lib.editSong(song.id) { parts = now.parts.map { if (it.id == part.id) it.copy(file = rel) else it } }
+            }
+            null
+        } catch (e: Exception) { e.message ?: "The file could not be copied." }
+        finally { importing--; platform.onMain { change { } } }
+    }
 
     /** The page (0-based) a setlist entry opens at. A page of some other part means nothing in [part]. */
     internal fun entryStart(entry: com.inksheets.core.SetlistEntry, part: com.inksheets.core.Part): Int =
@@ -316,6 +396,8 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
 
     /** A watch on the wrist: flick it to turn the page (experimental). */
     val watch = WatchFlicks(this)
+    /** The connection page just closed, for the keyboard to go back to what opened it. */
+    internal var connectionLeft: String? = null
     var companionOpen by mutableStateOf(false)
 
     /** The recordings panel, for the song opened last. */
@@ -330,6 +412,27 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
 
     /** A song tapped that has no music to open: shown its recordings or details instead (Home). */
     var nothingToOpen by mutableStateOf<com.inksheets.core.Song?>(null)
+    /** A song asked for whose part's file is not on this device: song id and part id. See MissingFileDialog. */
+    internal var missingFile by mutableStateOf<Pair<String, String>?>(null)
+
+    // ---- the song in Home's editing panel ------------------------------------------
+    internal var songEditor by mutableStateOf<SongEdit?>(null)
+        private set
+    /** Something typed there and not saved. */
+    internal var songEditorDirty by mutableStateOf(false)
+    /** Asked to leave it so: null, or what to go to once that is settled. */
+    internal var songEditorLeaving by mutableStateOf<(() -> Unit)?>(null)
+    /** Edit [song]. Another one's unsaved changes are asked about first, never dropped or mixed up with this one's. */
+    internal fun openEditor(song: com.inksheets.core.Song, section: SongSection = SongSection.DETAILS) {
+        val open = songEditor
+        val go = { songEditorDirty = false; songEditorLeaving = null; songEditor = SongEdit(song.id, section) }
+        when {
+            open?.songId == song.id -> songEditor = SongEdit(song.id, section)
+            open != null && songEditorDirty -> songEditorLeaving = go
+            else -> go()
+        }
+    }
+    internal fun closeEditor() { songEditor = null; songEditorDirty = false; songEditorLeaving = null }
     var metronomeOpen by mutableStateOf(false)
 
     /** The window [action]'s button opens is open now: its button is lit, and closes it. */
@@ -527,19 +630,14 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
      * Open a setlist as tabs - every song, in order, with your instrument's part - and bring entry
      * [index] to the front. Remembered for the pedals, the strip and companion mode.
      */
-    fun playSetlist(setlistId: String, index: Int, resumePage: Int? = null, once:List<String>?=null) {
+    fun playSetlist(setlistId: String, index: Int, resumePage: Int? = null, once:List<String>?=null, by: Int = 1) {
         val lib = library ?: return
         val entries = lib.setlist(setlistId)?.entries ?: return
         val entry = entries.getOrNull(index) ?: return
-        val song = lib.song(entry.songId) ?: run {
-            edgeNotice = "This song was removed from the library"; edgeNoticeAt = System.currentTimeMillis(); return
-        }
-        val selectedPart = entryPart(entry, song)
-        if (selectedPart == null || partFile(song, selectedPart) == null) {
-            edgeNotice = "Cannot open ${song.title}: its part is unavailable"
-            edgeNoticeAt = System.currentTimeMillis()
-            return
-        }
+        entryIssue(entry)?.let { cannotOpen(setlistId, entry, it, by, once); return }
+        setProblem = null
+        val song = lib.song(entry.songId) ?: return
+        val selectedPart = entryPart(entry, song) ?: return
         val tabs = ArrayList<Pair<File, String>>()
         var focus = 0
         temporaryOrder=once?.let { setlistId to it }
@@ -776,10 +874,12 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         val part = song?.let { entryPart(entry, it) }
         val file = song?.let { s -> part?.let { partFile(s, it) } }
         if (song == null || part == null || file == null) {
-            edgeNotice = if (song == null) "The next song was removed from the library" else "Cannot open ${song.title}: its part is unavailable"
-            edgeNoticeAt = System.currentTimeMillis()
+            // Not past it, and not something else instead: this song stays up while the player
+            // says whether to skip that one or put it right.
+            cannotOpen(setlistId, entry, entryIssue(entry) ?: "Its part is unavailable.", if (by < 0) -1 else 1, temporaryOrder?.second)
             return false
         }
+        setProblem = null
         // A song turned to starts at its start, or the page it is in the set for, whatever page
         // its tab was left on.
         rehearsal?.stop()
@@ -1225,9 +1325,9 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
     fun takeOut(setlistId: String, entryId: String) {
         val lib = library ?: return
         val before = lib.setlist(setlistId)?.entries ?: return
-        val title = before.firstOrNull { it.id == entryId }?.let { lib.song(it.songId)?.title } ?: "it"
+        val title = before.firstOrNull { it.id == entryId }?.let { it.label ?: lib.song(it.songId)?.title } ?: "it"
         change { removeFromSetlist(setlistId, entryId) }
-        offerUndo("Took $title out") {
+        offerUndo("Removed $title from the setlist") {
             change {
                 val now = setlist(setlistId)?.entries.orEmpty()
                 if (now.none { it.id == entryId }) {
@@ -1388,11 +1488,14 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         val inbox = File(base, "Inbox")
         val made = HashMap<String, String>()
         val touched = ArrayList<String>()
+        val open = openParts()
         importing++
         try {
             files.zip(fates).forEach { (f, fate) ->
                 when (fate) {
-                    Fate.Skip -> Unit
+                    Fate.Skip, is Fate.Ask -> Unit
+                    // The copy here stays exactly as it is; only the setlist may gain the song.
+                    is Fate.KeepMine -> touched += fate.songId
                     is Fate.Replace -> {
                         try {
                             val song=checkNotNull(lib.song(fate.songId)) { "Song unavailable" }
@@ -1418,8 +1521,13 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
                         }
                     }
                     is Fate.NewSong, is Fate.AddTo -> {
+                        // The very same file again is no second part.
+                        if (fate is Fate.AddTo && lib.song(fate.songId)?.let { holds(it, f) } == true) { touched += fate.songId; return@forEach }
                         inbox.mkdirs()
-                        var target = File(inbox, f.name)
+                        // A second copy of a part here is named for what is in it: a plain "(2)"
+                        // is taken for a stray copy, and one of the two would be hidden.
+                        val beside = fate is Fate.AddTo && lib.song(fate.songId)?.let { twinOf(it, f) } != null
+                        var target = File(inbox, if (beside) "${f.nameWithoutExtension} (new ${shortHash(f)}).${f.extension}" else f.name)
                         var i = 2
                         while (target.exists()) target = File(inbox, f.nameWithoutExtension + " (" + i++ + ")." + f.extension)
                         if (runCatching { f.copyTo(target) }.isFailure) return@forEach
@@ -1461,10 +1569,46 @@ class SheetsState(val platform: SheetsPlatform, openLater: Boolean = false) {
         } finally {
             importing--
         }
-        platform.onMain { version = lib.version }
+        platform.onMain { version = lib.version; keepOpenParts(open) }
         if (touched.isNotEmpty()) { runCatching { readUnknownParts() }; runCatching { readTempos() } }
         return problems
     }
+
+    /** The part each song opens now, to compare once something is brought in. */
+    internal fun openParts(): Map<String, com.inksheets.core.Part> =
+        library?.songs.orEmpty().mapNotNull { s -> partFor(s)?.let { s.id to it } }.toMap()
+
+    /**
+     * After an import: a song that has gained a second copy of the part it opens goes on opening
+     * the one it did, with the marks on it. A part for the player's own instrument, where there
+     * was only a stand-in, is still taken up. UI thread.
+     */
+    internal fun keepOpenParts(before: Map<String, com.inksheets.core.Part>) {
+        val lib = library ?: return
+        val pins = before.mapNotNull { (id, was) ->
+            val song = lib.song(id) ?: return@mapNotNull null
+            val now = partFor(song) ?: return@mapNotNull null
+            if (now.id != was.id && now.instrument == was.instrument && now.chair == was.chair && song.parts.any { it.id == was.id }) id to was.id else null
+        }
+        if (pins.isNotEmpty()) savePicks(partPicks + pins)
+    }
+
+    /** Whether [song] already has this very file, as a part or a recording. */
+    internal fun holds(song: com.inksheets.core.Song, file: File): Boolean =
+        (song.parts.map { it.file } + song.audio.map { it.file }).mapNotNull(::fileOf)
+            .any { it.isFile && it.length() == file.length() && it.readBytes().contentEquals(file.readBytes()) }
+
+    /** The part of [song] that [file] is another copy of: the same name, or the same instrument and chair. */
+    internal fun twinOf(song: com.inksheets.core.Song, file: File): com.inksheets.core.Part? {
+        if (file.extension.lowercase() !in com.inksheets.core.LibraryScan.MUSIC) return null
+        val planned = com.inksheets.core.ImportPlan.readPart(file.name)
+        val name = com.inksheets.core.Library.matchKey(com.inksheets.core.ImportPlan.readableName(file.name))
+        return song.parts.firstOrNull { com.inksheets.core.Library.matchKey(com.inksheets.core.ImportPlan.readableName(it.file.substringAfterLast('/'))) == name }
+            ?: planned.instrument?.let { i -> song.parts.firstOrNull { it.instrument == i && it.chair == planned.chair } }
+    }
+
+    private fun shortHash(file: File): String = java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+        .take(4).joinToString("") { "%02x".format(it.toInt() and 255) }
 
     /** Parts whose file is not on this device. */
     fun missingParts(): List<Pair<com.inksheets.core.Song, com.inksheets.core.Part>> =

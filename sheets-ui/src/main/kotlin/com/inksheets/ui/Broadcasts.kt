@@ -185,7 +185,8 @@ internal fun SendNote(state: SheetsState, onSent: (String) -> Unit) {
 internal fun SendNoteDialog(state: SheetsState, onClose: () -> Unit) {
     var said by remember { mutableStateOf<String?>(null) }
     SheetDialog(title = "Message the band", onDismiss = onClose, buttons = { TextButton(onClick = onClose) { Text("Done") } }) {
-        Column {
+        // Scrolls: in the dock only a part of it is in sight at once.
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             SendNote(state) { said = it }
             said?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp)) }
         }

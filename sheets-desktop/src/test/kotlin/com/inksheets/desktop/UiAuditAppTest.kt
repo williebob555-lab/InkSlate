@@ -2,6 +2,7 @@ package com.inksheets.desktop
 
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.inkslate.desktop.AppFlavor
 import com.inkslate.desktop.AppRoot
@@ -11,6 +12,7 @@ import com.inkslate.desktop.Shortcuts
 import com.inksheets.core.omr.Recognizer
 import com.inksheets.core.omr.Score
 import com.inksheets.ui.ScoreTools
+import com.inksheets.ui.ShelfWidget
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -99,7 +101,12 @@ class UiAuditAppTest {
                 }
                 // Playing: the bar along the foot that steers it.
                 runOnIdle { ScoreTools.play(s) }
-                look("playing", "Back a line", "Back a bar", "Pause", "On a bar", "On a line", "Slower", "Faster", "Stop")
+                // At rest and in any other tool Pause is in the dock; the rest of the steering is Playback's own row, some of it a swipe along.
+                look("playing", "Pause")
+                runOnIdle { s.expandMusicCategory(ShelfWidget.PLAYBACK) }
+                look("playing-steering", "Back a bar", "Pause notes", "On a bar", "Stop notes")
+                for (d in listOf("Back a line", "On a line", "Slower", "Faster"))
+                    onNodeWithContentDescription(d).assertExists() // in the row that scrolls; this clock stands still, so it is not scrolled here
                 runOnIdle { ScoreTools.stop(s); ScoreTools.open = false }
                 settle(10)
                 runOnIdle { openSettings?.invoke() }

@@ -57,9 +57,18 @@ class PlayAlongOffTest {
             PlayAlong.pageChanged(state, file.absolutePath, 0)
             state.pageShown = 1 to 3
             PlayAlong.pageChanged(state, file.absolutePath, 1)
+            // Off: past the learned moment, no page turns by itself, and none is learned.
+            var turns = 0
+            com.inkslate.core.Perform.document = { _ -> turns++; true }
+            PlayAlong.tick(state)
+            assertEquals(0, turns)
+            assertEquals("Turns: off", PlayAlong.hint)
+            com.inkslate.core.Perform.document = null
             assertEquals(listOf(1200L, 2500L), state.library!!.song(song.id)!!.audio.single().partTurns[part.id])
             // Re-enabling restores intentional teaching without needing a new recording session.
             PlayAlong.toggle(state)
+            PlayAlong.pageChanged(state, file.absolutePath, 1)
+            assertEquals("switching it back on changes nothing", listOf(1200L, 2500L), state.library!!.song(song.id)!!.audio.single().partTurns[part.id])
             player.positionMs = 15_000L
             state.pageShown = 2 to 3
             PlayAlong.pageChanged(state, file.absolutePath, 2)

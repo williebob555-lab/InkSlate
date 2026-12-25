@@ -211,9 +211,9 @@ private fun LibraryHealth(state: SheetsState, health: Boolean = true, experiment
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Listen and turn pages")
+                Text("Follow my playing")
                 Text(
-                    "A Listen button: follows the band through the microphone and turns the page.",
+                    "Adds the button: listens and turns pages with you or the band. Test Listen, under Pages, shows when it would turn without turning.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

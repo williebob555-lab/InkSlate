@@ -114,7 +114,12 @@ internal fun ImportReview(state: SheetsState, groups: SnapshotStateList<ReviewGr
                             modifier = Modifier.clickable { renaming = i }
                         )
                         if (target != null) {
-                            Text("Adds to “${target.title}”, already in your library", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text("Adds to “${target.title}”, already in your library" + (editionOf(target)?.let { " ($it)" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        } else if (!g.skip) {
+                            val same = existing.count { Library.matchKey(it.title) == Library.matchKey(g.title) }
+                            if (same > 0) Text("Stays separate from the $same with this title. Use Add to a song to merge.",
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                         g.items.forEach { item ->
                             Text(item.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -127,7 +132,7 @@ internal fun ImportReview(state: SheetsState, groups: SnapshotStateList<ReviewGr
                                 groups.removeAt(i); groups.addAll(i, parts); picked.clear()
                             }) { Text("Separate") }
                             TextButton(onClick = { adding = i }) { Text(if (target == null) "Add to a song..." else "Other song...") }
-                            if (target != null) TextButton(onClick = { groups[i] = g.copy(into = null) }) { Text("New song") }
+                            if (target != null) TextButton(onClick = { groups[i] = g.copy(into = null, apart = true) }) { Text("New song") }
                             TextButton(onClick = { groups[i] = g.copy(skip = !g.skip) }) { Text(if (g.skip) "Include" else "Leave out") }
                         }
                     }
@@ -149,6 +154,13 @@ internal fun ImportReview(state: SheetsState, groups: SnapshotStateList<ReviewGr
     }
 }
 
-/** The song already in the library an imported title belongs to, if any. */
-internal fun existingFor(state: SheetsState, title: String): String? =
-    state.library?.songs?.firstOrNull { !it.apart && Library.matchKey(it.title) == Library.matchKey(title) }?.id
+/** Who wrote or arranged [song], to tell it from others of its title. */
+internal fun editionOf(song: com.inksheets.core.Song): String? =
+    (song.composers + song.arrangers.map { "arr. $it" }).joinToString(", ").ifBlank { null }
+
+/**
+ * The song already in the library an imported title belongs to, if there is no doubt: the one
+ * already holding [files], or the only one of that title. Two arrangements are left to the person.
+ */
+internal fun existingFor(state: SheetsState, title: String, files: List<String> = emptyList()): String? =
+    state.library?.let { com.inksheets.core.BulkImport.existing(it, title, files)?.id }

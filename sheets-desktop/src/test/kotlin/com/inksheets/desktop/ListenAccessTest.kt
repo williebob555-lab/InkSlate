@@ -63,7 +63,7 @@ class ListenAccessTest {
             runDesktopComposeUiTest(width = width, height = height) {
                 setContent { MaterialTheme { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
                 waitForIdle()
-                onNodeWithContentDescription("Listen and turn the pages").assertIsDisplayed()
+                onNodeWithContentDescription("Follow my playing and turn the pages").assertIsDisplayed()
             }
         }
     }

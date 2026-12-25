@@ -168,6 +168,13 @@ data class Song(
 
     /** Each part's instrument and chair, "trumpet#2": two parts on one of these are two editions. */
     val seats: Set<String> get() = parts.mapNotNull { p -> p.instrument?.let { "$it#${p.chair ?: 0}" } }.toSet()
+
+    /** [other] names a different composer or arranger: another edition, whatever its title. */
+    fun otherEdition(other: Song): Boolean {
+        fun differ(a: List<String>, b: List<String>) = a.isNotEmpty() && b.isNotEmpty() &&
+            a.map(Library::matchKey).toSet() != b.map(Library::matchKey).toSet()
+        return differ(composers, other.composers) || differ(arrangers, other.arrangers)
+    }
 }
 
 /** One place in a setlist. The same song can be in a setlist more than once, each its own entry. */

@@ -100,7 +100,15 @@ internal fun WatchSettings(state: SheetsState) {
             hello.model == null -> "${watch.watches.first()}: listening, but not calibrated yet."
             else -> "${watch.watches.first()}: listening, calibrated for ${hello.model}."
         }
-        Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        val phase = when {
+            watch.lookedAt == 0L -> LinkPhase.SEARCHING
+            watch.watches.isEmpty() -> LinkPhase.NONE_FOUND
+            hello == null -> LinkPhase.DISCONNECTED
+            else -> LinkPhase.CONNECTED
+        }
+        LinkCard(phase, if (watch.watches.isEmpty()) "Watch" else "${watch.watches.first()} · watch", status) {
+            if (phase == LinkPhase.NONE_FOUND || phase == LinkPhase.DISCONNECTED) androidx.compose.material3.OutlinedButton(onClick = { watch.look() }) { Text("Retry") }
+        }
         if (hello != null && !hello.calibrating) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { watch.listen(!hello.listening) }) { Text(if (hello.listening) "Stop the watch listening" else "Listen") }

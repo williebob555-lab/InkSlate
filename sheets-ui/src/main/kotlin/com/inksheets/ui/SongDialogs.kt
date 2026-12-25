@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -76,8 +78,16 @@ import com.inksheets.core.Song
 
 /** A song's details, and which instrument each of its parts is for. */
 @Composable
-internal fun SongEditorDialog(state: SheetsState, song: Song, initialParts: Boolean = false, onClose: () -> Unit) {
-    var assignments by remember(song.id) { mutableStateOf(initialParts) }
+internal fun SongEditorDialog(state: SheetsState, song: Song, initialParts: Boolean = false, request: SongEdit? = null, onClose: () -> Unit) {
+    var section by remember(song.id) { mutableStateOf(request?.section ?: if (initialParts) SongSection.PARTS else SongSection.DETAILS) }
+    // Asked for again, at another of its sections: what is typed stays.
+    androidx.compose.runtime.LaunchedEffect(request) { request?.let { section = it.section } }
+    var assignments by object : androidx.compose.runtime.MutableState<Boolean> {
+        override var value get() = section == SongSection.PARTS
+            set(on) { section = if (on) SongSection.PARTS else SongSection.DETAILS }
+        override fun component1() = value
+        override fun component2(): (Boolean) -> Unit = { value = it }
+    }
     var title by remember { mutableStateOf(song.title) }
     var composers by remember { mutableStateOf(song.composers.joinToString(", ")) }
     var arrangers by remember { mutableStateOf(song.arrangers.joinToString(", ")) }
@@ -95,6 +105,14 @@ internal fun SongEditorDialog(state: SheetsState, song: Song, initialParts: Bool
 
     fun list(text: String) = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
+    val changed = title.trim().ifEmpty { song.title } != song.title || list(composers) != song.composers || list(arrangers) != song.arrangers ||
+        key.trim().ifEmpty { null } != song.key || time.trim().ifEmpty { null } != song.timeSignature || tempo.trim().toIntOrNull() != song.tempo ||
+        list(tags) != song.genres + song.tags || colour != song.color || notes.trim().ifEmpty { null } != song.notes ||
+        parts.toList() != song.parts.let { was -> parts.mapNotNull { p -> was.firstOrNull { it.id == p.id } } }
+    if (request != null) androidx.compose.runtime.SideEffect { state.songEditorDirty = changed }
+    /** Back, the X, a swipe down: straight out when nothing is unsaved, else asked. */
+    fun leave() { if (request != null && changed) state.songEditorLeaving = { onClose() } else onClose() }
+
     // A subtask replaces this frame rather than stacking another dialog on top.
     // Cancelling returns to the same draft, including unsaved assignment edits.
     moving?.let { part ->
@@ -110,75 +128,94 @@ internal fun SongEditorDialog(state: SheetsState, song: Song, initialParts: Bool
         return
     }
 
+    fun save() {
+        // Only what was changed here is written: the dialog shows the song as it was when
+        // opened, and a part that arrived meanwhile (or an instrument read in the
+        // background) must not be overwritten by that old picture of it.
+        state.change {
+            editSong(song.id) {
+                val t = title.trim().ifEmpty { song.title }
+                if (t != song.title) this.title = t
+                if (list(composers) != song.composers) this.composers = list(composers)
+                if (list(arrangers) != song.arrangers) this.arrangers = list(arrangers)
+                if (key.trim().ifEmpty { null } != song.key) this.key = key.trim().ifEmpty { null }
+                if (time.trim().ifEmpty { null } != song.timeSignature) this.timeSignature = time.trim().ifEmpty { null }
+                val bpm = tempo.trim().toIntOrNull()
+                // A tempo typed or picked is the person's: reading again leaves it be.
+                if (bpm != song.tempo) { this.tempo = bpm; this.tempoRead = false }
+                if (list(tags) != song.genres + song.tags) this.tags = list(tags)
+                if (colour != song.color) this.color = colour
+                if (notes.trim().ifEmpty { null } != song.notes) this.notes = notes.trim().ifEmpty { null }
+            }
+            val before = song.parts.associateBy { it.id }
+            val now = this.song(song.id)?.parts.orEmpty().associateBy { it.id }
+            for (p in parts) {
+                val was = before[p.id] ?: continue
+                val current = now[p.id] ?: continue
+                if (p == was) continue
+                // Apply individual field differences. A fresh background assignment or a
+                // page range received from another device must survive an unrelated edit.
+                writePart(song.id, current.copy(
+                    instrument = if (p.instrument != was.instrument) p.instrument else current.instrument,
+                    chair = if (p.chair != was.chair) p.chair else current.chair,
+                    also = if (p.also != was.also) p.also else current.also,
+                    firstPage = if (p.firstPage != was.firstPage) p.firstPage else current.firstPage,
+                    lastPage = if (p.lastPage != was.lastPage) p.lastPage else current.lastPage,
+                    source = if (p.instrument != was.instrument || p.chair != was.chair || p.also != was.also) p.source else current.source
+                ))
+            }
+        }
+    }
+
     SheetDialog(
         title = song.title,
-        onDismiss = onClose,
+        // A lambda, not ::leave: a reference to a local function counts as the same one however stale.
+        onDismiss = { leave() },
         wide = true,
         buttons = {
-            TextButton(onClick = onClose) { Text("Cancel") }
-            Button(enabled = validRanges, onClick = {
-                // Only what was changed here is written: the dialog shows the song as it was when
-                // opened, and a part that arrived meanwhile (or an instrument read in the
-                // background) must not be overwritten by that old picture of it.
-                state.change {
-                    editSong(song.id) {
-                        val t = title.trim().ifEmpty { song.title }
-                        if (t != song.title) this.title = t
-                        if (list(composers) != song.composers) this.composers = list(composers)
-                        if (list(arrangers) != song.arrangers) this.arrangers = list(arrangers)
-                        if (key.trim().ifEmpty { null } != song.key) this.key = key.trim().ifEmpty { null }
-                        if (time.trim().ifEmpty { null } != song.timeSignature) this.timeSignature = time.trim().ifEmpty { null }
-                        val bpm = tempo.trim().toIntOrNull()
-                        // A tempo typed or picked is the person's: reading again leaves it be.
-                        if (bpm != song.tempo) { this.tempo = bpm; this.tempoRead = false }
-                        if (list(tags) != song.genres + song.tags) this.tags = list(tags)
-                        if (colour != song.color) this.color = colour
-                        if (notes.trim().ifEmpty { null } != song.notes) this.notes = notes.trim().ifEmpty { null }
-                    }
-                    val before = song.parts.associateBy { it.id }
-                    val now = this.song(song.id)?.parts.orEmpty().associateBy { it.id }
-                    for (p in parts) {
-                        val was = before[p.id] ?: continue
-                        val current = now[p.id] ?: continue
-                        if (p == was) continue
-                        // Apply individual field differences. A fresh background assignment or a
-                        // page range received from another device must survive an unrelated edit.
-                        writePart(song.id, current.copy(
-                            instrument = if (p.instrument != was.instrument) p.instrument else current.instrument,
-                            chair = if (p.chair != was.chair) p.chair else current.chair,
-                            also = if (p.also != was.also) p.also else current.also,
-                            firstPage = if (p.firstPage != was.firstPage) p.firstPage else current.firstPage,
-                            lastPage = if (p.lastPage != was.lastPage) p.lastPage else current.lastPage,
-                            source = if (p.instrument != was.instrument || p.chair != was.chair || p.also != was.also) p.source else current.source
-                        ))
-                    }
-                }
-                onClose()
-            }) { Text("Save") }
+            TextButton(onClick = onClose) { Text(if (changed || section == SongSection.DETAILS || section == SongSection.PARTS) "Cancel" else "Done") }
+            // What is done as it is pressed, on the other two, needs no saving.
+            if (changed || section == SongSection.DETAILS || section == SongSection.PARTS)
+                Button(enabled = validRanges, onClick = { save(); onClose() }) { Text("Save") }
         }
     ) {
         BoxWithConstraints {
         val short = maxHeight < 360.dp
         Column {
-            TabRow(selectedTabIndex = if (assignments) 1 else 0, containerColor = Color.Transparent) {
-                Tab(selected = !assignments, onClick = { assignments = false }) {
-                    Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Icon(Icons.Default.Description, null, Modifier.size(19.dp)); Text("Details")
+            state.songEditorLeaving?.takeIf { request != null }?.let { go ->
+                Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 10.dp, vertical = 2.dp), verticalArrangement = Arrangement.Center) {
+                        Text("Unsaved changes to ${song.title}", Modifier.align(Alignment.CenterVertically).padding(end = 8.dp), style = MaterialTheme.typography.titleSmall)
+                        TextButton(onClick = { state.songEditorLeaving = null }) { Text("Keep editing") }
+                        TextButton(onClick = { state.songEditorDirty = false; go() }) { Text("Discard") }
+                        TextButton(enabled = validRanges, onClick = { save(); state.songEditorDirty = false; go() }) { Text("Save changes") }
                     }
                 }
-                Tab(selected = assignments, onClick = { assignments = true }) {
-                    Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Icon(Icons.Default.LibraryMusic, null, Modifier.size(19.dp)); Text("Parts (${parts.size})")
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val icons = maxWidth >= 480.dp
+            TabRow(selectedTabIndex = section.ordinal, containerColor = Color.Transparent) {
+                SongSection.entries.forEach { s ->
+                    Tab(selected = section == s, onClick = { section = s }) {
+                        Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            if (icons) Icon(when (s) { SongSection.DETAILS -> Icons.Default.Description; SongSection.PARTS -> Icons.Default.LibraryMusic
+                                SongSection.SETLISTS -> Icons.Default.PlaylistAdd; SongSection.SHARE -> Icons.Default.Share }, null, Modifier.size(19.dp))
+                            Text(if (s == SongSection.PARTS) "Parts (${parts.size})" else s.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
+            }
             }
             HorizontalDivider()
             if (!validRanges) Text("A part has an invalid page range. Check the Parts tab before saving.",
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 4.dp))
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                .testTag(if (assignments) "part-assignments-body" else "song-details-body")) {
-            if (!assignments) {
+                .testTag(when (section) { SongSection.PARTS -> "part-assignments-body"; SongSection.DETAILS -> "song-details-body"; else -> "song-other-body" })) {
+            if (section == SongSection.SETLISTS) SongSetlists(state, song)
+            else if (section == SongSection.SHARE) SongSharing(state, state.library?.song(song.id) ?: song)
+            else if (!assignments) {
             EditorSection(Icons.Default.Person, "Title & credits") {
                 Field("Title", title) { title = it }
                 AdaptiveFieldPair(

@@ -164,18 +164,19 @@ internal fun HomeCompactNavigation(state: SheetsState, hasBookmarks: Boolean) {
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
         ) {
-            lists.forEach { set ->
-                TextButton(onClick = { state.homeTab = 1; state.setlistFolder = null; state.setlistShown = set.id }) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = set.color?.let(::Color) ?: MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(set.name, maxLines = 1)
-                }
-            }
+            // Ensembles, then the sets that are in none.
             folders.forEach { folder ->
                 TextButton(onClick = { state.homeTab = 1; state.setlistFolder = folder.id; state.setlistShown = null }) {
                     Icon(Icons.Default.Folder, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(folder.name, maxLines = 1)
+                }
+            }
+            lists.forEach { set ->
+                TextButton(onClick = { state.homeTab = 1; state.setlistFolder = null; state.setlistShown = set.id }) {
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = set.color?.let(::Color) ?: MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(set.name, maxLines = 1)
                 }
             }
         }
@@ -199,6 +200,7 @@ internal fun HomeContinue(state: SheetsState) {
         ?: remember(version) { state.library?.songs.orEmpty().filter { it.opened > 0 && it.parts.isNotEmpty() }.maxByOrNull { it.opened } }
         ?: return
     val part = state.partFor(song) ?: return
+    val gone = remember(version, part.file) { state.fileOf(part.file)?.isFile != true && state.partFile(song, part) == null }
     val samePart = state.fileOf(part.file)?.absolutePath == state.currentPath
     Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), shape = MaterialTheme.shapes.medium,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -209,10 +211,12 @@ internal fun HomeContinue(state: SheetsState) {
             Column(Modifier.weight(1f)) {
                 Text("Continue reading", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text(Instruments.partName(part) + if (samePart && state.pageShown.second > 0) " · page ${state.pageShown.first + 1} of ${state.pageShown.second}" else "",
+                if (gone) Text("${part.file.substringAfterLast('/')} is not on this device", maxLines = 4, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                else Text(Instruments.partName(part) + if (samePart && state.pageShown.second > 0) " · page ${state.pageShown.first + 1} of ${state.pageShown.second}" else "",
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = { resumeHomeSong(state, song) }) { Text("Resume"); Spacer(Modifier.width(5.dp)); Icon(Icons.Default.ArrowForward, null) }
+            TextButton(onClick = { resumeHomeSong(state, song) }) { Text(if (gone) "Find file" else "Resume"); Spacer(Modifier.width(5.dp)); Icon(Icons.Default.ArrowForward, null) }
         }
     }
 }
@@ -240,7 +244,7 @@ internal fun HomeSetContinue(state: SheetsState) {
 /** Resume the selected instrument without resetting a currently open part's page range. */
 internal fun resumeHomeSong(state: SheetsState, song: Song) {
     val part = state.partFor(song) ?: return
-    val file = state.partFile(song, part) ?: return
+    val file = state.partFile(song, part) ?: run { state.missingFile = song.id to part.id; return }
     state.stopPlaying()
     if (file.absolutePath == state.currentPath && state.pageShown.second > 0) {
         com.inkslate.core.Perform.requestPage(file.absolutePath, state.pageShown.first)

@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -359,7 +360,7 @@ class SheetsScreensTest {
                 state.companionOpen = true
                 waitForIdle()
                 shoot("play-together", onAllNodes(isRoot()).onFirst().captureToImage().toAwtImage())
-                onNodeWithText("Lead", useUnmergedTree = true).performClick()
+                onNodeWithText("Lead").performClick(); waitForIdle(); onNodeWithText("Start leading").performClick()
                 waitForIdle()
                 onNodeWithText("Scan to follow Test stand").assertExists()
                 onNodeWithText("Nobody following yet").assertExists()
@@ -380,7 +381,7 @@ class SheetsScreensTest {
                 setContent { MaterialTheme { Surface { SheetsHome(state, onOpenSettings = {}) } } }
                 state.companionOpen = true
                 waitForIdle()
-                onNodeWithText("Lead", useUnmergedTree = true).performClick()
+                onNodeWithText("Lead").performClick(); waitForIdle(); onNodeWithText("Start leading").performClick()
                 waitForIdle()
                 onNodeWithText("Scan to follow Test stand").assertExists()
                 shoot("leading-phone", onAllNodes(isRoot()).onFirst().captureToImage().toAwtImage())
@@ -432,7 +433,7 @@ class SheetsScreensTest {
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.onNodeWithContentDescriptionSafe(label: String) =
-        onNode(androidx.compose.ui.test.hasContentDescription(label) or androidx.compose.ui.test.hasText(label)).performClick()
+        onAllNodes(androidx.compose.ui.test.hasContentDescription(label) or androidx.compose.ui.test.hasText(label)).onFirst().performClick()
 
     @Test
     fun `tab order and setlist order follow each other, and Home puts the set away`() {

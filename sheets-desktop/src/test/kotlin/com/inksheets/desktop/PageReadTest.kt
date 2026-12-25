@@ -92,7 +92,7 @@ class PageReadTest {
             runOnIdle { ScoreTools.open = true; sheets().scorePanelOpen = true; sheets().expandMusicCategory(ShelfWidget.SCORE) }
             repeat(10) { settle() }
             shot("strip-unread")
-            assertTrue("the whole part offered", shown("Read whole part"))
+            assertTrue("the whole part offered", shown("Read notes"))
             assertTrue("this page offered", shown("Read page 3"))
 
             onNodeWithText("Read page 3").performClick()

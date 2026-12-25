@@ -92,6 +92,9 @@ interface SheetsPlatform {
     /** Sound out, for the metronome; null where there is none. */
     val audioOut: AudioOut?
 
+    /** Opens the system's page of what this app is allowed to do (Bluetooth, the microphone); null where there is no such page. */
+    val permissionSettings: (() -> Unit)? get() = null
+
     /** The microphone, for the tuner; null where there is none. */
     val microphone: Microphone?
 

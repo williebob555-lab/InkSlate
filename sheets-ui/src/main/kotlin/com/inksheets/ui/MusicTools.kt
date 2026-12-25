@@ -200,7 +200,7 @@ internal fun TunerDialog(state: SheetsState, onClose: () -> Unit) {
  * [large]: the note and needle bigger, for a phone held at arm's length.
  */
 @Composable
-internal fun TunerBody(state: SheetsState, large: Boolean = false) {
+internal fun TunerBody(state: SheetsState, large: Boolean = false, strip: Boolean = false) {
     val mic = state.platform.microphone
     // Name notes as the chosen instrument reads them: a treble-clef baritone sees C, not B-flat.
     val instrument = state.profile?.instruments?.firstOrNull()?.let { Instruments.byId[com.inksheets.core.PartChoice.seat(it).first] }
@@ -248,7 +248,34 @@ internal fun TunerBody(state: SheetsState, large: Boolean = false) {
     }
     val note = hz?.let { Tuner.note(it, if (transposed) instrument?.transpose ?: 0 else 0, a4) }
 
-    run {
+    if (strip && !LocalMusicCategoryRail.current) {
+        // In the dock's own row: the note, the needle under it and the words, then the choices.
+        val cents = note?.cents ?: 0.0
+        val inTune = note != null && abs(cents) < 5
+        DockScrollRow {
+            Text(note?.let { "${it.name}${it.octave}" } ?: "–", fontSize = 32.sp, fontWeight = FontWeight.Light,
+                textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.width(72.dp))
+            Column(Modifier.width(150.dp)) {
+                Needle(cents = if (note == null) null else cents, good = inTune, height = 28.dp)
+                Text(
+                    when {
+                        mic == null -> "No microphone"
+                        note == null -> if (failed) "Allow the microphone" else "Play a note"
+                        inTune -> "In tune"
+                        cents < 0 -> "${abs(cents).roundToInt()} cents flat"
+                        else -> "${cents.roundToInt()} cents sharp"
+                    },
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+                    color = if (inTune) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (instrument != null && instrument.transpose != 0) FilterChip(selected = transposed, onClick = { transposed = !transposed },
+                modifier = Modifier.padding(horizontal = 6.dp), label = { Text(if (transposed) "As ${instrument.name} reads" else "Concert pitch", maxLines = 1) })
+            TextButton(onClick = { a4 -= 1 }, modifier = Modifier.size(48.dp)) { Text("−") }
+            Text("A = ${a4.roundToInt()}", maxLines = 1)
+            TextButton(onClick = { a4 += 1 }, modifier = Modifier.size(48.dp)) { Text("+") }
+        }
+    } else run {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             val n = note
             Text(
@@ -288,11 +315,11 @@ internal fun TunerBody(state: SheetsState, large: Boolean = false) {
 }
 
 @Composable
-private fun Needle(cents: Double?, good: Boolean) {
+private fun Needle(cents: Double?, good: Boolean, height: androidx.compose.ui.unit.Dp = 36.dp) {
     val track = MaterialTheme.colorScheme.surfaceVariant
     val mark = if (good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
     val centre = MaterialTheme.colorScheme.onSurfaceVariant
-    Canvas(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 12.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(height).padding(horizontal = 12.dp)) {
         val mid = size.width / 2
         drawLine(track, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 6f)
         drawLine(centre, Offset(mid, 0f), Offset(mid, size.height), strokeWidth = 2f)

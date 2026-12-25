@@ -32,7 +32,7 @@ internal fun RehearsalTools(state:SheetsState) {
         Perform.jumpTo?.invoke(path,to-1)
         close()
     }
-    FittedTools(buildList {
+    val tools=buildList {
         add(Shortcut("Jump",Icons.Default.Search){panel="Jump"})
         add(Shortcut("Mark page",Icons.Default.BookmarkBorder){panel="Mark page"})
         if(book.sequence.isEmpty()) add(Shortcut("Page order",Icons.Default.Repeat){panel="Page order"})
@@ -43,11 +43,14 @@ internal fun RehearsalTools(state:SheetsState) {
         book.recent.firstOrNull { it!=page && it in range }?.let { p ->
             add(Shortcut("Back to $p",Icons.AutoMirrored.Filled.ArrowBack){jump(p)})
         }
-        add(Shortcut("Previous",Icons.AutoMirrored.Filled.NavigateBefore){Perform.run(PerformAction.PREVIOUS_PAGE)})
-        add(Shortcut("Next",Icons.AutoMirrored.Filled.NavigateNext){Perform.run(PerformAction.NEXT_PAGE)})
+        if(!state.shelf.compact) {
+            add(Shortcut("Previous",Icons.AutoMirrored.Filled.NavigateBefore){Perform.run(PerformAction.PREVIOUS_PAGE)})
+            add(Shortcut("Next",Icons.AutoMirrored.Filled.NavigateNext){Perform.run(PerformAction.NEXT_PAGE)})
+        }
         add(Shortcut("First",Icons.Default.FirstPage){jump(range.first)})
         add(Shortcut("Last",Icons.Default.LastPage){jump(range.last)})
-    })
+    }
+    if(state.shelf.compact) PagesTools(state,tools) else FittedTools(tools)
     if(panel.isEmpty()) return
     var split by remember(book,page) { mutableStateOf(book.split(page) ?: 50) }
     var input by remember(panel) { mutableStateOf(if(panel=="Page order") book.order else "") }
@@ -98,7 +101,9 @@ internal fun RehearsalTools(state:SheetsState) {
                 return@Column
             }
             if(panel=="Test Listen") {
-                Text("Predict turns without moving the score. Times refer to the reference track.")
+                Text("Listens as Follow my playing would and writes down when it would turn. It turns nothing. Times are the recording's.")
+                Text(when { Listener.testing -> Listener.status ?: "Listening…";Listener.trialPath==path && Listener.predictions.isNotEmpty() -> "Last test: ${Listener.predictions.size} turns written down";else -> "Not started" },
+                    style=MaterialTheme.typography.titleSmall)
                 if(Listener.trialPath==path) Listener.predictions.forEach { (time,target) ->
                     Text("${dockClock(time)}  →  Page ${target+1}")
                 }

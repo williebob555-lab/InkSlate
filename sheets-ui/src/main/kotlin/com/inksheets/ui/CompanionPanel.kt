@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -105,6 +106,10 @@ class Companion(private val state: SheetsState) {
             state.current?.let { announce(state.pageShown.first) }
         }
     private var shareInkState by mutableStateOf(state.platform.pref(K_SHARE_INK) == "true")
+
+    /** The leader followed now has answered at least once: not answering now is a link lost, not one still being made. */
+    internal var heardLeader by mutableStateOf(false)
+        private set
 
     /** Where the leader is, while following. */
     var leaderAt by mutableStateOf<CompanionLink.Showing?>(null)
@@ -320,7 +325,7 @@ class Companion(private val state: SheetsState) {
                     if (fresh) {
                         if (disconnected) lastSeq = 0L // New process may restart its page sequence.
                         beaconCandidateSeq = null
-                        heardBeaconSeq = frame.seq; beaconAt = now; connected = true
+                        heardBeaconSeq = frame.seq; beaconAt = now; connected = true; heardLeader = true
                         pendingJoin?.invoke(true); pendingJoin = null
                     }
                 }
@@ -521,7 +526,7 @@ class Companion(private val state: SheetsState) {
         if (!shareInk || followers == 0 || state.homeInFront) return
         val path = state.currentPath ?: return
         val song = state.current ?: return
-        val part = state.partFor(song) ?: return
+        val part = state.partShown() ?: state.partFor(song) ?: return
         if (part.instrument == null) return
         val ink = Perform.inkOf?.invoke(path) ?: return
         var signature = ink.deleted.size.toLong() * 7919 + path.hashCode()
@@ -571,7 +576,7 @@ class Companion(private val state: SheetsState) {
                 if (follower === f) {
                     if (on) {
                         if (!connected) state.platform.log("Companion: connected to ${target.name}")
-                        connected = true
+                        connected = true; heardLeader = true
                     } else {
                         // Most drops are back within a second; "Reconnecting" only if this one is not.
                         val lostAt = System.currentTimeMillis()
@@ -586,6 +591,7 @@ class Companion(private val state: SheetsState) {
         }
         if (follower == null && transport != ConnectionTransport.BLUETOOTH && target.hosts.isNotEmpty()) state.platform.holdNetwork(true)
         follower = f
+        heardLeader = false
         following = target.name
         selectedSession = target.bluetoothSession
         heardBeaconSeq = 0; beaconAt = 0; beaconCandidateSeq = null
@@ -669,7 +675,7 @@ class Companion(private val state: SheetsState) {
             val song = CompanionLink.songFor(library, at) ?: return false
             if (state.homeInFront) return true
             if (state.current?.id != song.id) return true
-            val part = state.partFor(song) ?: return false
+            val part = state.partShown() ?: state.partFor(song) ?: return false
             val page = pageFor(at, song, part) ?: return false
             return state.pageShown.second > 0 && state.pageShown.first != page.coerceAtMost(state.pageShown.second - 1)
         }
@@ -685,7 +691,8 @@ class Companion(private val state: SheetsState) {
         val library = state.library ?: return
         val song = CompanionLink.songFor(library, showing)
         if (song == null) { missing = showing.title; return }
-        val part = state.partFor(song)
+        // The part already up for this song - picked by hand, or by the set - is the one that follows.
+        val part = (if (state.current?.id == song.id && !state.homeInFront) state.partShown() else null) ?: state.partFor(song)
         if (part == null) { missing = showing.title; return }
         // Where the library says, a quick look; a file that has moved means searching the whole
         // music folder, which is never done on the screen's own thread.
@@ -722,7 +729,9 @@ class Companion(private val state: SheetsState) {
     /** The page to show for what the leader is on, or null to turn one's own pages. */
     private fun pageFor(showing: CompanionLink.Showing, song: Song, part: Part): Int? {
         val mode = when (follow) {
-            CompanionLink.Follow.AUTO -> CompanionLink.automaticFollow(showing, song.id, part)
+            CompanionLink.Follow.AUTO ->
+                if (state.library?.let { CompanionLink.uncertain(it, showing) } == true) CompanionLink.Follow.SONG_ONLY
+                else CompanionLink.automaticFollow(showing, song.id, part)
             else -> follow
         }
         return CompanionLink.pageFor(mode, showing.page)
@@ -740,7 +749,7 @@ class Companion(private val state: SheetsState) {
         if (pendingInk.isEmpty() || state.homeInFront) return
         val song = state.current ?: return
         val share = pendingInk[song.id] ?: return
-        val part = state.partFor(song) ?: return
+        val part = state.partShown() ?: state.partFor(song) ?: return
         val file = state.fileOf(part.file)?.takeIf { it.isFile } ?: return
         if (state.currentPath != file.absolutePath) return
         if (!CompanionLink.samePart(share.instrument, share.partNo, share.pages, part, state.pageShown.second)) return
@@ -838,7 +847,7 @@ internal fun qrPicture(state: SheetsState, text: String): File? {
 }
 
 @Composable
-private fun TogetherDeviceRow(name: String, detail: String, bluetooth: Boolean, action: String, onAction: () -> Unit) {
+internal fun TogetherDeviceRow(name: String, detail: String, bluetooth: Boolean, action: String, onAction: () -> Unit) {
     val accent = if (bluetooth) Color(0xFF8054AD) else MaterialTheme.colorScheme.primary
     Surface(color = accent.copy(alpha = 0.07f), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -854,116 +863,147 @@ private fun TogetherDeviceRow(name: String, detail: String, bluetooth: Boolean, 
     }
 }
 
-/** Roles and real nearby devices stay visible; detail controls keep their existing behavior. */
+/** Bluetooth's own state, and trying it again, while it is one of the ways to connect. */
 @Composable
-internal fun CompanionDialog(state: SheetsState, onClose: () -> Unit) {
+private fun BluetoothState(state: SheetsState) {
+    val companion = state.companion
+    if (companion.transport == ConnectionTransport.WIFI) return
+    companion.meshStatus?.let { status ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Bluetooth · $status", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            if (status != "On" && state.platform.meshRadio() != null) TextButton(onClick = companion::retryBluetooth) { Text("Retry Bluetooth") }
+        }
+    }
+}
+
+/** Turning everyone's pages: starting, who is there, what is said to them, letting more in, stopping. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun LeadPage(state: SheetsState) {
     val companion = state.companion
     var problem by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
+    var messaging by remember { mutableStateOf(false) }
+    if (!companion.leading) {
+        Text("Players on this Wi-Fi or near by Bluetooth can follow this device." + (companion.following?.let { " Starting to lead leaves $it." } ?: ""),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = { problem = if (companion.lead()) null else "Could not start leading. Try Bluetooth only or check the network port." }) {
+            Icon(Icons.Default.Campaign, null); Spacer(Modifier.width(6.dp)); Text("Start leading")
+        }
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        TransportChoice(companion.transport, state.platform.meshRadio() != null, companion::chooseTransport)
+        return
+    }
+    LinkCard(LinkPhase.CONNECTED, "Leading", "${companion.followers} connected") {
+        OutlinedButton(onClick = { messaging = true }) { Text("Message") }
+        OutlinedButton(onClick = { companion.stopLeading() }) { Text("Stop leading") }
+    }
+    // The messages kept for one tap.
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        state.presets.forEach { preset ->
+            androidx.compose.material3.AssistChip(onClick = { state.sendPreset(preset); said = "Sent “${preset.text}”." }, label = { Text(preset.text, maxLines = 2, overflow = TextOverflow.Ellipsis) })
+        }
+    }
+    said?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+    BluetoothState(state)
+    LeadingSection(state, onSaid = { said = it })
+    TransportChoice(companion.transport, state.platform.meshRadio() != null, companion::chooseTransport)
+    if (messaging) SendNoteDialog(state) { messaging = false }
+}
+
+/** Going where a leader goes. Nothing is searched for until Find is pressed, and never once the page is closed. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun FollowPage(state: SheetsState, onGo: () -> Unit) {
+    val companion = state.companion
+    var finding by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    if (companion.following != null) {
+        FollowingSection(state, onGo)
+        BluetoothState(state)
+        TransportChoice(companion.transport, state.platform.meshRadio() != null, companion::chooseTransport)
+        return
+    }
+    fun join(leader: CompanionLink.Leader) {
+        problem = null; finding = false
+        // How it goes is said by the page itself, from the link: connecting, connected, or lost.
+        companion.followLeader(leader) {}
+    }
+    if (companion.leading) Text("This device is leading. Joining another leader stops that.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+    if (finding) FindLeaders(state, onStop = { finding = false }, onJoin = { join(it) })
+    else {
+        Text("Nothing is searched for until you press Find.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { finding = true }) { Icon(Icons.Default.Search, null); Spacer(Modifier.width(6.dp)); Text("Find leaders") }
+            companion.lastLeader?.let { last -> OutlinedButton(onClick = { join(last) }) { Text("Rejoin ${last.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+        }
+    }
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.platform.canScanQr) OutlinedButton(onClick = {
+            state.platform.scanQr { text -> if (text != null) {
+                CompanionLink.parseJoin(text)?.let { join(it) } ?: run { problem = "That code isn't an InkSheets code." }
+            } }
+        }) { Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(6.dp)); Text("Scan code") }
+        OutlinedButton(onClick = {
+            val leader = state.platform.readClipboard()?.let(CompanionLink::parseJoin)
+            if (leader != null) join(leader) else problem = "Copy the leader's InkSheets code first."
+        }) { Icon(Icons.Default.ContentPaste, null); Spacer(Modifier.width(6.dp)); Text("Paste code") }
+    }
+    TypedAddress(onJoin = { join(it) })
+    problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    TransportChoice(companion.transport, state.platform.meshRadio() != null, companion::chooseTransport)
+    FollowModes(companion)
+}
+
+/** The search itself: running for as long as this is on screen, and no longer. */
+@Composable
+private fun FindLeaders(state: SheetsState, onStop: () -> Unit, onJoin: (CompanionLink.Leader) -> Unit) {
+    val companion = state.companion
     var search by remember { mutableStateOf("") }
     val found = remember { mutableStateListOf<CompanionLink.Leader>() }
-    DisposableEffect(companion.transport) {
+    val looking = rememberLinkSearch(companion.transport)
+    var deaf by remember { mutableStateOf(false) }
+    DisposableEffect(companion.transport, looking.attempt) {
         companion.discoverBluetooth()
         val scanner = CompanionScanner { leader -> state.platform.onMain {
             if (leader.host !in com.inksheets.core.RemoteClient.localAddresses() && found.none { it.host == leader.host && it.port == leader.port }) found += leader
         } }
-        if (companion.transport != ConnectionTransport.BLUETOOTH) scanner.start()
+        deaf = companion.transport != ConnectionTransport.BLUETOOTH && !scanner.start()
         onDispose { scanner.stop(); companion.endDiscovery() }
     }
-    fun join(leader: CompanionLink.Leader) {
-        problem = null
-        companion.followLeader(leader) { ok ->
-            if (ok) onClose() else problem = "Still trying ${leader.name}. Check the selected connection and keep the leader open."
-        }
+    val all = companion.nearbyBluetooth + found.filter { companion.transport != ConnectionTransport.BLUETOOTH }
+    val nearby = all.filter { it.name.contains(search, ignoreCase = true) }
+    val radioOff = companion.transport != ConnectionTransport.WIFI && companion.meshStatus?.startsWith("Waiting") == true
+    if (radioOff) LinkCard(LinkPhase.DENIED, "Bluetooth is not available", "Allow Bluetooth for InkSheets and switch it on, then try again.") {
+        DeniedActions(state) { companion.retryBluetooth(); looking.again() }
     }
-    androidx.compose.foundation.layout.BoxWithConstraints {
-    val compact = maxHeight < 440.dp
-    SheetDialog(title = "Play together", onDismiss = onClose, wide = true, movable = true) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp)) {
-            if (compact) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) { TransportChoice(companion.transport, state.platform.meshRadio() != null, companion::chooseTransport) }
-                when {
-                    companion.leading -> OutlinedButton(onClick = companion::stopLeading) { Text("Stop leading") }
-                    companion.following != null -> OutlinedButton(onClick = companion::stopFollowing) { Text("Stop following") }
-                    else -> Button(onClick = { problem = if (companion.lead()) null else "Could not start leading." }) { Text("Lead") }
-                }
-            }
-            if (compact && companion.transport != ConnectionTransport.WIFI) companion.meshStatus?.let { status ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Bluetooth · $status", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    if (status != "On" && state.platform.meshRadio() != null) TextButton(onClick = companion::retryBluetooth) { Text("Retry Bluetooth") }
-                }
-            }
-            if (!compact) Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f), shape = RoundedCornerShape(14.dp)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary)
-                        Text("One group. Everyone's own part.", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    }
-                    Text("Lead the music, follow another stand, or connect a remote.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TransportChoice(companion.transport, state.platform.meshRadio() != null, companion::chooseTransport)
-                    companion.meshStatus?.let { status ->
-                        Text("Bluetooth · $status", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        if (status != "On" && companion.transport != ConnectionTransport.WIFI && state.platform.meshRadio() != null) {
-                            TextButton(onClick = companion::retryBluetooth) { Text("Retry Bluetooth") }
-                        }
-                    }
-                }
-            }
-            when {
-                companion.leading -> LeadingSection(state, onSaid = { said = it }, showStop = !compact)
-                companion.following != null -> FollowingSection(state, onClose, showStop = !compact)
-                else -> {
-                    if (!compact) TogetherDeviceRow(state.platform.deviceName, "This device · lead the song and page", false, "Lead") {
-                        problem = if (companion.lead()) null else "Could not start leading. Try Bluetooth only or check the network port."
-                    }
-                    Text("Find your group", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(value = search, onValueChange = { search = it }, singleLine = true,
-                        label = { Text("Search nearby devices") }, leadingIcon = { Icon(Icons.Default.Search, null) }, modifier = Modifier.fillMaxWidth())
-                    val nearby = (companion.nearbyBluetooth + found.filter { companion.transport != ConnectionTransport.BLUETOOTH })
-                        .filter { it.name.contains(search, ignoreCase = true) }
-                    if (nearby.isEmpty()) {
-                        Text(if (search.isBlank()) "Looking for leaders nearby…" else "No devices match “$search”.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    nearby.forEach { leader ->
-                        val bt = leader.hosts.isEmpty() && leader.bluetoothSession != null
-                        TogetherDeviceRow(leader.name, if (bt) "Bluetooth · no Wi-Fi needed" else "Wi-Fi / network · nearby leader", bt, "Follow") { join(leader) }
-                    }
-                    companion.lastLeader?.let { last ->
-                        TogetherDeviceRow(last.name, "Last group · reconnect", last.hosts.isEmpty(), "Follow again") { join(last) }
-                    }
-                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.platform.canScanQr) OutlinedButton(onClick = {
-                            state.platform.scanQr { text -> if (text != null) {
-                                CompanionLink.parseJoin(text)?.let(::join) ?: run { problem = "That code isn't an InkSheets code." }
-                            } }
-                        }) { Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(6.dp)); Text("Scan code") }
-                        OutlinedButton(onClick = {
-                            val leader = state.platform.readClipboard()?.let(CompanionLink::parseJoin)
-                            if (leader != null) join(leader) else problem = "Copy the leader's InkSheets code first."
-                        }) { Icon(Icons.Default.ContentPaste, null); Spacer(Modifier.width(6.dp)); Text("Paste code") }
-                    }
-                    TypedAddress(onJoin = ::join)
-                    FollowModes(companion)
-                }
-            }
-            said?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-            problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.SettingsRemote, null, tint = Color(0xFF28775B))
-                Text("Your remote", style = MaterialTheme.typography.titleMedium)
-            }
-            HostSection(state)
+    if (nearby.isEmpty()) when {
+        all.isNotEmpty() -> Text("No devices match “$search”.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        deaf && (companion.transport == ConnectionTransport.WIFI || radioOff) -> LinkCard(LinkPhase.FAILED, "Could not search this network",
+            "Another app may be using the port. A code or an address still works.") { OutlinedButton(onClick = { looking.again() }) { Text("Retry") } }
+        radioOff && companion.transport == ConnectionTransport.BLUETOOTH -> Unit
+        looking.over -> LinkCard(LinkPhase.NONE_FOUND, "No leaders found", "On the leader's device press Lead, on the same Wi-Fi or with Bluetooth near. This keeps listening.") {
+            OutlinedButton(onClick = { looking.again() }) { Text("Retry") }
         }
+        else -> LinkCard(LinkPhase.SEARCHING, "Looking for leaders nearby…")
     }
-}
+    if (all.size > 4 || search.isNotEmpty()) OutlinedTextField(value = search, onValueChange = { search = it }, singleLine = true,
+        label = { Text("Search nearby devices") }, leadingIcon = { Icon(Icons.Default.Search, null) }, modifier = Modifier.fillMaxWidth())
+    nearby.forEach { leader ->
+        val bt = leader.hosts.isEmpty() && leader.bluetoothSession != null
+        TogetherDeviceRow(leader.name, if (bt) "Leader · Bluetooth, no Wi-Fi needed" else "Leader · Wi-Fi / network", bt, "Connect") { onJoin(leader) }
+    }
+    TextButton(onClick = onStop) { Text("Stop looking") }
 }
 
 @Composable
-private fun LeadingSection(state: SheetsState, onSaid: (String) -> Unit, showStop: Boolean = true) {
+private fun LeadingSection(state: SheetsState, onSaid: (String) -> Unit) {
     val companion = state.companion
+    // The first few by name; a whole band of them only when asked for.
+    var everyone by remember { mutableStateOf(false) }
+    val players = companion.connectedDevices
+    (if (everyone) players else players.take(4)).forEach { ConnectedDevice(it, "Player") }
+    if (players.size > 4) TextButton(onClick = { everyone = !everyone }) { Text(if (everyone) "Show fewer" else "Show all ${players.size}") }
     val link = companion.joinLink
     // Side by side where there is room; on a phone the code above, everything else below it.
     androidx.compose.foundation.layout.BoxWithConstraints {
@@ -1026,20 +1066,6 @@ private fun LeadingSection(state: SheetsState, onSaid: (String) -> Unit, showSto
     if (NetAddresses.mine().isEmpty() && companion.transport != ConnectionTransport.BLUETOOTH) {
         Text("No Wi-Fi address. Bluetooth discovery remains available when enabled.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    companion.connectedDevices.forEach { peer ->
-        val green = peer.status == com.inksheets.core.ConnectionStatus.CONNECTED
-        Surface(color = (if (green) Color(0xFF28775B) else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = .07f),
-            shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.Devices, null, tint = if (green) Color(0xFF28775B) else MaterialTheme.colorScheme.onSurfaceVariant)
-                Column(Modifier.weight(1f)) {
-                    Text(peer.name, style = MaterialTheme.typography.titleSmall)
-                    Text("${peer.transport} · ${peer.status.name.lowercase().replaceFirstChar { it.uppercase() }} · heartbeat ${((System.currentTimeMillis() - peer.lastHeard).coerceAtLeast(0) / 1000)}s ago",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
     HorizontalDivider(Modifier.padding(vertical = 8.dp))
     Row(
         Modifier.fillMaxWidth().clickable { companion.shareInk = !companion.shareInk }.padding(vertical = 4.dp),
@@ -1056,23 +1082,32 @@ private fun LeadingSection(state: SheetsState, onSaid: (String) -> Unit, showSto
         Switch(checked = companion.shareInk, onCheckedChange = { companion.shareInk = it })
     }
     NetworkHint(state)
-    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-    SendNote(state, onSaid)
-    if (showStop) OutlinedButton(onClick = { companion.stopLeading() }, modifier = Modifier.padding(top = 8.dp)) { Text("Stop leading") }
 }
 
 @Composable
-private fun FollowingSection(state: SheetsState, onClose: () -> Unit, showStop: Boolean = true) {
+private fun FollowingSection(state: SheetsState, onClose: () -> Unit) {
     val companion = state.companion
     NetworkHint(state)
-    Text(
-        "Following ${companion.following}",
-        style = MaterialTheme.typography.titleMedium
-    )
-    Text(companion.connectionDetail, style = MaterialTheme.typography.bodySmall, color = if (companion.connected) Color(0xFF28775B) else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+    FollowLink(state)
     LeaderWhere(state, onGo = onClose)
     FollowModes(companion)
-    if (showStop) OutlinedButton(onClick = { companion.stopFollowing() }, modifier = Modifier.padding(top = 8.dp)) { Text("Stop following") }
+}
+
+/** Whether the leader is really there: "Following" only once it has answered. */
+@Composable
+internal fun FollowLink(state: SheetsState) {
+    val companion = state.companion
+    val name = companion.following ?: return
+    val lost = companion.heardLeader
+    if (companion.connected) LinkCard(LinkPhase.CONNECTED, "Following $name", "Leader · ${companion.connectionDetail}") {
+        OutlinedButton(onClick = { companion.goToLeader() }, enabled = companion.offLeader) { Text("Return to leader") }
+        OutlinedButton(onClick = { companion.stopFollowing() }) { Text("Disconnect") }
+    }
+    else LinkCard(if (!lost) LinkPhase.CONNECTING else LinkPhase.DISCONNECTED,
+        if (!lost) "Connecting to $name" else "Disconnected from $name", companion.connectionDetail) {
+        companion.lastLeader?.let { last -> OutlinedButton(onClick = { companion.followLeader(last) {} }) { Text("Retry") } }
+        OutlinedButton(onClick = { companion.stopFollowing() }) { Text("Disconnect") }
+    }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)

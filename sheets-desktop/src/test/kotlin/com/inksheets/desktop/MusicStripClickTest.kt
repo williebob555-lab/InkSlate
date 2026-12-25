@@ -132,14 +132,14 @@ class MusicStripClickTest {
             tap("Clean view")
             shot("clean-off")
             assertTrue("Clean again takes it away", !ScoreTools.cleanedWhole(sheets()))
-            tap("Review reading")
+            tap("Review recognition")
             shot("check-on")
             assertTrue("Check colours the bars", ScoreTools.colours)
             // Check and playing are one or the other.
             tap("Play")
             shot("play-pressed")
             assertTrue("Play puts Check away", !ScoreTools.colours)
-            tap("Review")
+            tap("Review recognition")
             shot("check-again")
             assertTrue("Check stops the music", ScoreTools.colours && ScoreTools.playing == null)
             // The two strips fold together, and come back together.
