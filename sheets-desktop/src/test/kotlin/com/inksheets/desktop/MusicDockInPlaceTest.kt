@@ -114,7 +114,7 @@ class MusicDockInPlaceTest {
         val (state,p)=setup(c)
         try {
             runDesktopComposeUiTest(width=c.width,height=c.height) {
-                setContent{MaterialTheme{Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)){ActionStrip(state)}}}
+                setContent{MaterialTheme(typography=wideType){Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)){ActionStrip(state)}}}
                 val rail=c.view==MusicDockView.STUDIO
                 val dockTag=if(rail)"music-dock-rail"else"music-dock-shelf"
                 val compact=onNodeWithTag(dockTag).fetchSemanticsNode().boundsInRoot
@@ -154,7 +154,7 @@ class MusicDockInPlaceTest {
                     }
                     if(category==ShelfWidget.SCORE) {
                         onNodeWithTag("score-tools-body").assertExists()
-                        for(name in listOf("Read notes","Mask")) onNodeWithText(name).reveal().assertIsDisplayed()
+                        for(name in listOf("Read notes","Mask")) onDockName(name).reveal().assertIsDisplayed()
                         // One list to the last of them: nothing is behind a More.
                         onNodeWithText("More").assertDoesNotExist()
                         onNodeWithContentDescription("Read part again").reveal().assertIsDisplayed()

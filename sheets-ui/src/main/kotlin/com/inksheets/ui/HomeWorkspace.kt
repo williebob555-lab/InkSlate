@@ -83,8 +83,10 @@ internal fun HomeNavigation(
                 destination("Recently deleted", Icons.Default.DeleteOutline, action = onOpenDeleted)
                 destination("Library settings", Icons.Default.Settings, action = onOpenSettings)
             }
-        } else {
-        Column(Modifier.padding(8.dp)) {
+        } else androidx.compose.foundation.layout.BoxWithConstraints {
+        // Too short for the whole list (large text, a phone on its side): all of it scrolls, so the last entry is never squeezed out.
+        val short = maxHeight < 420.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+        Column(Modifier.then(if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(8.dp)) {
             HomeNavRow("All music", Icons.Default.LibraryMusic, state.homeTab == 0) { state.homeTab = 0 }
             HomeNavRow("Setlists", Icons.AutoMirrored.Filled.QueueMusic, state.homeTab == 1 && state.setlistShown == null && state.setlistFolder == null) {
                 state.homeTab = 1; state.setlistShown = null; state.setlistFolder = null
@@ -93,7 +95,7 @@ internal fun HomeNavigation(
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Text("Your setlists", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Column(if (short) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 lists.forEach { set ->
                     val action = { state.homeTab = 1; state.setlistFolder = null; state.setlistShown = set.id }
                     HomeNavRow(set.name, Icons.AutoMirrored.Filled.QueueMusic, state.homeTab == 1 && state.setlistShown == set.id,

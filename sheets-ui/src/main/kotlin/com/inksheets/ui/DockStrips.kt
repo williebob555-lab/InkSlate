@@ -72,18 +72,27 @@ private fun twoLineBreak(title:String):String {
 @Composable
 internal fun DockTile(tool:Shortcut,width:Dp,modifier:Modifier=Modifier,twoLines:Boolean=false) {
     val measurer=rememberTextMeasurer()
-    val style=MaterialTheme.typography.labelMedium
+    val normal=MaterialTheme.typography.labelMedium
+    // Some systems' letters are a good deal wider: a name a little smaller there, before no name at all.
+    val close=normal.copy(fontSize=normal.fontSize*.84f,letterSpacing=0.sp)
     val density=androidx.compose.ui.platform.LocalDensity.current
-    fun fits(text:String)=with(density) { measurer.measure(text,style,maxLines=1).size.width.toDp() }<=width-4.dp
-    val label=when {
-        fits(tool.title) -> tool.title
-        // "Review recognition", one word over the other, rather than half of either.
-        twoLines && tool.detail==null && tool.progress==null && ' ' in tool.title && twoLineBreak(tool.title).split('\n').all { fits(it) } -> twoLineBreak(tool.title)
-        tool.short!=null && fits(tool.short) -> tool.short
-        // A name too long for any of these: what the button is, rather than a picture alone.
-        tool.plain!=null && fits(tool.plain) -> tool.plain
-        else -> null
+    fun label(style:androidx.compose.ui.text.TextStyle):String? {
+        fun fits(text:String)=with(density) { measurer.measure(text,style,maxLines=1).size.width.toDp() }<=width-4.dp
+        return when {
+            fits(tool.title) -> tool.title
+            // "Review recognition", one word over the other, rather than half of either.
+            twoLines && tool.detail==null && tool.progress==null && ' ' in tool.title && twoLineBreak(tool.title).split('\n').all { fits(it) } -> twoLineBreak(tool.title)
+            tool.short!=null && fits(tool.short) -> tool.short
+            // A name too long for any of these: what the button is, rather than a picture alone.
+            tool.plain!=null && fits(tool.plain) -> tool.plain
+            else -> null
+        }
     }
+    val inNormal=label(normal)
+    val label=inNormal ?: label(close)
+    val style=if(inNormal!=null || label==null)normal else close
+    val small=MaterialTheme.typography.labelSmall
+    fun detailFits(text:String)=with(density) { measurer.measure(text,small,maxLines=1).size.width.toDp() }<=width-4.dp
     val spoken=tool.description ?: tool.title
     Surface(onClick=tool.action,enabled=tool.enabled,shape=MaterialTheme.shapes.small,
         modifier=modifier.width(width).semantics { if(tool.active) selected=true },
@@ -98,7 +107,7 @@ internal fun DockTile(tool:Shortcut,width:Dp,modifier:Modifier=Modifier,twoLines
                 modifier=Modifier.semantics { contentDescription=spoken })
             else Icon(tool.icon,spoken,Modifier.size(if(label==null)24.dp else 20.dp))
             if(label!=null) Text(label,style=if('\n' in label)style.copy(lineHeight=14.sp) else style,maxLines=if('\n' in label)2 else 1,textAlign=TextAlign.Center)
-            tool.detail?.takeIf { fits(it) }?.let { Text(it,style=MaterialTheme.typography.labelSmall,maxLines=1,
+            tool.detail?.takeIf { detailFits(it) }?.let { Text(it,style=MaterialTheme.typography.labelSmall,maxLines=1,
                 color=MaterialTheme.colorScheme.onSurfaceVariant) }
             tool.progress?.let { at ->
                 var shown by remember { mutableFloatStateOf(at()) }

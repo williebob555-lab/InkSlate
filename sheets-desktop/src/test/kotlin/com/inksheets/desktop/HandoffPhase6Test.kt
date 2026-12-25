@@ -65,7 +65,7 @@ class HandoffPhase6Test {
                 fun scene(name: String, content: @androidx.compose.runtime.Composable (SheetsState) -> Unit, act: ComposeUiTest.(SheetsState) -> Unit = {}) {
                     val s = setup()
                     try { runDesktopComposeUiTest(width = w, height = h) {
-                        setContent { MaterialTheme(if (dark) darkColorScheme() else lightColorScheme()) { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) { Surface(Modifier.fillMaxSize()) { content(s) } } } }
+                        setContent { MaterialTheme(if (dark) darkColorScheme() else lightColorScheme(), typography = if (dark) wideType else Typography()) { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) { Surface(Modifier.fillMaxSize()) { content(s) } } } }
                         waitForIdle(); act(s); waitForIdle()
                         shot("hard-$at-$name")
                         problems += UiAudit.check(this, at, "hard-$name", w, h, shoot = false)

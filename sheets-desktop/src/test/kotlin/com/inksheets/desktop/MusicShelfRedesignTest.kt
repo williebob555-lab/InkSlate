@@ -180,13 +180,13 @@ class MusicShelfRedesignTest {
     @Test fun `compact phone keeps annotation in sight and everything else in one list`() {
         val (state,_)=setup("compact-shortcuts")
         runDesktopComposeUiTest(width=360,height=640) {
-            setContent { MaterialTheme { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
+            setContent { MaterialTheme(typography = wideType) { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
             onNodeWithText("Annotate").assertIsDisplayed().performClick()
             for(name in listOf("Pen","Highlight","Erase","Undo","Redo","All tools"))
-                onNodeWithText(name).performScrollTo().assertIsDisplayed()
+                onDockName(name).performScrollTo().assertIsDisplayed()
             onNodeWithContentDescription("Compact categories").performClick()
             onNodeWithText("More").performClick()
-            for(name in listOf("Tuner","Devices")) onNodeWithText(name).performScrollTo().assertIsDisplayed()
+            for(name in listOf("Tuner","Devices")) onDockName(name).performScrollTo().assertIsDisplayed()
             onNodeWithText("More").assertDoesNotExist()
             onNodeWithContentDescription("Tempo, 100 BPM").performScrollTo().assertIsDisplayed().performClick()
             onNodeWithContentDescription("Start metronome").assertIsDisplayed()
@@ -202,14 +202,14 @@ class MusicShelfRedesignTest {
             com.inkslate.core.Perform.jumpTo={_,p->page=p}
             try {
                 runDesktopComposeUiTest(width=width,height=height) {
-                    setContent { MaterialTheme { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
+                    setContent { MaterialTheme(typography = wideType) { Box(Modifier.fillMaxSize()) { ActionStrip(state) } } }
                     onNodeWithText("1 / 3").assertIsDisplayed().performClick()
-                    onNodeWithText("Mark page").performScrollTo().assertIsDisplayed().performClick()
+                    onDockName("Mark page").performScrollTo().assertIsDisplayed().performClick()
                     onAllNodes(hasSetTextAction())[0].assertIsDisplayed().performTextInput("G")
                     onAllNodes(hasSetTextAction())[1].assertIsDisplayed().performTextInput("42")
                     onNodeWithText("Save").assertIsDisplayed().performClick()
                     runOnIdle {assertEquals(42,state.rehearsalForPart()?.marks?.single()?.bar)}
-                    onNodeWithText("Page order").performScrollTo().assertIsDisplayed().performClick()
+                    onDockName("Page order").performScrollTo().assertIsDisplayed().performClick()
                     onNode(hasSetTextAction()).assertIsDisplayed().performTextInput("2 1 3")
                     onNodeWithText("Start").assertIsDisplayed().performClick()
                     runOnIdle {assertEquals(1,page)}

@@ -251,7 +251,7 @@ class HandoffConnectionsTest {
             val s = stand(compact = compact)
             val at = "$size-${if (compact) "row" else "detailed"}-${if (dark) "dark" else "light"}-${if (scale > 1) "large" else "normal"}"
             runDesktopComposeUiTest(width = w, height = h) {
-                setContent { MaterialTheme(if (dark) darkColorScheme() else lightColorScheme()) { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) { Surface(Modifier.fillMaxSize()) { Box { ActionStrip(s) } } } } }
+                setContent { MaterialTheme(if (dark) darkColorScheme() else lightColorScheme(), typography = if (dark) wideType else Typography()) { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) { Surface(Modifier.fillMaxSize()) { Box { ActionStrip(s) } } } } }
                 for (page in listOf(null, ConnectionPage.ALL) + ConnectionPage.entries.map { it.id }) {
                     runOnIdle { s.expandMusicCategory(ShelfWidget.DEVICES, page) }; waitForIdle()
                     if (!dark && compact && size in listOf("phone", "phone-land", "tablet")) shot("c2-$at-${page ?: "row"}")

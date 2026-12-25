@@ -156,7 +156,9 @@ private fun SheetsHomeBody(state: SheetsState, panels: InlineMusicPages, onOpenS
     // On a phone the buttons need the whole bar; the name goes.
     val narrow = maxWidth < 520.dp
     val compactHeader = maxWidth < 760.dp
-    val showAppTitle = maxWidth >= 520.dp
+    // Large text needs that much more of the bar for the name.
+    val textScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    val showAppTitle = maxWidth >= 520.dp * (if (textScale > 1.2f) textScale * 1.1f else 1f)
     val sideNavigation = maxWidth >= 760.dp
     // A phone on its side: the list needs every line it can get (see SongsPane).
     val low = maxHeight < 440.dp
@@ -489,7 +491,12 @@ private fun SongsPane(state: SheetsState, compactNavigation: Boolean = false, on
 
     Column(Modifier.fillMaxSize()) {
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val searchHint = if (maxWidth < 480.dp) "Search music…" else "Search music, composer, instrument…"
+        val textScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val searchHint = when {
+            maxWidth >= 480.dp * textScale.coerceAtLeast(1f) -> "Search music, composer, instrument…"
+            maxWidth < 480.dp && textScale > 1.2f -> "Search…"
+            else -> "Search music…"
+        }
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
