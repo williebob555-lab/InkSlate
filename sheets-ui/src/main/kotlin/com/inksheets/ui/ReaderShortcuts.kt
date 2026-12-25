@@ -23,7 +23,9 @@ import com.inkslate.core.PerformAction
  */
 internal class Shortcut(val title:String, val icon:ImageVector, val active:Boolean=false, val description:String?=null,
                         val enabled:Boolean=true, val short:String?=null, val glyph:String?=null, val detail:String?=null,
-                        val tint:Color?=null, val progress:(()->Float)?=null, val plain:String?=null, val action:()->Unit)
+                        val tint:Color?=null, val progress:(()->Float)?=null, val plain:String?=null,
+                        /** What it belongs with: tools of one group stand together under its name. */
+                        val group:String?=null, val action:()->Unit)
 
 /** A control of the row, and how soon it goes under More when there is no room: lowest stays longest. */
 private class Ranked(val tool:Shortcut,val rank:Int)
@@ -87,9 +89,7 @@ internal fun ReaderShortcuts(state:SheetsState, widgets:List<ShelfWidget>, rail:
     }
 
     if(rail) {
-        // The same priorities downwards: what is always kept in the row is at the top here.
-        val all=build(true)
-        FittedTools(all.sortedBy { if(it.rank<=4)it.rank else 5 }.map { it.tool },2)
+        RailSections(state,widgets,position)
         return
     }
     state.platform.readerPanelBackHandler(state.moreReaderTools){state.moreReaderTools=false}

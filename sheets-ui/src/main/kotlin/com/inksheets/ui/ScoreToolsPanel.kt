@@ -386,9 +386,23 @@ internal fun ScoreSection(title: String, icon: ImageVector, accent: Color, conte
     }
 }
 
+/** The order the groups of reading and playback tools stand in. */
+private val SCORE_GROUPS=listOf("While it plays","Read","Check and fix","Clean copy","Practise","Band","Save and print","Go to")
+private fun scoreGroup(title:String)=when(title) {
+    in STEERING -> "While it plays"
+    "Play","Stop playback","Loop","Tempo ramp","Playback sound","Select bars","Deselect","Cue notes" -> "Practise"
+    "Review recognition","Fix notes","Reading details" -> "Check and fix"
+    "Clean view","Clean whole part","Mask brush" -> "Clean copy"
+    "Band accompaniment","Band instruments","Band mixer","Include my part","Stage & microphones" -> "Band"
+    "Save MIDI","Save ensemble MIDI","Clean PDF","PDF for another instrument" -> "Save and print"
+    "Go to bar","Tempo","Reading" -> "Go to"
+    else -> "Read"
+}
+
 @Composable
 private fun CompactScoreActions(actions:List<ScoreAction>,tint:Color,lead:@Composable ()->Unit) {
     CategoryTools(actions.map { item ->
+        val group=scoreGroup(item.title)
         val label=when(item.title) {
             "Back a line","On a line","Slower","Faster","Play","Loop","Tempo","Reading","Deselect" -> item.title
             "Playback sound" -> "Sound"
@@ -411,8 +425,8 @@ private fun CompactScoreActions(actions:List<ScoreAction>,tint:Color,lead:@Compo
                 if(item.title.endsWith("again")) "Rescan" else "Read page"
             } else item.title
         }
-        Shortcut(label,item.icon,item.selected,item.title,item.enabled,short=if(item.title=="Review recognition")"Review" else null,tint=tint.takeIf { item.selected },action=item.action)
-    },lead)
+        Shortcut(label,item.icon,item.selected,item.title,item.enabled,short=if(item.title=="Review recognition")"Review" else null,tint=tint.takeIf { item.selected },group=group,action=item.action)
+    }.sortedBy { SCORE_GROUPS.indexOf(it.group) },tint,lead)
     actions.forEach { it.popup?.invoke() }
 }
 
@@ -470,15 +484,19 @@ private fun ReadingLead(state:SheetsState,purpose:String?=null) {
     val tint=if(failed!=null)MaterialTheme.colorScheme.error else widgetColor(ShelfWidget.SCORE)
     var progress by remember {mutableFloatStateOf(0f)}
     LaunchedEffect(busy!=null) { while(busy!=null) {progress=Transcriber.smoothProgress() ?: 0f;kotlinx.coroutines.delay(150)} }
-    Row(Modifier.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
-        Column(Modifier.widthIn(min=96.dp,max=170.dp)) {
+    val rail=LocalMusicCategoryRail.current
+    val wider=androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f,1.6f)
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(Modifier.padding(horizontal=6.dp),verticalArrangement=Arrangement.Center,itemVerticalAlignment=Alignment.CenterVertically,maxLines=if(rail)Int.MAX_VALUE else 1) {
+        // The rail has height to spare: there the words take a second line, and the button goes under them.
+        Column(Modifier.widthIn(min=96.dp,max=(170*wider*(if(wider>1.2f)1.2f else 1f)).dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Icon(if(busy!=null)Icons.Default.HourglassTop else if(read)Icons.Default.CheckCircle else if(failed!=null)Icons.Default.ErrorOutline else Icons.Default.MenuBook,null,Modifier.size(16.dp),tint=tint)
                 Text(when { busy!=null -> busy;read -> "Page ${here+1} is read";failed!=null -> "Page ${here+1}: ${failed.lowercase()}";else -> "Page ${here+1} not read" },Modifier.padding(start=4.dp),
-                    style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    style=MaterialTheme.typography.labelMedium,maxLines=if(rail)2 else 1,overflow=TextOverflow.Ellipsis)
             }
             if(busy!=null) LinearProgressIndicator(progress={progress},color=tint,modifier=Modifier.fillMaxWidth().padding(top=4.dp).height(4.dp))
-            else if(!read && purpose!=null) Text("Read it $purpose",style=MaterialTheme.typography.labelSmall,maxLines=1,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            else if(!read && purpose!=null) Text("Read it $purpose",style=MaterialTheme.typography.labelSmall,maxLines=if(rail)2 else 1,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if(busy!=null) IconButton({Transcriber.stopAsked=true},Modifier.size(48.dp),enabled=!Transcriber.stopAsked) {Icon(Icons.Default.Stop,"Stop reading")}
         else if(!read && purpose!=null) TextButton({if(file!=null)Transcriber.read(state,file,pages=setOf(here)){Perform.marksChanged()}},Modifier.heightIn(min=48.dp),enabled=file!=null) {Text("Read page")}

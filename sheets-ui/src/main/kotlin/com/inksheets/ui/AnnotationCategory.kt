@@ -14,21 +14,14 @@ import com.inkslate.core.PerformAction
 @Composable
 internal fun AnnotationCategory(state: SheetsState) {
     var adding by remember { mutableStateOf(false) }
-    val toolsOut=Perform.isOn!=null && !Perform.on(PerformAction.FULLSCREEN)
     val marked=state.bookmarkHere()!=null
-    FittedTools(listOf(
-        Shortcut("Pen",Icons.Default.Edit,Perform.on(PerformAction.PEN)){Perform.run(PerformAction.PEN)},
-        Shortcut("Highlight",Icons.Default.BorderColor,Perform.on(PerformAction.HIGHLIGHTER)){Perform.run(PerformAction.HIGHLIGHTER)},
-        Shortcut("Erase",Icons.Default.CleaningServices,Perform.on(PerformAction.ERASER),"Eraser"){Perform.run(PerformAction.ERASER)},
-        Shortcut("Undo",Icons.AutoMirrored.Filled.Undo){Perform.run(PerformAction.UNDO)},
-        Shortcut("Redo",Icons.AutoMirrored.Filled.Redo){Perform.run(PerformAction.REDO)},
-        Shortcut(if(toolsOut)"Hide tools" else "All tools",if(toolsOut)Icons.Default.Close else Icons.Default.Construction,toolsOut,
-            if(toolsOut)"Hide the full annotation toolbar" else "Open the full annotation toolbar"){Perform.run(PerformAction.FULLSCREEN)},
+    val tools=markTools()+listOf(
         Shortcut(if(marked)"Unmark" else "Bookmark",if(marked)Icons.Default.Bookmark else Icons.Default.BookmarkBorder,marked,
-            if(marked)"Remove bookmark from this page" else "Bookmark this page"){state.toggleBookmark()},
-        Shortcut("To setlist",Icons.AutoMirrored.Filled.PlaylistAdd,description="Add this page to a setlist"){adding=true},
-        Shortcut("Clear marks",Icons.Default.DeleteOutline,description="Clear markings"){state.clearingMarks=true}
-    ))
+            if(marked)"Remove bookmark from this page" else "Bookmark this page",group="This page"){state.toggleBookmark()},
+        Shortcut("To setlist",Icons.AutoMirrored.Filled.PlaylistAdd,description="Add this page to a setlist",group="This page"){adding=true},
+        Shortcut("Clear marks",Icons.Default.DeleteOutline,description="Clear markings",group="This page"){state.clearingMarks=true}
+    )
+    if(state.shelf.compact) CategoryTools(tools,widgetColor(ShelfWidget.ANNOTATION)) else FittedTools(tools)
     if(adding) SetlistChooserDialog(state,onChosen={ setlist ->
         adding=false
         state.current?.let { shown -> state.addPageToSetlist(setlist,shown,state.partShown()?.id,state.pageShown.first+1,state.bookmarkHere()?.excerptTitle) }

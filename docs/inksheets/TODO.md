@@ -19,6 +19,7 @@ Results, evidence and limits: [review/HANDOFF-20261225.md](review/HANDOFF-202612
 - [x] Phases 1, 2, 3 and 5, and connection states (C1). Sent out as an InkSheets test build on 2026-12-25.
 - [x] Connection navigation (C2), built on 2026-12-25 after the owner approved [review/connections-preview.html](review/connections-preview.html).
 - [ ] Hardware checks listed in the handoff results.
+- [x] Side dock in named sections, chosen by the owner from three layouts after test.386 ("a bunch of loose icons on the side with no distinct organization").
 
 ## Corrective follow-up — 2026-10-29
 

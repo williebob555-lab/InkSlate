@@ -33,24 +33,24 @@ internal fun RehearsalTools(state:SheetsState) {
         close()
     }
     val tools=buildList {
-        add(Shortcut("Jump",Icons.Default.Search){panel="Jump"})
-        add(Shortcut("Mark page",Icons.Default.BookmarkBorder){panel="Mark page"})
-        if(book.sequence.isEmpty()) add(Shortcut("Page order",Icons.Default.Repeat){panel="Page order"})
-        else add(Shortcut("Stop ${book.index+1}/${book.sequence.size}",Icons.Default.Stop,true){book.stop()})
-        add(Shortcut("Page list",Icons.Default.GridView){Perform.openPages?.invoke()})
-        if(page<range.last) add(Shortcut("Split turn",Icons.Default.Splitscreen,book.split(page)!=null){panel="Split turn"})
-        if(state.listenTurns) add(Shortcut("Test Listen",Icons.Default.Hearing,Listener.testing){panel="Test Listen"})
+        add(Shortcut("Jump",Icons.Default.Search,group="Go to"){panel="Jump"})
+        add(Shortcut("Mark page",Icons.Default.BookmarkBorder,group="Marks and order"){panel="Mark page"})
+        if(book.sequence.isEmpty()) add(Shortcut("Page order",Icons.Default.Repeat,group="Marks and order"){panel="Page order"})
+        else add(Shortcut("Stop ${book.index+1}/${book.sequence.size}",Icons.Default.Stop,true,group="Marks and order"){book.stop()})
+        add(Shortcut("Page list",Icons.Default.GridView,group="More"){Perform.openPages?.invoke()})
+        if(page<range.last) add(Shortcut("Split turn",Icons.Default.Splitscreen,book.split(page)!=null,group="Marks and order"){panel="Split turn"})
+        if(state.listenTurns) add(Shortcut("Test Listen",Icons.Default.Hearing,Listener.testing,group="More"){panel="Test Listen"})
         book.recent.firstOrNull { it!=page && it in range }?.let { p ->
-            add(Shortcut("Back to $p",Icons.AutoMirrored.Filled.ArrowBack){jump(p)})
+            add(Shortcut("Back to $p",Icons.AutoMirrored.Filled.ArrowBack,group="Go to"){jump(p)})
         }
         if(!state.shelf.compact) {
             add(Shortcut("Previous",Icons.AutoMirrored.Filled.NavigateBefore){Perform.run(PerformAction.PREVIOUS_PAGE)})
             add(Shortcut("Next",Icons.AutoMirrored.Filled.NavigateNext){Perform.run(PerformAction.NEXT_PAGE)})
         }
-        add(Shortcut("First",Icons.Default.FirstPage){jump(range.first)})
-        add(Shortcut("Last",Icons.Default.LastPage){jump(range.last)})
+        add(Shortcut("First",Icons.Default.FirstPage,group="Go to"){jump(range.first)})
+        add(Shortcut("Last",Icons.Default.LastPage,group="Go to"){jump(range.last)})
     }
-    if(state.shelf.compact) PagesTools(state,tools) else FittedTools(tools)
+    if(state.shelf.compact) PagesTools(state,tools.sortedBy { listOf("Go to","Marks and order","More").indexOf(it.group) }) else FittedTools(tools)
     if(panel.isEmpty()) return
     var split by remember(book,page) { mutableStateOf(book.split(page) ?: 50) }
     var input by remember(panel) { mutableStateOf(if(panel=="Page order") book.order else "") }

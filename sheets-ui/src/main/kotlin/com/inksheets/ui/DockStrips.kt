@@ -153,17 +153,26 @@ internal fun DockScrollRow(modifier:Modifier=Modifier,content:@Composable RowSco
  * side by side in the shelf, one over the other in the rail.
  */
 @Composable
-internal fun CategoryTools(tools:List<Shortcut>,lead:(@Composable ()->Unit)?=null) {
+internal fun CategoryTools(tools:List<Shortcut>,tint:Color=MaterialTheme.colorScheme.onSurfaceVariant,lead:(@Composable ()->Unit)?=null) {
     if(LocalMusicCategoryRail.current) Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally) {
         lead?.invoke()
-        Box(Modifier.weight(1f).fillMaxWidth()) { FittedTools(tools,2,top=true) }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) { GroupedTools(tools,tint) }
     } else BoxWithConstraints(Modifier.fillMaxSize()) {
         val tile=dockTileWidth()
         val height=maxHeight
         DockScrollRow {
             lead?.invoke()
             // A long name written out over two lines needs a little more than the rest.
-            tools.forEach { DockTile(it,if(it.title.length>14)tile*1.2f else tile,Modifier.height(height),twoLines=true) }
+            @Composable fun RowScope.tiles(some:List<Shortcut>,tall:Dp) = some.forEach { DockTile(it,if(it.title.length>14)tile*1.2f else tile,Modifier.height(tall),twoLines=true) }
+            val groups=tools.groupBy { it.group }
+            // The row while annotating is too low for names over the groups: a line between them still tells them apart.
+            if(groups.size<2) tiles(tools,height) else groups.entries.forEachIndexed { i,(group,own) ->
+                if(i>0 || lead!=null) VerticalDivider(Modifier.height(height*.7f).padding(horizontal=3.dp),color=MaterialTheme.colorScheme.outlineVariant)
+                if(height<64.dp || group==null) Row { tiles(own,height) } else Column(Modifier.height(height)) {
+                    Text(group,Modifier.padding(start=6.dp).semantics { heading() },style=MaterialTheme.typography.labelSmall.copy(lineHeight=13.sp),color=tint,maxLines=1)
+                    Row(Modifier.weight(1f)) { own.forEach { DockTile(it,if(it.title.length>14)tile*1.2f else tile,Modifier.fillMaxHeight(),twoLines=androidx.compose.ui.platform.LocalDensity.current.fontScale<1.15f) } }
+                }
+            }
         }
     }
 }
@@ -201,7 +210,7 @@ internal fun CompactCategory(state:SheetsState,category:ShelfWidget,position:Lon
 /** Pages: where this is in the part, turned from here, then everything else about pages. */
 @Composable internal fun PagesTools(state:SheetsState,tools:List<Shortcut>) {
     val (page,count)=state.pageShown
-    CategoryTools(tools) {
+    CategoryTools(tools,widgetColor(ShelfWidget.PAGES)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             IconButton({Perform.run(PerformAction.PREVIOUS_PAGE)},Modifier.size(48.dp)) {Icon(Icons.AutoMirrored.Filled.NavigateBefore,"Previous page")}
             Column(Modifier.widthIn(min=64.dp),horizontalAlignment=Alignment.CenterHorizontally) {

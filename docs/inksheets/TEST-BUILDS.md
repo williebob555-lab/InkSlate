@@ -4,6 +4,14 @@ Newest first. These notes describe changes made, not confirmation that every rep
 
 ## Next test build
 
+- **The side dock is in named sections.** This music, Mark up, Listen, Time and tuning, Read notes and Connections are boxed under their names and stay in the same places. Settings, Arrange and Hide are along the foot.
+- **Pen, Highlight, Erase, Undo and Redo are on the side dock itself.** Turning pages is beside the page count. The click starts from the dock too.
+- **Pause has its own place.** Whatever is playing has its Pause at the foot of the side dock, always in sight. Starting something moves none of the other tools.
+- **Tools inside each page are grouped the same way.** Reading is split into Read, Check and fix, Clean copy, Practise, Band, and Save and print. Pages, Annotate and Playback are grouped too, on the side dock and in the row along the bottom.
+- **Fixed:** in the side dock's Playback, the Read page button was squeezed into a column of single letters.
+
+## 1.2.2-test.386
+
 **December 25 workstation pass.** Checked with synthetic documents on a desktop test harness and in Android unit tests. Not checked on a phone, tablet, watch, pedal or with a real microphone.
 
 - **The music stays put.** Opening any tool replaces the dock in place. The dock keeps its height, so the page and your marks do not move. Page, Part, Annotate and More are always there, and More is one list. Detailed controls are still available, with a button back to the compact ones.
